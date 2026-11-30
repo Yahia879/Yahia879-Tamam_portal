@@ -969,16 +969,30 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     ];
     state.candidateUsers = [{ id: 25, name: "أحمد المالكي", role: "project_manager" }];
 
-    // Requester cannot attach extraServices directly
+    // Requester can attach extraServices (costHalalas is normalized to 0), while onBehalf remains forbidden
     const reqApi = callerFor({ id: 42, role: "service_requester", requesterType: "imam" });
     await expect(
       reqApi.submit({
         ...baseSubmission,
-        extraServices: [
-          { id: "ex-forbidden", category: "audio", title: "صوتيات", quantity: 1, unit: "مسجد", costHalalas: 50_000 },
-        ],
+        onBehalf: { name: "متقدم", phone: "0500000099", reason: "بالإنابة" },
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await reqApi.submit({
+      ...baseSubmission,
+      requested: {},
+      extraServices: [
+        { id: "ex-req-1", category: "audio", title: "توفير صوتيات", quantity: 1, unit: "مسجد", costHalalas: 50_000 },
+      ],
+    });
+    expect(state.insertedValues.at(-1)?.extraServices).toEqual([
+      expect.objectContaining({
+        id: "ex-req-1",
+        category: "audio",
+        title: "توفير صوتيات",
+        costHalalas: 0,
+      }),
+    ]);
 
     const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
     // Staff cannot attach a service that is already enabled in the season or custom "other"

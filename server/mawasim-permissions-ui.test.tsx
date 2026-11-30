@@ -423,7 +423,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       const portalFormHtml = renderToStaticMarkup(
         <MawasimRequestForm season={{ id: 10, settings }} mosque={mosque} capacity={[]} onSubmitted={vi.fn()} />,
       );
-      expect(portalFormHtml).not.toContain("إضافة خدمة أخرى للطلب (مصرف على الموسم)");
+      expect(portalFormHtml).not.toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
 
       const staffFormHtml = renderToStaticMarkup(
         <MawasimRequestForm
@@ -434,7 +434,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           onSubmitted={vi.fn()}
         />,
       );
-      expect(staffFormHtml).toContain("إضافة خدمة أخرى للطلب (مصرف على الموسم)");
+      expect(staffFormHtml).toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+      expect(staffFormHtml).toContain(
+        "يمكنك إضافة احتياجات أخرى للمسجد من الخدمات غير المتاحة ضمن الموسم الحالي، على أن يتم تنفيذها عند توفر الدعم اللازم.",
+      );
       expect(staffFormHtml).toContain("إضافة خدمة أخرى");
       expect(staffFormHtml).not.toContain("اسم / وصف الخدمة");
       expect(staffFormHtml).not.toContain("المصرف على الموسم (ريال)");
@@ -452,7 +455,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           onSubmitted={vi.fn()}
         />,
       );
-      expect(allEnabledFormHtml).not.toContain("إضافة خدمة أخرى للطلب (مصرف على الموسم)");
+      expect(allEnabledFormHtml).not.toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
 
       const base = sampleStaffData(true);
       state.permissions = ["mawasim.view", "mawasim.view_requests"];

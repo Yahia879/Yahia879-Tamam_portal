@@ -527,9 +527,9 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                     <Wallet className="size-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-foreground">إضافة خدمة أخرى للطلب (مصرف على الموسم)</h3>
+                    <h3 className="text-sm font-bold text-foreground">إضافة خدمة أخرى (تُقدّم عند توفر الدعم)</h3>
                     <p className="text-xs text-muted-foreground">
-                      لإرفاق خدمة غير مفعّلة في الموسم (مثل الصوتيات أو الفرش أو احتياج إضافي للمسجد) وتُسجّل كمصرف على الموسم
+                      يمكنك إضافة احتياجات أخرى للمسجد من الخدمات غير المتاحة ضمن الموسم الحالي، على أن يتم تنفيذها عند توفر الدعم اللازم.
                     </p>
                   </div>
                 </div>

@@ -272,6 +272,10 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(html).toContain("سقف المسجد:");
     expect(html).not.toContain("readonly");
     expect(html).not.toContain("ابحث باسم المسجد");
+    expect(html).toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+    expect(html).toContain(
+      "يمكنك إضافة احتياجات أخرى للمسجد من الخدمات غير المتاحة ضمن الموسم الحالي، على أن يتم تنفيذها عند توفر الدعم اللازم.",
+    );
   });
 
   it("renders a non-blocking warning and removes max restriction when quantity exceeds mosque ceiling", async () => {

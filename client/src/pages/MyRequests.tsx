@@ -862,6 +862,15 @@ export default function MyRequests() {
                               </div>
                             );
                           })}
+                          {Array.isArray(req.extraServices) && req.extraServices.map((extra: any) => (
+                            <div
+                              key={extra.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200/80 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/20 px-2.5 py-1 text-[11px]"
+                            >
+                              <span className="font-semibold text-foreground">خدمة إضافية ({extra.title}):</span>
+                              <span>{extra.quantity} {extra.unit}</span>
+                            </div>
+                          ))}
                         </div>
 
                         {req.reviewNote && (

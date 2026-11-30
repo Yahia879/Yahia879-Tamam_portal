@@ -789,11 +789,13 @@ export const mawasimRouter = router({
     if (ctx.user.status !== "active" || ctx.user.deletedAt) denied();
     const isRequester = ctx.user.role === "service_requester";
     if (isRequester) {
-      if (input.onBehalf || input.extraServices?.length) denied();
+      if (input.onBehalf) denied();
     } else if (!(await userCanCreateOrView(ctx.user))) {
       denied();
     }
-    const extraServices = !isRequester && input.extraServices?.length ? input.extraServices : null;
+    const extraServices = input.extraServices?.length
+      ? (isRequester ? input.extraServices.map(item => ({ ...item, costHalalas: 0 })) : input.extraServices)
+      : null;
     const { onBehalf, snapshot, menPhoto, womenPhoto } = input;
     const carpet = input.requested.carpet ?? 0;
     if (carpet > 0) {

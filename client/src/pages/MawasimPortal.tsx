@@ -499,6 +499,7 @@ export default function MawasimPortal() {
                 season={season}
                 mosque={selectedMosque}
                 capacity={data.capacity}
+                allowExtraServices
                 onSubmitted={() => {
                   void utils.mawasim.portal.invalidate();
                   navigate("/my-requests?seasonal=submitted");
