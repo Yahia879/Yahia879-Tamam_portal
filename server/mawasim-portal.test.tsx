@@ -262,6 +262,10 @@ describe("Mawasim service requester portal UI & routing", () => {
     state.location = "/requester/mawasim";
     const html = renderToStaticMarkup(<MawasimPortal />);
     expect(html).toContain("برنامج مواسم");
+    expect(html).toContain("تنبيه هام حول التسجيل");
+    expect(html).toContain(
+      "نؤكد على أن التسجيل الحالي لحصر الاحتياج فقط، وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير.",
+    );
     expect(html).toContain("مسجد النور");
     expect(html).not.toContain("طلباتي في برنامج مواسم");
     expect(html).toContain('value="المدينة"');

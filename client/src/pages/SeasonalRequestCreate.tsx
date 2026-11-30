@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAnyPermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
-import MawasimRequestForm, { type MawasimMosque } from "@/components/MawasimRequestForm";
+import MawasimRequestForm, { SeasonalRegistrationNotice, type MawasimMosque } from "@/components/MawasimRequestForm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -202,6 +202,8 @@ export default function SeasonalRequestCreate() {
         {/* Season & Mosque Picker Card */}
         {!staffQuery.isLoading && activeSeason && (
           <>
+            <SeasonalRegistrationNotice />
+
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
                 <div className="flex items-center gap-3">

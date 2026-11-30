@@ -175,6 +175,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(createWithSeasonalPermHtml).not.toContain("ليس لديك صلاحية");
       expect(createWithSeasonalPermHtml).not.toContain("إدارة مواسم");
       expect(createWithSeasonalPermHtml).not.toContain("/mawasim");
+      expect(createWithSeasonalPermHtml).toContain("تنبيه هام حول التسجيل");
+      expect(createWithSeasonalPermHtml).toContain(
+        "نؤكد على أن التسجيل الحالي لحصر الاحتياج فقط، وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير.",
+      );
 
       // Having only mawasim.view without requests.create_seasonal_request does NOT show the button on /requests
       state.permissions = ["requests.view", "mawasim.view"];

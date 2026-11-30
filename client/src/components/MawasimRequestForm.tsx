@@ -64,6 +64,32 @@ export const SEASONAL_PRE_SUBMIT_NOTICE =
 export const SEASONAL_SUBMISSION_NOTICE =
   "تم تسجيل طلبكم ونؤكد على أن التسجيل الحالي لحصر الاحتياج فقط وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير";
 
+export function SeasonalRegistrationNotice({ className }: { className?: string }) {
+  return (
+    <Alert
+      dir="rtl"
+      className={cn(
+        "rounded-2xl border-amber-300/85 bg-gradient-to-l from-amber-50/95 via-amber-50/75 to-background p-4 sm:p-5 text-right text-amber-950 shadow-xs dark:border-amber-800/70 dark:from-amber-950/40 dark:via-amber-950/25 dark:to-background dark:text-amber-100",
+        className,
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+          <AlertTriangle className="size-5" />
+        </div>
+        <div className="space-y-1 text-right">
+          <AlertTitle className="text-right text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-200">
+            تنبيه هام حول التسجيل
+          </AlertTitle>
+          <AlertDescription className="text-right text-xs sm:text-sm leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+            {SEASONAL_PRE_SUBMIT_NOTICE}
+          </AlertDescription>
+        </div>
+      </div>
+    </Alert>
+  );
+}
+
 const SERVICE_ICONS: Record<SeasonalService, typeof Sparkles> = {
   carpet: Sparkles,
   water: Droplets,
@@ -450,6 +476,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                     key={service}
                     className={cn(
                       "space-y-2.5 rounded-xl border p-4 transition-all",
+                      service === "carpet" && selected && "sm:col-span-2",
                       selected
                         ? "border-primary/50 bg-primary/5 shadow-2xs"
                         : "border-border/60 bg-background hover:border-border"
@@ -509,6 +536,60 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                       )}
                     </p>
                     {service === "carpet" && <FieldError id={carpetErrorId} message={showErrors ? errors.carpet : undefined} />}
+                    {service === "carpet" && selected && (
+                      <div className="mt-3 space-y-3 border-t border-primary/20 pt-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                              <Ruler className="size-4" />
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-bold text-foreground">قياسات المصليات</h4>
+                              <p className="text-xs text-muted-foreground">
+                                أدخل أبعاد المصليات بدقة لحساب المساحة المطلوبة تلقائيًا
+                              </p>
+                            </div>
+                          </div>
+                          {Boolean((previous?.men?.lengthCm && previous?.men?.widthCm) || (savedMen?.lengthCm && savedMen?.widthCm)) && (
+                            <Badge variant="outline" className="rounded-lg bg-background text-[11px] font-semibold text-primary">
+                              قياسات مسجلة مسبقاً — يرجى التأكد أو التعديل
+                            </Badge>
+                          )}
+                        </div>
+
+                        <PrayerMeasurements
+                          label="مصلى الرجال"
+                          value={men}
+                          fallbackArea={mosque.area}
+                          errors={showErrors ? menErrors : undefined}
+                          onChange={value => setSnapshotValue("men", value)}
+                        />
+
+                        <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/80 px-4 py-3">
+                          <div>
+                            <p className="text-sm font-semibold text-foreground">يوجد مصلى نساء</p>
+                            <p className="text-xs text-muted-foreground">فعّل هذا الخيار لإدخال أبعاد مصلى النساء</p>
+                          </div>
+                          <Switch
+                            checked={Boolean(snapshot.women)}
+                            onCheckedChange={checked => {
+                              setSnapshotValue("women", checked ? previous?.women ?? savedWomen ?? emptyMeasurements : null);
+                            }}
+                            aria-label="يوجد مصلى نساء"
+                            className="cursor-pointer"
+                          />
+                        </div>
+
+                        {snapshot.women && (
+                          <PrayerMeasurements
+                            label="مصلى النساء"
+                            value={snapshot.women}
+                            errors={showErrors ? womenErrors : undefined}
+                            onChange={value => setSnapshotValue("women", value)}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -646,57 +727,6 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
           </MawasimField>
         </CardContent>
       </Card>
-
-      {carpetRequested && (
-        <Card className="border-border/60 shadow-xs">
-          <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-            <div className="flex items-center gap-3">
-              <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <Ruler className="size-5" />
-              </div>
-              <div>
-                <CardTitle className="text-base font-bold">قياسات المصليات</CardTitle>
-                <CardDescription className="text-xs">
-                  أدخل أبعاد المصليات بدقة لحساب المساحة المطلوبة تلقائيًا
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 p-5">
-            <PrayerMeasurements
-              label="مصلى الرجال"
-              value={men}
-              fallbackArea={mosque.area}
-              errors={showErrors ? menErrors : undefined}
-              onChange={value => setSnapshotValue("men", value)}
-            />
-
-            <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 px-4 py-3">
-              <div>
-                <p className="text-sm font-semibold text-foreground">يوجد مصلى نساء</p>
-                <p className="text-xs text-muted-foreground">فعّل هذا الخيار لإدخال أبعاد مصلى النساء</p>
-              </div>
-              <Switch
-                checked={Boolean(snapshot.women)}
-                onCheckedChange={checked => {
-                  setSnapshotValue("women", checked ? previous?.women ?? savedWomen ?? emptyMeasurements : null);
-                }}
-                aria-label="يوجد مصلى نساء"
-                className="cursor-pointer"
-              />
-            </div>
-
-            {snapshot.women && (
-              <PrayerMeasurements
-                label="مصلى النساء"
-                value={snapshot.women}
-                errors={showErrors ? womenErrors : undefined}
-                onChange={value => setSnapshotValue("women", value)}
-              />
-            )}
-          </CardContent>
-        </Card>
-      )}
 
       {/* Pledge & Submit */}
       <Card className="border-border/60 shadow-xs">

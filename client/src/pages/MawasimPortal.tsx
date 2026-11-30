@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import BeneficiaryLayout from "@/components/BeneficiaryLayout";
-import MawasimRequestForm, { type MawasimMosque } from "@/components/MawasimRequestForm";
+import MawasimRequestForm, { SeasonalRegistrationNotice, type MawasimMosque } from "@/components/MawasimRequestForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -166,6 +166,8 @@ export default function MawasimPortal() {
 
         {data && season && (
           <>
+            {season.isOpen && <SeasonalRegistrationNotice />}
+
             {/* Season & Auto-Bound Mosque Summary */}
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
