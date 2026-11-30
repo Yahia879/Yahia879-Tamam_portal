@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
-  carpetArea, seasonalMosqueLimit, seasonalServiceIds, seasonalServiceLimitLabel, seasonalServices,
+  carpetArea, getSeasonalMosqueProfileUpdates, seasonalMosqueLimit, seasonalServiceIds, seasonalServiceLimitLabel, seasonalServices,
   type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities,
   type SeasonalService, type SeasonalRequestLimits,
 } from "@shared/mawasim";
@@ -28,6 +28,7 @@ import {
   Building2,
   CheckCircle2,
   Droplets,
+  FilePenLine,
   Loader2,
   MapPin,
   Plus,
@@ -209,6 +210,38 @@ export function PrayerMeasurements({ label, value, fallbackArea, errors, onChang
 
 const emptyMeasurements = { lengthCm: 0, widthCm: 0 };
 
+const MOSQUE_LOCATION_FIELDS = [
+  ["city", "المدينة", "مثال: أبها"],
+  ["district", "الحي", "مثال: المنسك"],
+  ["address", "العنوان والشارع", "وصف مختصر لموقع المسجد"],
+] as const;
+const WORSHIPPERS_LABEL = "عدد المصلين التقريبي";
+
+function MosqueProfileUpdateNotice({ fields, confirmation = false }: {
+  fields: string[];
+  confirmation?: boolean;
+}) {
+  if (fields.length === 0) return null;
+
+  return (
+    <Alert
+      role={confirmation ? "alert" : "status"}
+      className="rounded-xl border-amber-300 bg-amber-50/90 text-right text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-100"
+    >
+      <FilePenLine className="text-amber-700 dark:text-amber-300" aria-hidden="true" />
+      <AlertTitle className="text-sm font-bold">تحديث بيانات ملف المسجد</AlertTitle>
+      <AlertDescription className="text-xs text-amber-900 dark:text-amber-200 sm:text-sm">
+        <p>
+          {confirmation
+            ? "سيتم تحديث بيانات ملف المسجد بالمعلومات المدخلة عند إرسال الطلب. هل أنت متأكد من المتابعة؟"
+            : "ستُحفَظ التعديلات التالية في ملف المسجد عند تأكيد إرسال الطلب."}
+        </p>
+        <p className="font-semibold">{fields.join("، ")}</p>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 type ExtraServiceDraft = {
   id: string;
   category: SeasonalService;
@@ -265,6 +298,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
     selectedItems: { service: SeasonalService; label: string; unit: string; requested: number }[];
     extraItems: SeasonalExtraServiceItem[];
     exceeded: { service: SeasonalService; label: string; unit: string; requested: number; ceiling: number }[];
+    mosqueProfileChanges: string[];
   } | null>(null);
   const waterErrorId = useId();
   const carpetErrorId = useId();
@@ -272,6 +306,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
   const carpetMeasurementsId = useId();
   const notesId = useId();
   const pledgeErrorId = useId();
+  const confirmTitleRef = useRef<HTMLHeadingElement>(null);
   const utils = trpc.useUtils();
   const submit = trpc.mawasim.submit.useMutation({
     onError: error => toast.error(error.message),
@@ -297,6 +332,18 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
   const canAttachExtraServices = allowExtraServices && disabledServices.length > 0;
   const menErrors = carpetRequested ? measurementErrors(men) : undefined;
   const womenErrors = carpetRequested && snapshot.women ? measurementErrors(snapshot.women) : undefined;
+  const mosqueProfileUpdates = getSeasonalMosqueProfileUpdates(mosque, {
+    ...snapshot,
+    men: menErrors?.lengthCm || menErrors?.widthCm ? null : snapshot.men,
+    women: womenErrors?.lengthCm || womenErrors?.widthCm ? null : snapshot.women,
+  }, carpetRequested);
+  const prayerHallProfileChanges: string[] = [];
+  if (mosqueProfileUpdates.menLengthCm !== undefined || mosqueProfileUpdates.menWidthCm !== undefined || mosqueProfileUpdates.area !== undefined) {
+    prayerHallProfileChanges.push("قياسات مصلى الرجال");
+  }
+  if (mosqueProfileUpdates.hasPrayerHall || mosqueProfileUpdates.womenLengthCm !== undefined || mosqueProfileUpdates.womenWidthCm !== undefined) {
+    prayerHallProfileChanges.push("بيانات مصلى النساء");
+  }
   const extraServicesQuantityErrors = canAttachExtraServices
     ? extraServices.map(item =>
         item.category !== "maintenance" && (!Number.isFinite(item.quantity) || item.quantity <= 0)
@@ -324,6 +371,10 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
       ? "مساحة غسيل الفرش يجب أن تكون ٠٫٠١ متر مربع على الأقل." : undefined,
     pledge: pledge ? undefined : "أكّد التعهّد بصحة البيانات قبل الإرسال.",
   };
+  const basicProfileChanges: string[] = MOSQUE_LOCATION_FIELDS
+    .filter(([key]) => !errors[key] && mosqueProfileUpdates[key] !== undefined)
+    .map(([, label]) => label);
+  if (!errors.worshippers && mosqueProfileUpdates.capacity !== undefined) basicProfileChanges.push(WORSHIPPERS_LABEL);
   const hasWaterError = showErrors && Boolean(errors.water);
   const setSnapshotValue = <K extends keyof SeasonalMosqueSnapshot,>(key: K, value: SeasonalMosqueSnapshot[K]) =>
     setSnapshot(current => ({ ...current, [key]: value }));
@@ -386,6 +437,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
       selectedItems,
       extraItems: normalizedExtraServices,
       exceeded,
+      mosqueProfileChanges: [...basicProfileChanges, ...prayerHallProfileChanges],
     });
   }
 
@@ -417,7 +469,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               <div>
                 <CardTitle className="text-base font-bold">بيانات مسجد {mosque.name}</CardTitle>
                 <CardDescription className="text-xs">
-                  راجع بيانات المسجد أو عدّلها؛ تُحدَّث بيانات المسجد المسجلة تلقائيًا عند الإرسال
+                  راجع بيانات المسجد وعدّل ما يلزم قبل إرسال الطلب.
                 </CardDescription>
               </div>
             </div>
@@ -430,11 +482,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
         </CardHeader>
         <CardContent className="space-y-4 p-5">
           <div className="grid gap-4 sm:grid-cols-2">
-            {([
-              ["city", "المدينة", "مثال: أبها"],
-              ["district", "الحي", "مثال: المنسك"],
-              ["address", "العنوان والشارع", "وصف مختصر لموقع المسجد"],
-            ] as const).map(([key, label, placeholder]) => (
+            {MOSQUE_LOCATION_FIELDS.map(([key, label, placeholder]) => (
               <RequestInput
                 key={key}
                 label={label}
@@ -448,7 +496,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               />
             ))}
             <RequestInput
-              label="عدد المصلين التقريبي"
+              label={WORSHIPPERS_LABEL}
               error={showErrors ? errors.worshippers : undefined}
               required
               type="number"
@@ -460,6 +508,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               onChange={event => setSnapshotValue("worshippers", Number(event.target.value))}
             />
           </div>
+          <MosqueProfileUpdateNotice fields={basicProfileChanges} />
         </CardContent>
       </Card>
 
@@ -636,6 +685,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                   onChange={value => setSnapshotValue("women", value)}
                 />
               )}
+              <MosqueProfileUpdateNotice fields={prayerHallProfileChanges} />
             </section>
           )}
 
@@ -819,9 +869,16 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
           }
         }}
       >
-        <DialogContent dir="rtl" className="sm:max-w-lg rounded-2xl p-6 text-right">
-          <DialogHeader className="items-start space-y-2 ps-8 text-right sm:text-right">
-            <DialogTitle className="flex w-full items-center justify-start gap-2.5 text-right text-base sm:text-lg font-extrabold text-foreground">
+        <DialogContent
+          dir="rtl"
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-5 text-right sm:max-w-xl sm:p-6"
+          onOpenAutoFocus={event => {
+            event.preventDefault();
+            confirmTitleRef.current?.focus();
+          }}
+        >
+          <DialogHeader className="items-start space-y-2 pe-8 text-right sm:text-right">
+            <DialogTitle ref={confirmTitleRef} tabIndex={-1} className="flex w-full items-center justify-start gap-2.5 text-right text-base sm:text-lg font-extrabold text-foreground">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
                 <AlertTriangle className="size-5" />
               </span>
@@ -831,6 +888,8 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               يرجى قراءة التنبيه ومراجعة بيانات طلب مسجد <strong className="text-foreground">{mosque.name}</strong> قبل التأكيد النهائي.
             </DialogDescription>
           </DialogHeader>
+
+          {pendingConfirm && <MosqueProfileUpdateNotice fields={pendingConfirm.mosqueProfileChanges} confirmation />}
 
           <Alert className="rounded-xl border-amber-300 bg-amber-50/90 text-right text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-100">
             <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
@@ -891,7 +950,13 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               className="gap-2 rounded-xl font-bold shadow-sm cursor-pointer"
             >
               {submit.isPending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-              <span>{submit.isPending ? "جارٍ إرسال الطلب…" : "تأكيد وإرسال الطلب"}</span>
+              <span>
+                {submit.isPending
+                  ? "جارٍ إرسال الطلب…"
+                  : pendingConfirm?.mosqueProfileChanges.length
+                    ? "تأكيد التحديث وإرسال الطلب"
+                    : "تأكيد وإرسال الطلب"}
+              </span>
             </Button>
             <Button
               type="button"

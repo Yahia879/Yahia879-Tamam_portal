@@ -273,6 +273,7 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(html).toContain('value="شارع الملك فهد"');
     expect(html).toContain('value="280"');
     expect(html).toContain("المساحة المسجلة:");
+    expect(html).not.toContain("تحديث بيانات ملف المسجد");
     expect(html).toContain("كمية كراتين المياه المتاحة:");
     expect(html).not.toContain("سقف المسجد:");
     expect(html).not.toContain("readonly");
@@ -281,6 +282,30 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(html).toContain(
       "يمكنك إضافة احتياجات أخرى للمسجد من الخدمات غير المتاحة ضمن الموسم الحالي، على أن يتم تنفيذها عند توفر الدعم اللازم.",
     );
+  });
+
+  it("shows a mosque profile update notice when pre-filled request data differs from the saved profile", () => {
+    const payload = buildPortalPayload(true);
+    const [mosque] = payload.eligible;
+    state.data["mawasim.portal"] = {
+      ...payload,
+      eligible: [{
+        ...mosque,
+        previous: {
+          city: mosque.city,
+          district: "حي جديد",
+          address: mosque.address,
+          worshippers: 300,
+          men: null,
+          women: null,
+        },
+      }],
+    };
+
+    const html = renderToStaticMarkup(<MawasimPortal />);
+    expect(html).toContain("تحديث بيانات ملف المسجد");
+    expect(html).toContain("ستُحفَظ التعديلات التالية في ملف المسجد عند تأكيد إرسال الطلب.");
+    expect(html).toContain("الحي، عدد المصلين التقريبي");
   });
 
   it("renders a non-blocking warning and removes max restriction when quantity exceeds mosque ceiling", async () => {

@@ -6,7 +6,7 @@ import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } fro
 import { employees, mosques, roles, userRoleAssignments, users } from "../../drizzle/schema";
 import {
   carpetArea, evaluateMawasimExceptionState, filterAndSortSeasonalRequests,
-  getSeasonalCity, getSeasonalGovernorate, isActiveSeasonalRequestStatus,
+  getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates, isActiveSeasonalRequestStatus,
   MAWASIM_PERMISSION_IDS, mayApplyForSeason, seasonalExtraServicesSchema, seasonalMosqueLimit,
   seasonalMosqueSnapshotSchema, seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, summarizeSeasonalByGovernorateCity, summarizeSeasonalCapacity,
@@ -938,41 +938,7 @@ export const mawasimRouter = router({
             .where(eq(mawasimExceptions.id, exceptionToConsumeId));
         }
 
-        // مزامنة الحقول المعدّلة فقط في بيانات المسجد الأساسية مع النموذج
-        const mosqueUpdates: Partial<typeof mosques.$inferInsert> = {};
-        const nextCity = snapshot.city.trim();
-        const nextDistrict = snapshot.district.trim();
-        const nextAddress = snapshot.address.trim();
-
-        if (nextCity !== (mosque.city ?? "").trim()) mosqueUpdates.city = nextCity;
-        if (nextDistrict !== (mosque.district ?? "").trim()) mosqueUpdates.district = nextDistrict;
-        if (nextAddress !== (mosque.address ?? "").trim()) mosqueUpdates.address = nextAddress;
-        if (snapshot.worshippers !== mosque.capacity) mosqueUpdates.capacity = snapshot.worshippers;
-
-        if (carpet > 0) {
-          if (snapshot.men) {
-            const menLengthChanged = snapshot.men.lengthCm !== mosque.menLengthCm;
-            const menWidthChanged = snapshot.men.widthCm !== mosque.menWidthCm;
-            if (menLengthChanged) mosqueUpdates.menLengthCm = snapshot.men.lengthCm;
-            if (menWidthChanged) mosqueUpdates.menWidthCm = snapshot.men.widthCm;
-
-            if (menLengthChanged || menWidthChanged || !mosque.area) {
-              const nextMenArea = ((snapshot.men.lengthCm * snapshot.men.widthCm) / 10000).toFixed(2);
-              if (!mosque.area || Number(mosque.area) !== Number(nextMenArea)) {
-                mosqueUpdates.area = nextMenArea;
-              }
-            }
-          }
-          if (snapshot.women) {
-            if (!mosque.hasPrayerHall) mosqueUpdates.hasPrayerHall = true;
-            if (snapshot.women.lengthCm !== mosque.womenLengthCm) {
-              mosqueUpdates.womenLengthCm = snapshot.women.lengthCm;
-            }
-            if (snapshot.women.widthCm !== mosque.womenWidthCm) {
-              mosqueUpdates.womenWidthCm = snapshot.women.widthCm;
-            }
-          }
-        }
+        const mosqueUpdates = getSeasonalMosqueProfileUpdates(mosque, snapshot, carpet > 0);
         if (Object.keys(mosqueUpdates).length > 0) {
           await tx.update(mosques).set(mosqueUpdates).where(eq(mosques.id, mosque.id));
         }

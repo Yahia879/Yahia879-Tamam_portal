@@ -108,6 +108,54 @@ export const seasonalMosqueSnapshotSchema = z.object({
 });
 export type SeasonalMosqueSnapshot = z.infer<typeof seasonalMosqueSnapshotSchema>;
 
+type SeasonalMosqueProfile = {
+  city: string | null;
+  district: string | null;
+  address: string | null;
+  capacity: number | null;
+  area?: string | number | null;
+  hasPrayerHall?: boolean | null;
+  menLengthCm?: number | null;
+  menWidthCm?: number | null;
+  womenLengthCm?: number | null;
+  womenWidthCm?: number | null;
+};
+
+type SeasonalMosqueProfileUpdates = {
+  [Field in keyof SeasonalMosqueProfile]?: Field extends "area" ? string : NonNullable<SeasonalMosqueProfile[Field]>;
+};
+
+export function getSeasonalMosqueProfileUpdates(
+  mosque: SeasonalMosqueProfile,
+  snapshot: SeasonalMosqueSnapshot,
+  carpetRequested: boolean,
+): SeasonalMosqueProfileUpdates {
+  const updates: SeasonalMosqueProfileUpdates = {};
+  for (const key of ["city", "district", "address"] as const) {
+    const value = snapshot[key].trim();
+    if (value !== (mosque[key] ?? "").trim()) updates[key] = value;
+  }
+  if (snapshot.worshippers !== mosque.capacity) updates.capacity = snapshot.worshippers;
+
+  if (carpetRequested && snapshot.men) {
+    const { lengthCm, widthCm } = snapshot.men;
+    const lengthChanged = lengthCm !== mosque.menLengthCm;
+    const widthChanged = widthCm !== mosque.menWidthCm;
+    if (lengthChanged) updates.menLengthCm = lengthCm;
+    if (widthChanged) updates.menWidthCm = widthCm;
+    if (lengthChanged || widthChanged || !mosque.area) {
+      const area = ((lengthCm * widthCm) / 10_000).toFixed(2);
+      if (!mosque.area || Number(mosque.area) !== Number(area)) updates.area = area;
+    }
+  }
+  if (carpetRequested && snapshot.women) {
+    if (!mosque.hasPrayerHall) updates.hasPrayerHall = true;
+    if (snapshot.women.lengthCm !== mosque.womenLengthCm) updates.womenLengthCm = snapshot.women.lengthCm;
+    if (snapshot.women.widthCm !== mosque.womenWidthCm) updates.womenWidthCm = snapshot.women.widthCm;
+  }
+  return updates;
+}
+
 export const seasonalExecutionSchema = z.object({
   men: prayerMeasurementsSchema,
   women: prayerMeasurementsSchema.nullable(),

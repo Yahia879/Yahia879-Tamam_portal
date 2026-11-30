@@ -4,7 +4,7 @@ import { hasRouteAccess } from "../client/src/lib/routePermissions";
 import type { TrpcContext } from "./_core/context";
 import { mawasimRouter } from "./routers/mawasim";
 import {
-  carpetArea, defaultSeasonalSettings, mayApplyForSeason, seasonalCapacity, seasonalExecutionSchema,
+  carpetArea, defaultSeasonalSettings, getSeasonalMosqueProfileUpdates, mayApplyForSeason, seasonalCapacity, seasonalExecutionSchema,
   seasonalMosqueLimit, seasonalMosqueSnapshotSchema, seasonalSettingsSchema,
   summarizeSeasonalCapacity,
 } from "../shared/mawasim";
@@ -65,6 +65,41 @@ describe("Mawasim season rules", () => {
   it("accepts mosque details without a map link and ignores legacy links", () => {
     expect(seasonalMosqueSnapshotSchema.parse(snapshot)).toEqual(snapshot);
     expect(seasonalMosqueSnapshotSchema.parse({ ...snapshot, mapsUrl: "https://maps.app.goo.gl/example" })).toEqual(snapshot);
+  });
+
+  it("detects only the mosque profile values that the submission will update", () => {
+    const mosque = {
+      city: "المدينة ",
+      district: snapshot.district,
+      address: snapshot.address,
+      capacity: snapshot.worshippers,
+      menLengthCm: men.lengthCm,
+      menWidthCm: men.widthCm,
+      womenLengthCm: women.lengthCm,
+      womenWidthCm: women.widthCm,
+      hasPrayerHall: true,
+      area: "20.00",
+    };
+    expect(getSeasonalMosqueProfileUpdates(mosque, snapshot, true)).toEqual({});
+
+    const edited = { ...snapshot, city: " أبها ", district: "المنسك", address: "العنوان الجديد", worshippers: 50 };
+    const locationUpdates = { city: "أبها", district: "المنسك", address: "العنوان الجديد", capacity: 50 };
+    expect(getSeasonalMosqueProfileUpdates(mosque, edited, false)).toEqual(locationUpdates);
+
+    const updatedMeasurements = {
+      ...snapshot,
+      men: { ...men, widthCm: 600 },
+      women: { lengthCm: 300, widthCm: 400 },
+    };
+    const mosqueWithoutWomenHall = { ...mosque, hasPrayerHall: false, womenLengthCm: null, womenWidthCm: null };
+    expect(getSeasonalMosqueProfileUpdates(mosqueWithoutWomenHall, updatedMeasurements, false)).toEqual({});
+    expect(getSeasonalMosqueProfileUpdates(mosqueWithoutWomenHall, updatedMeasurements, true)).toEqual({
+      menWidthCm: 600, area: "24.00", hasPrayerHall: true, womenLengthCm: 300, womenWidthCm: 400,
+    });
+
+    expect(getSeasonalMosqueProfileUpdates({ ...mosque, area: null }, { ...snapshot, women: null }, true)).toEqual({
+      area: "20.00",
+    });
   });
 
   it("reserves approved quantities and releases the unperformed balance after completion", () => {
