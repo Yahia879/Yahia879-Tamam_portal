@@ -5,6 +5,7 @@ import {
   getSeasonalGovernorate,
   seasonalMosqueLimit,
   seasonalServiceIds,
+  seasonalServiceLimitLabel,
   seasonalServices,
   type SeasonalExtraServiceItem,
   type SeasonalQuantities,
@@ -316,7 +317,7 @@ export function MawasimScheduleReportDocument({
                   <th className="p-2 sm:p-3 text-center font-bold">الكمية المطلوبة</th>
                   {request.approved && <th className="p-2 sm:p-3 text-center font-bold">الكمية المعتمدة</th>}
                   <th className="p-2 sm:p-3 text-center font-bold">الوحدة</th>
-                  <th className="p-2 sm:p-3 text-center font-bold">سقف المسجد</th>
+                  <th className="p-2 sm:p-3 text-center font-bold">الكمية المسموحة</th>
                 </tr>
               </thead>
               <tbody>
@@ -325,6 +326,7 @@ export function MawasimScheduleReportDocument({
                     const meta = seasonalServices[service];
                     const requestedAmount = request.requested[service] ?? 0;
                     const approvedAmount = request.approved?.[service] ?? 0;
+                    const limitLabel = seasonalServiceLimitLabel(service);
                     const ceiling = seasonalMosqueLimit(service, season.settings, request.snapshot.worshippers);
                     return (
                       <tr key={service} className="border-b">
@@ -339,7 +341,7 @@ export function MawasimScheduleReportDocument({
                         )}
                         <td className="p-2 sm:p-3 text-center text-gray-600">{meta.unit}</td>
                         <td className="p-2 sm:p-3 text-center text-gray-700 tabular-nums">
-                          {Number.isFinite(ceiling) ? `${displayQuantity(service, ceiling)} ${meta.unit}` : "بدون سقف"}
+                          {!limitLabel ? "—" : Number.isFinite(ceiling) ? `${displayQuantity(service, ceiling)} ${meta.unit}` : "بدون حد"}
                         </td>
                       </tr>
                     );

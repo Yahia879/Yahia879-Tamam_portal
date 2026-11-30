@@ -420,8 +420,13 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       const staffHtml = renderToStaticMarkup(<MawasimStaff />);
       expect(staffHtml).toContain("مدير الموسم: خالد العمري");
 
+      const allServicesSettings = defaultSeasonalSettings();
+      for (const s of Object.keys(allServicesSettings.services) as Array<keyof typeof allServicesSettings.services>) {
+        allServicesSettings.services[s] = { ...allServicesSettings.services[s], enabled: true, capacity: 100 };
+      }
       const editorHtml = renderToStaticMarkup(
         <SeasonEditor
+          season={{ id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: null, managerName: null, isOpen: true, settings: allServicesSettings }}
           employees={sampleStaffData(true).employees}
           onSave={vi.fn()}
           onCancel={vi.fn()}
@@ -429,6 +434,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       );
       expect(editorHtml).toContain("تعيين مدير للموسم");
       expect(editorHtml).toContain("اختر مدير الموسم");
+      expect(editorHtml).not.toContain("سقف المسجد");
+      expect(editorHtml).toContain("الكمية المسموحة للمسجد (م²)");
+      expect(editorHtml).toContain("كمية كراتين المياه المتاحة (كرتون)");
+      expect(editorHtml).toContain("الكمية المسموحة للمسجد (مسجد)");
     });
 
     it("supports mawasim.view_assigned and renamed 'عرض كافة المواسم' permission metadata", () => {

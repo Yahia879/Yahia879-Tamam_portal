@@ -9,6 +9,18 @@ export const seasonalServices = {
 } as const;
 export type SeasonalService = keyof typeof seasonalServices;
 export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalService[];
+
+const SEASONAL_SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
+  carpet: "الكمية المسموحة للمسجد",
+  water: "كمية كراتين المياه المتاحة",
+  audio: "الكمية المسموحة للمسجد",
+  fragrance: "الكمية المسموحة للمسجد",
+};
+
+export function seasonalServiceLimitLabel(service: SeasonalService): string | null {
+  if (service === "maintenance") return null;
+  return SEASONAL_SERVICE_LIMIT_LABELS[service] ?? "الكمية المسموحة للمسجد";
+}
 export const seasonalRequestStatuses = ["submitted", "approved", "scheduled", "completed", "rejected"] as const;
 export const seasonalStatusLabels: Record<typeof seasonalRequestStatuses[number], string> = {
   submitted: "قيد المراجعة", approved: "معتمد", scheduled: "مجدول", completed: "منفّذ", rejected: "معتذر عنه",

@@ -30,6 +30,7 @@ import {
   seasonalCapacity,
   seasonalMosqueLimit,
   seasonalServiceIds,
+  seasonalServiceLimitLabel,
   seasonalServices,
   seasonalStatusLabels,
   summarizeSeasonalByGovernorateCity,
@@ -1301,7 +1302,11 @@ export function SeasonEditor({
       ...current,
       services: {
         ...current.services,
-        [service]: { ...current.services[service], ...updates },
+        [service]: {
+          ...current.services[service],
+          ...updates,
+          ...(service === "maintenance" ? { perMosqueLimit: 0 } : {}),
+        },
       },
     }));
 
@@ -1522,15 +1527,18 @@ export function SeasonEditor({
                       </div>
                     </div>
 
-                    {limits.enabled && (
+                    {limits.enabled && (() => {
+                      const limitLabel = seasonalServiceLimitLabel(service);
+                      const fields = [
+                        ["capacity", `السعة (${meta.unit})`, meta.scale, "الحد الأقصى للخدمة"],
+                        ...(limitLabel ? [["perMosqueLimit", `${limitLabel} (${meta.unit})`, meta.scale, "0 = بدون حد"] as const] : []),
+                        ["budgetHalalas", "الميزانية (ريال)", 100, "اختياري"],
+                        ["unitPriceHalalas", "تكلفة الوحدة (ريال)", 100, "مطلوب مع الميزانية"],
+                      ] as const;
+                      return (
                       <div className="border-t border-border/50 bg-background/70 px-4 pb-4 pt-3.5 rounded-b-2xl">
-                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                          {([
-                            ["capacity", `السعة (${meta.unit})`, meta.scale, "الحد الأقصى للخدمة"],
-                            ["perMosqueLimit", `سقف المسجد (${meta.unit})`, meta.scale, "0 = بدون سقف"],
-                            ["budgetHalalas", "الميزانية (ريال)", 100, "اختياري"],
-                            ["unitPriceHalalas", "تكلفة الوحدة (ريال)", 100, "مطلوب مع الميزانية"],
-                          ] as const).map(([key, label, scale, hint]) => (
+                        <div className={cn("grid gap-3 sm:grid-cols-2", limitLabel ? "xl:grid-cols-4" : "xl:grid-cols-3")}>
+                          {fields.map(([key, label, scale, hint]) => (
                             <MawasimField key={key} label={label}>
                               <Input
                                 type="number"
@@ -1561,7 +1569,8 @@ export function SeasonEditor({
                           )}
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1857,15 +1866,16 @@ export function RequestDetails({
             {activeServices.map(service => {
               const meta = seasonalServices[service];
               const requestedAmount = request.requested[service] ?? 0;
+              const limitLabel = seasonalServiceLimitLabel(service);
               const ceiling = seasonalMosqueLimit(service, season.settings, request.snapshot.worshippers);
-              const exceedsCeiling = Number.isFinite(ceiling) && requestedAmount > ceiling;
+              const exceedsCeiling = Boolean(limitLabel) && Number.isFinite(ceiling) && requestedAmount > ceiling;
               return (
                 <div key={service} className="rounded-lg border border-border/50 bg-muted/20 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <p className="font-bold text-foreground">{meta.label}</p>
                     {exceedsCeiling && (
                       <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                        يتجاوز سقف المسجد
+                        يتجاوز الكمية المسموحة
                       </Badge>
                     )}
                   </div>
@@ -1873,9 +1883,9 @@ export function RequestDetails({
                     <span>
                       المطلوب: <strong className="text-foreground">{displayQuantity(service, requestedAmount)}</strong> {meta.unit}
                     </span>
-                    {Number.isFinite(ceiling) && (
+                    {limitLabel && Number.isFinite(ceiling) && (
                       <span>
-                        سقف المسجد: <strong className="text-foreground">{displayQuantity(service, ceiling)}</strong> {meta.unit}
+                        {limitLabel}: <strong className="text-foreground">{displayQuantity(service, ceiling)}</strong> {meta.unit}
                       </span>
                     )}
                     {request.approved && (

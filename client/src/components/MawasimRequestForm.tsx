@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
-  carpetArea, seasonalMosqueLimit, seasonalServiceIds, seasonalServices,
+  carpetArea, seasonalMosqueLimit, seasonalServiceIds, seasonalServiceLimitLabel, seasonalServices,
   type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities,
   type SeasonalService, type SeasonalRequestLimits,
 } from "@shared/mawasim";
@@ -101,13 +101,6 @@ const SERVICE_ICONS: Record<SeasonalService, typeof Sparkles> = {
 
 const MAINTENANCE_QUANTITY_HINT = "تُطلب الصيانة بحسب حاجة المسجد، ولا توجد كمية محددة للمسجد.";
 
-const SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
-  carpet: "الكمية المسموحة للمسجد",
-  water: "كمية كراتين المياه المتاحة",
-  audio: "الكمية المسموحة للمسجد",
-  fragrance: "الكمية المسموحة للمسجد",
-};
-
 function serviceAvailabilityText(
   service: SeasonalService,
   available: number,
@@ -115,8 +108,8 @@ function serviceAvailabilityText(
   unit: string,
 ): string | null {
   if (available <= 0) return "السعة غير متاحة حاليًا";
-  if (service === "maintenance") return null;
-  const limitLabel = SERVICE_LIMIT_LABELS[service] ?? "الكمية المسموحة للمسجد";
+  const limitLabel = seasonalServiceLimitLabel(service);
+  if (!limitLabel) return null;
   return Number.isFinite(ceiling)
     ? `${limitLabel}: ${displayQuantity(service, ceiling)} ${unit}`
     : `متاح في الموسم: ${displayQuantity(service, available)} ${unit}`;
