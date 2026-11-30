@@ -2007,14 +2007,25 @@ export function RequestDetails({
 
       {/* Modal تأكيد حذف الطلب */}
       <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
-        <DialogContent dir="rtl" className="sm:max-w-md rounded-2xl">
-          <DialogHeader className="text-right">
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-destructive">
-              <Trash2 className="size-4" />
+        <DialogContent
+          dir="rtl"
+          className="max-h-[calc(100dvh-1rem)] max-w-[calc(100%-1rem)] gap-5 overflow-y-auto rounded-2xl p-5 sm:max-w-2xl sm:p-8"
+        >
+          <DialogHeader className="text-right sm:text-right">
+            <DialogTitle className="flex items-center gap-2 pe-8 text-lg font-bold text-destructive">
+              <Trash2 className="size-4 shrink-0" />
               <span>تأكيد حذف الطلب</span>
             </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              هل أنت متأكد من حذف طلب مسجد <strong className="text-foreground">{request.mosqueName}</strong> (#{request.id}) نهائياً؟ لا يمكن التراجع عن هذا الإجراء.
+            <DialogDescription dir="rtl" className="space-y-2 text-right text-sm leading-relaxed sm:text-base">
+              <span className="block">
+                هل تريد حذف طلب مسجد{" "}
+                <strong className="wrap-anywhere text-foreground"><bdi>{request.mosqueName}</bdi></strong>{" "}
+                نهائيًا؟
+              </span>
+              <span className="block">
+                رقم الطلب <bdi dir="ltr" className="font-semibold tabular-nums text-foreground">#{request.id}</bdi>
+              </span>
+              <span className="block">لا يمكن التراجع عن هذا الإجراء.</span>
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:justify-start">
