@@ -26,6 +26,7 @@ export function sectionPermissionPrerequisite(permission: string): string | null
   if (permission !== "progress_reports.view" && PROGRESS_REPORT_PERMISSION_IDS.includes(permission)) return "progress_reports.view";
   if (permission.startsWith("progress_invoices.") && permission !== "progress_invoices.view") return "progress_invoices.view";
   if (permission === "mawasim.approve_requests" || permission === "mawasim.delete_requests") return "mawasim.view_requests";
+  if (permission === "settings_home_banner.edit") return "settings_home_banner.view";
   return BENEFICIARY_LOG_ACTIONS.includes(permission) ? "beneficiary_evaluations.evaluations_log" : requestReportInterventionPrerequisite(permission);
 }
 export function sectionPermissionDependents(permission: string): string[] {
@@ -36,6 +37,7 @@ export function sectionPermissionDependents(permission: string): string[] {
     ...(permission === "progress_reports.view" ? PROGRESS_REPORT_PERMISSION_IDS.filter(id => id !== permission) : []),
     ...(permission === "progress_invoices.view" ? PROGRESS_INVOICE_PERMISSION_IDS.filter(id => id !== permission) : []),
     ...(permission === "mawasim.view_requests" ? ["mawasim.approve_requests", "mawasim.delete_requests"] : []),
+    ...(permission === "settings_home_banner.view" ? ["settings_home_banner.edit"] : []),
     ...(permission === "beneficiary_evaluations.evaluations_log" ? BENEFICIARY_LOG_ACTIONS : report ? [report] : []),
     ...LINKED_PERMISSION_TARGETS.filter(target => linkedPermissionPrerequisites(target).includes(permission)),
   ];

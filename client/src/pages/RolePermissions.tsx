@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
+import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, toggleCalendarPermission } from "@shared/calendarPermissions";
@@ -513,6 +514,13 @@ export default function RolePermissions() {
       }
     }
 
+    if (permId.startsWith("settings_home_banner.") && permId !== "settings_home_banner.view") {
+      if (!selectedPerms.includes("settings_home_banner.view")) {
+        toast.warning("يجب تفعيل صلاحية 'عرض إعدادات بانر الصفحة الرئيسية' أولاً");
+        return;
+      }
+    }
+
     // منع تفعيل أي صلاحية فرعية لإدارة التصنيفات إذا كانت صلاحية العرض معطلة
     if (permId.startsWith("settings_categories.") && permId !== "settings_categories.view") {
       if (!selectedPerms.includes("settings_categories.view")) {
@@ -715,6 +723,9 @@ export default function RolePermissions() {
         // عند إلغاء تفعيل صلاحية عرض الهوية والشعارات
         if (permId === "settings_branding.view") {
           next = next.filter(id => !id.startsWith("settings_branding."));
+        }
+        if (permId === "settings_home_banner.view") {
+          next = next.filter(id => !id.startsWith("settings_home_banner."));
         }
         // عند إلغاء تفعيل صلاحية عرض التصنيفات
         if (permId === "settings_categories.view") {
@@ -1720,6 +1731,7 @@ export default function RolePermissions() {
       title: "الإعدادات",
       modules: [
         { id: "settings_branding", nameAr: "الهوية البصرية", icon: Palette, perms: ["view", "edit"] },
+        { id: "settings_home_banner", nameAr: "بانر الصفحة الرئيسية", icon: Sparkles, perms: HOME_BANNER_PERMISSIONS.map(p => p.action) },
         { id: "settings_categories", nameAr: "إدارة التصنيفات", icon: Tag, perms: ["view", "edit"] },
         { id: "services", nameAr: "البرامج والخدمات", icon: LayoutGrid, perms: ["view", "add", "edit", "delete"] },
         { id: "settings_escalation", nameAr: "تعيين وقت التأخير ومدد المراحل", icon: ShieldAlert, perms: ["view", "edit_durations", "edit_beneficiary_sla"] },
@@ -2051,6 +2063,12 @@ export default function RolePermissions() {
           nameAr: "الهوية البصرية", 
           icon: Palette, 
           perms: ["view", "edit_colors", "upload_logos", "delete_logos"] 
+        },
+        {
+          id: "settings_home_banner",
+          nameAr: "بانر الصفحة الرئيسية",
+          icon: Sparkles,
+          perms: HOME_BANNER_PERMISSIONS.map(p => p.action),
         },
         { 
           id: "settings_categories", 
@@ -2561,6 +2579,7 @@ export default function RolePermissions() {
         delete_logos: "حذف الشعارات والأختام المرفوعة",
         edit: "تعديل الهوية البصرية للمنصة"
       },
+      settings_home_banner: Object.fromEntries(HOME_BANNER_PERMISSIONS.map(p => [p.action, p.nameAr])),
       settings_contracts: {
         view: "عرض قوالب العقود",
         edit: "تعديل قوالب العقود"
@@ -2722,7 +2741,7 @@ export default function RolePermissions() {
   // منطق التحقق من الصلاحية
   const isPermissionGranted = (permId: string) => {
     if (permId.startsWith("projects.") || permId.startsWith("progress_reports.") || permId.startsWith("progress_invoices.") || permId.startsWith("board_analytics.") || permId.startsWith("information_dashboard.")) return validSelectedPerms.includes(permId);
-    if (permId.startsWith("mawasim.") || permId.startsWith("mosques.")) return validSelectedPerms.includes(permId);
+    if (permId.startsWith("mawasim.") || permId.startsWith("mosques.") || permId.startsWith("settings_home_banner.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("requester_") || permId.startsWith("escalation.") || permId.startsWith("requests.") || permId.startsWith("sedana_requests.") || permId.startsWith("pending_reports.") || permId.startsWith("beneficiary_evaluations.") || permId.startsWith("appointments.")) return validSelectedPerms.includes(permId);
     const isInventory =
       permId.startsWith("sedana_quotations") ||
@@ -2850,7 +2869,7 @@ export default function RolePermissions() {
                       // إظهار خيار "مواعيد الخاصة بي" فقط عند تخصيص الفريق الميداني
                       return true;
                     });
-                    const activePerms = isSuperAdmin && !module.id.startsWith("requester_") && !["mawasim", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
+                    const activePerms = isSuperAdmin && !module.id.startsWith("requester_") && !["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
                       ? modulePerms.filter((p: any) => {
                         const isInventory =
                           p.id.startsWith("sedana_quotations") ||
@@ -2884,7 +2903,7 @@ export default function RolePermissions() {
                               <CardTitle className="text-lg sm:text-xl font-bold truncate">{module.nameAr}</CardTitle>
                             </div>
                             <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto mt-1 sm:mt-0">
-                              {modulePerms.length > 0 && (!isSuperAdmin || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["mawasim", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
+                              {modulePerms.length > 0 && (!isSuperAdmin || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
                                 <Button
                                   variant="ghost"
                                   size="sm"
@@ -2945,6 +2964,7 @@ export default function RolePermissions() {
                                 (perm.id.startsWith("reports.") && perm.id !== "reports.view_stats" && !selectedPerms.includes("reports.view_stats")) ||
                                 (perm.id.startsWith("settings_org.signers_") && perm.id !== "settings_org.signers_view" && !selectedPerms.includes("settings_org.signers_view")) ||
                                 (perm.id.startsWith("settings_branding.") && perm.id !== "settings_branding.view" && !selectedPerms.includes("settings_branding.view")) ||
+                                (perm.id.startsWith("settings_home_banner.") && perm.id !== "settings_home_banner.view" && !selectedPerms.includes("settings_home_banner.view")) ||
                                 (perm.id.startsWith("settings_categories.") && perm.id !== "settings_categories.view" && !selectedPerms.includes("settings_categories.view")) ||
                                 (perm.id.startsWith("settings_escalation.") && perm.id !== "settings_escalation.view" && !selectedPerms.includes("settings_escalation.view")) ||
                                 (perm.id.startsWith("sedana_quotations.") && perm.id !== "sedana_quotations.view" && !selectedPerms.includes("sedana_quotations.view")) ||

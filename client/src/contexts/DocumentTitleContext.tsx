@@ -173,6 +173,7 @@ const ROUTE_TITLE_MAP: { pattern: RegExp; title: string }[] = [
   // إعدادات النظام والهوية
   { pattern: /^\/organization-settings\/?$/, title: "إعدادات الجمعية" },
   { pattern: /^\/branding\/?$/, title: "الهوية البصرية" },
+  { pattern: /^\/settings\/home-banner\/?$/, title: "إعدادات بانر الصفحة الرئيسية" },
   { pattern: /^\/settings\/?$/, title: "الإعدادات العامة" },
   { pattern: /^\/stage-settings\/?$/, title: "إعدادات المراحل" },
   { pattern: /^\/action-settings\/?$/, title: "إعدادات الإجراءات" },

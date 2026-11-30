@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS, MAWASIM_SUB_PERMISSION_IDS } from "@shared/mawasimPermissions";
+import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, calendarPermissionOverrides } from "@shared/calendarPermissions";
@@ -1824,6 +1825,13 @@ export default function UserPermissions() {
 
     }
 
+    if (permId.startsWith("settings_home_banner.") && permId !== "settings_home_banner.view") {
+      if (!isChecked("settings_home_banner.view")) {
+        toast.warning("يجب تفعيل صلاحية 'عرض إعدادات بانر الصفحة الرئيسية' أولاً");
+        return;
+      }
+    }
+
 
 
 
@@ -2953,6 +2961,8 @@ export default function UserPermissions() {
 
 
         if (permId === "settings_branding.view") cascadeRevoke("settings_branding.");
+
+        if (permId === "settings_home_banner.view") cascadeRevoke("settings_home_banner.");
 
 
 
@@ -5107,6 +5117,8 @@ export default function UserPermissions() {
 
       },
 
+      settings_home_banner: Object.fromEntries(HOME_BANNER_PERMISSIONS.map(p => [p.action, p.nameAr])),
+
 
 
       settings_categories: {
@@ -6831,6 +6843,13 @@ export default function UserPermissions() {
 
         },
 
+        {
+          id: "settings_home_banner",
+          nameAr: "بانر الصفحة الرئيسية",
+          icon: Sparkles,
+          perms: HOME_BANNER_PERMISSIONS.map(p => p.action),
+        },
+
 
 
         { 
@@ -7972,6 +7991,8 @@ export default function UserPermissions() {
 
 
                               (perm.id.startsWith("settings_branding.") && perm.id !== "settings_branding.view" && !isChecked("settings_branding.view")) ||
+
+                              (perm.id.startsWith("settings_home_banner.") && perm.id !== "settings_home_banner.view" && !isChecked("settings_home_banner.view")) ||
 
 
 

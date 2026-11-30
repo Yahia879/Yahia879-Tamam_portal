@@ -3,6 +3,7 @@ import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermission
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
 import { canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
+import { canViewHomeBannerSettings } from "@shared/homeBanner";
 import { isDashboardViewerUser } from "./dashboardViewer";
 import { informationDashboardTabs } from "@shared/informationDashboardPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS, boardAnalyticsTabs } from "@shared/boardAnalyticsPermissions";
@@ -339,6 +340,8 @@ export const ROUTE_PERMISSION_MAP: Record<string, string | string[]> = {
     "settings_branding.edit_colors",
     "settings_branding.upload_logos",
     "settings_branding.delete_logos",
+    "settings_home_banner.view",
+    "settings_home_banner.edit",
     "settings_contracts.view",
     "settings_contracts.edit",
     "settings_categories.view",
@@ -372,6 +375,10 @@ export const ROUTE_PERMISSION_MAP: Record<string, string | string[]> = {
     "settings_branding.edit_colors",
     "settings_branding.upload_logos",
     "settings_branding.delete_logos"
+  ],
+  "/settings/home-banner": [
+    "settings_home_banner.view",
+    "settings_home_banner.edit"
   ],
   "/organization-settings": [
     "settings_org.view",
@@ -699,6 +706,9 @@ export function hasRouteAccess(
   if (pathname.replace(/\/$/, "") === "/requests/seasonal") {
     return userPermissions.includes("requests.create_seasonal_request") || canViewMawasim(userRole, userPermissions);
   }
+  if (pathname.replace(/\/$/, "") === "/settings/home-banner") {
+    return canViewHomeBannerSettings(userPermissions);
+  }
   if (pathname.replace(/\/$/, "") === "/board-executive") {
     return userPermissions.includes("board_chairman");
   }
@@ -1019,6 +1029,23 @@ export function getUserHomeRoute(user: any): string {
 
   // الملاذ الأخير
   return "/profile";
+}
+
+export function resolvePostLoginRedirect(
+  search: string,
+  user: { role?: string | null; permissions?: string[] | null; customRole?: any } | null | undefined,
+  fallbackPath: string,
+): string {
+  const rawRedirect = new URLSearchParams(search).get("redirect")?.trim() ?? "";
+  if (!rawRedirect.startsWith("/") || rawRedirect.startsWith("//")) return fallbackPath;
+  const cleanPath = rawRedirect.split("?")[0];
+  if (["/", "/login", "/admin/login", "/register", "/403"].includes(cleanPath)) return fallbackPath;
+  const role = user?.role ?? "";
+  const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+  if (role === "service_requester") {
+    return REQUESTER_ROUTES.has(cleanPath) ? rawRedirect : fallbackPath;
+  }
+  return hasRouteAccess(cleanPath, role, perms, Boolean(user?.customRole)) ? rawRedirect : fallbackPath;
 }
 
 

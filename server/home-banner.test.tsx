@@ -1,0 +1,279 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { getTableName } from "drizzle-orm";
+import { organizationSettings } from "../drizzle/schema";
+import {
+  DEFAULT_HOME_BANNER,
+  HOME_BANNER_PERMISSION_IDS,
+  isValidHomeBannerUrl,
+  resolveHomeBanner,
+} from "../shared/homeBanner";
+import {
+  sectionPermissionDependents,
+  sectionPermissionPrerequisite,
+  sectionPermissionSelection,
+} from "../shared/sectionPermissions";
+import { isStrictPermission } from "../client/src/hooks/usePermission";
+import { hasRouteAccess, resolvePostLoginRedirect } from "../client/src/lib/routePermissions";
+
+const state = vi.hoisted(() => ({
+  user: {
+    id: 1,
+    name: "مدير النظام",
+    email: "admin@example.com",
+    role: "super_admin",
+    status: "active",
+  } as any,
+  permissions: [] as string[],
+  orgRows: [] as any[],
+  updatedPayloads: [] as any[],
+  insertedPayloads: [] as any[],
+  data: {} as Record<string, any>,
+}));
+
+vi.mock("@/_core/hooks/useAuth", () => ({
+  useAuth: () => ({
+    user: state.user,
+    isAuthenticated: Boolean(state.user),
+    loading: false,
+    logout: vi.fn(),
+  }),
+}));
+
+vi.mock("wouter", () => ({
+  Link: ({ href, children }: any) => <a href={href}>{children}</a>,
+  useLocation: () => ["/settings/home-banner", vi.fn()],
+  useSearch: () => "",
+}));
+
+vi.mock("@/contexts/ThemeContext", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
+}));
+
+vi.mock("@/lib/trpc", () => {
+  function proxy(path: string[] = []): any {
+    return new Proxy(() => undefined, {
+      get: (_target, name: string) => {
+        if (name === "useQuery") {
+          return (_input: any, options: any = {}) => {
+            const key = path.join(".");
+            const enabled = options.enabled !== false;
+            if (key === "permissions.getUserPermissions") {
+              return { data: enabled ? state.permissions : undefined, isLoading: false, error: null, refetch: vi.fn() };
+            }
+            return {
+              data: enabled ? state.data[key] : undefined,
+              isLoading: false,
+              isFetching: false,
+              error: null,
+              refetch: vi.fn(),
+            };
+          };
+        }
+        if (name === "useMutation") {
+          return () => ({ mutate: vi.fn(), isPending: false });
+        }
+        if (name === "useUtils") return () => proxy();
+        if (name === "invalidate") return vi.fn();
+        return proxy([...path, name]);
+      },
+    });
+  }
+  return { trpc: proxy() };
+});
+
+vi.mock("./db", () => ({
+  getDb: async () => ({
+    select: () => ({
+      from: (table: any) => {
+        const rows = getTableName(table) === "organization_settings" ? state.orgRows : [];
+        const chain: any = {
+          leftJoin: () => chain,
+          where: () => chain,
+          limit: async () => rows,
+          then: (resolve: any, reject?: any) => Promise.resolve(rows).then(resolve, reject),
+        };
+        return chain;
+      },
+    }),
+    insert: () => ({
+      values: async (vals: any) => {
+        state.insertedPayloads.push(vals);
+        return [{ id: 1 }];
+      },
+    }),
+    update: () => ({
+      set: (vals: any) => ({
+        where: async () => {
+          state.updatedPayloads.push(vals);
+        },
+      }),
+    }),
+  }),
+}));
+
+vi.mock("./permissions", () => ({
+  calculateUserPermissions: async () => state.permissions,
+}));
+
+vi.mock("./seoHelper", () => ({
+  invalidateSeoCache: vi.fn(),
+}));
+
+import { organizationRouter } from "./routers/organization";
+
+let LandingPage: React.ComponentType;
+let HomeBannerSettings: React.ComponentType;
+let HomeAnnouncementBanner: React.ComponentType<any>;
+
+beforeAll(async () => {
+  vi.stubGlobal("React", React);
+  LandingPage = (await import("../client/src/pages/LandingPage")).default;
+  HomeBannerSettings = (await import("../client/src/pages/HomeBannerSettings")).default;
+  HomeAnnouncementBanner = (await import("../client/src/components/HomeAnnouncementBanner")).HomeAnnouncementBanner;
+});
+
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+  state.user = {
+    id: 1,
+    name: "مدير النظام",
+    email: "admin@example.com",
+    role: "super_admin",
+    status: "active",
+  };
+  state.permissions = [];
+  state.orgRows = [];
+  state.updatedPayloads = [];
+  state.insertedPayloads = [];
+  state.data = {
+    "notifications.getUnreadCount": { count: 0 },
+    "notifications.getRecent": [],
+    "organization.getSettings": {
+      organizationName: "بوابة منارة",
+      organizationNameShort: "لإدارة طلبات المساجد",
+      homeBanner: DEFAULT_HOME_BANNER,
+    },
+    "organization.getHomeBanner": DEFAULT_HOME_BANNER,
+  };
+});
+
+describe("Home announcement banner, settings, and permissions", () => {
+  it("provides Ramadan rehabilitation defaults and validates URLs safely", () => {
+    expect(DEFAULT_HOME_BANNER.enabled).toBe(true);
+    expect(DEFAULT_HOME_BANNER.buttonText).toBe("التأهيل الرمضاني");
+    expect(DEFAULT_HOME_BANNER.buttonUrl).toBe("/requester/mawasim");
+
+    expect(isValidHomeBannerUrl("/requester/mawasim")).toBe(true);
+    expect(isValidHomeBannerUrl("https://example.org/campaign")).toBe(true);
+    expect(isValidHomeBannerUrl("//evil.example.com")).toBe(false);
+    expect(isValidHomeBannerUrl("javascript:alert(1)")).toBe(false);
+
+    const resolved = resolveHomeBanner({ buttonUrl: "//bad", title: "إعلان طارئ" });
+    expect(resolved.title).toBe("إعلان طارئ");
+    expect(resolved.buttonUrl).toBe("/requester/mawasim");
+  });
+
+  it("enforces strict permissions, prerequisites, route access, and safe post-login redirects", () => {
+    expect(HOME_BANNER_PERMISSION_IDS).toEqual([
+      "settings_home_banner.view",
+      "settings_home_banner.edit",
+    ]);
+    expect(isStrictPermission("settings_home_banner.view")).toBe(true);
+    expect(isStrictPermission("settings_home_banner.edit")).toBe(true);
+    expect(sectionPermissionPrerequisite("settings_home_banner.edit")).toBe("settings_home_banner.view");
+    expect(sectionPermissionDependents("settings_home_banner.view")).toContain("settings_home_banner.edit");
+    expect(sectionPermissionSelection(["settings_home_banner.edit"])).not.toContain("settings_home_banner.edit");
+    expect(sectionPermissionSelection(["settings_home_banner.view", "settings_home_banner.edit"])).toEqual([
+      "settings_home_banner.view",
+      "settings_home_banner.edit",
+    ]);
+
+    expect(hasRouteAccess("/settings/home-banner", "projects_office", [], false)).toBe(false);
+    expect(hasRouteAccess("/settings/home-banner", "projects_office", ["*"], false)).toBe(false);
+    expect(hasRouteAccess("/settings/home-banner", "projects_office", ["settings_home_banner.view"], false)).toBe(true);
+
+    expect(
+      resolvePostLoginRedirect("?redirect=%2Frequester%2Fmawasim", { role: "service_requester", permissions: [] }, "/requester"),
+    ).toBe("/requester/mawasim");
+    expect(
+      resolvePostLoginRedirect("?redirect=//evil.com", { role: "service_requester", permissions: [] }, "/requester"),
+    ).toBe("/requester");
+  });
+
+  it("protects updateHomeBanner with settings_home_banner.edit and persists settings", async () => {
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    const caller = organizationRouter.createCaller({
+      user: { id: 1, role: "projects_office", status: "active" },
+      req: {},
+      res: {},
+    } as any);
+
+    const initial = await caller.getHomeBanner();
+    expect(initial.buttonText).toBe("التأهيل الرمضاني");
+
+    state.permissions = ["settings_home_banner.view"];
+    await expect(
+      caller.updateHomeBanner({
+        ...DEFAULT_HOME_BANNER,
+        variant: "rose",
+        badgeText: "عاجل",
+        title: "صيانة طارئة",
+        description: "نداء عاجل للمساجد المتضررة",
+        buttonText: "تقديم بلاغ",
+        buttonUrl: "/request-form-dynamic",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    const updated = await caller.updateHomeBanner({
+      ...DEFAULT_HOME_BANNER,
+      variant: "rose",
+      badgeText: "عاجل",
+      title: "صيانة طارئة",
+      description: "نداء عاجل للمساجد المتضررة",
+      buttonText: "تقديم بلاغ",
+      buttonUrl: "/request-form-dynamic",
+    });
+    expect(updated.variant).toBe("rose");
+    expect(state.updatedPayloads.at(-1)?.homeBanner).toEqual(updated);
+  });
+
+  it("renders banner on LandingPage when enabled and respects permissions on HomeBannerSettings", () => {
+    state.user = null;
+    const landingEnabled = renderToStaticMarkup(<LandingPage />);
+    expect(landingEnabled).toContain("التأهيل الرمضاني");
+    expect(landingEnabled).toContain('href="/requester/mawasim"');
+
+    state.data["organization.getSettings"] = {
+      organizationName: "بوابة منارة",
+      homeBanner: { ...DEFAULT_HOME_BANNER, enabled: false },
+    };
+    const landingDisabled = renderToStaticMarkup(<LandingPage />);
+    expect(landingDisabled).not.toContain('href="/requester/mawasim"');
+
+    const hiddenBanner = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, enabled: false }} />,
+    );
+    expect(hiddenBanner).toBe("");
+
+    state.user = { id: 1, name: "موظف", role: "projects_office", status: "active" };
+    state.permissions = [];
+    const deniedSettings = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(deniedSettings).toContain("ليس لديك صلاحية الوصول إلى إعدادات بانر الصفحة الرئيسية");
+
+    state.permissions = ["settings_home_banner.view"];
+    const viewOnlySettings = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(viewOnlySettings).toContain("أنت في وضع العرض فقط");
+    expect(viewOnlySettings).not.toContain(">حفظ التعديلات<");
+    expect(viewOnlySettings).not.toContain("قالب: إعلان خدمة / نداء طارئ");
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    const editableSettings = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(editableSettings).toContain(">حفظ التعديلات<");
+    expect(editableSettings).toContain("نسخ الرابط المباشر");
+    expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
+  });
+});

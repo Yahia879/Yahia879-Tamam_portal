@@ -10,6 +10,11 @@ import { organizationSettings, signatories, users, userPermissions, permissions,
 import { eq, and, ne, sql, inArray, isNull, or } from "drizzle-orm";
 import { calculateUserPermissions } from "../permissions";
 import { invalidateSeoCache } from "../seoHelper";
+import {
+  DEFAULT_HOME_BANNER,
+  homeBannerSettingsSchema,
+  resolveHomeBanner,
+} from "../../shared/homeBanner";
 
 async function ensureSignatoriesUserIdColumn(db: any) {
   try {
@@ -69,11 +74,52 @@ export const organizationRouter = router({
         signatoryTitle: "",
         signatoryPhone: "",
         signatoryEmail: "",
+        homeBanner: DEFAULT_HOME_BANNER,
       };
     }
     
-    return settings[0];
+    return {
+      ...settings[0],
+      homeBanner: resolveHomeBanner((settings[0] as any).homeBanner),
+    };
   }),
+
+  getHomeBanner: publicProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) return DEFAULT_HOME_BANNER;
+    const settings = await db.select({ homeBanner: organizationSettings.homeBanner }).from(organizationSettings).limit(1);
+    return resolveHomeBanner(settings[0]?.homeBanner);
+  }),
+
+  updateHomeBanner: protectedProcedure
+    .input(homeBannerSettingsSchema)
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      if (!userPermissions.includes("settings_home_banner.edit")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل بانر الصفحة الرئيسية" });
+      }
+
+      const normalized = resolveHomeBanner(input);
+      const existing = await db.select({ id: organizationSettings.id }).from(organizationSettings).limit(1);
+
+      if (existing.length === 0) {
+        await db.insert(organizationSettings).values({
+          organizationName: "بوابة منارة",
+          homeBanner: normalized,
+          updatedBy: ctx.user.id,
+        });
+      } else {
+        await db.update(organizationSettings)
+          .set({ homeBanner: normalized, updatedBy: ctx.user.id })
+          .where(eq(organizationSettings.id, existing[0].id));
+      }
+
+      invalidateSeoCache();
+      return normalized;
+    }),
 
   // جلب شعار الجمعية بصيغة Base64 لتصدير ملفات الـ PDF بشكل نظيف ودون مشاكل Tainted Canvas
   getLogoBase64: publicProcedure.query(async () => {

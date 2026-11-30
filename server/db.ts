@@ -549,6 +549,13 @@ export async function ensureSchemaUpdated(p: mysql.Pool): Promise<void> {
       await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN extraServices JSON NULL AFTER requested");
     }
 
+    // إضافة عمود إعدادات بانر الصفحة الرئيسية في جدول organization_settings إن لم يكن موجوداً
+    const [orgSettingCols] = await promisePool.query<mysql.RowDataPacket[]>("SHOW COLUMNS FROM organization_settings");
+    const orgSettingColNames = new Set(Array.isArray(orgSettingCols) ? orgSettingCols.map((c: any) => c.Field) : []);
+    if (!orgSettingColNames.has("homeBanner")) {
+      await promisePool.query("ALTER TABLE organization_settings ADD COLUMN homeBanner JSON NULL");
+    }
+
     // إنشاء جدول استثناءات برنامج مواسم وتحديث فهرس الموسم/المسجد ليدعم الاستثناءات المعتمدة
     await promisePool.query(`
       CREATE TABLE IF NOT EXISTS mawasim_exceptions (

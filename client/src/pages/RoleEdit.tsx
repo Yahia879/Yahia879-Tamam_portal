@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
+import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, toggleCalendarPermission } from "@shared/calendarPermissions";
@@ -403,6 +404,12 @@ const superAdminGroups = [
           "upload_logos",
           "delete_logos"
         ] 
+      },
+      {
+        id: "settings_home_banner",
+        nameAr: "بانر الصفحة الرئيسية",
+        icon: Sparkles,
+        perms: HOME_BANNER_PERMISSIONS.map(p => p.action),
       },
       { 
         id: "settings_categories", 
@@ -845,6 +852,7 @@ const getDescriptiveLabel = (moduleId: string, action: string) => {
       delete_logos: "حذف الشعارات والأختام المرفوعة",
       edit: "تعديل الهوية البصرية للمنصة"
     },
+    settings_home_banner: Object.fromEntries(HOME_BANNER_PERMISSIONS.map(p => [p.action, p.nameAr])),
     settings_contracts: {
       view: "عرض قوالب العقود",
       edit: "تعديل قوالب العقود"
@@ -1417,6 +1425,13 @@ export default function RoleEdit() {
       }
     }
 
+    if (permId.startsWith("settings_home_banner.") && permId !== "settings_home_banner.view") {
+      if (!selectedPerms.includes("settings_home_banner.view")) {
+        toast.warning("يجب تفعيل صلاحية 'عرض إعدادات بانر الصفحة الرئيسية' أولاً");
+        return;
+      }
+    }
+
     // منع تفعيل أي صلاحية فرعية لإدارة التصنيفات إذا كانت صلاحية العرض معطلة
     if (permId.startsWith("settings_categories.") && permId !== "settings_categories.view") {
       if (!selectedPerms.includes("settings_categories.view")) {
@@ -1605,6 +1620,9 @@ export default function RoleEdit() {
         // عند إلغاء تفعيل صلاحية عرض الهوية والشعارات
         if (permId === "settings_branding.view") {
           next = next.filter(id => !id.startsWith("settings_branding."));
+        }
+        if (permId === "settings_home_banner.view") {
+          next = next.filter(id => !id.startsWith("settings_home_banner."));
         }
         // عند إلغاء تفعيل صلاحية عرض التصنيفات
         if (permId === "settings_categories.view") {
@@ -2073,6 +2091,7 @@ export default function RoleEdit() {
                               (perm.id.startsWith("reports.") && perm.id !== "reports.view_stats" && !selectedPerms.includes("reports.view_stats")) ||
                               (perm.id.startsWith("settings_org.signers_") && perm.id !== "settings_org.signers_view" && !selectedPerms.includes("settings_org.signers_view")) ||
                               (perm.id.startsWith("settings_branding.") && perm.id !== "settings_branding.view" && !selectedPerms.includes("settings_branding.view")) ||
+                              (perm.id.startsWith("settings_home_banner.") && perm.id !== "settings_home_banner.view" && !selectedPerms.includes("settings_home_banner.view")) ||
                               (perm.id.startsWith("settings_categories.") && perm.id !== "settings_categories.view" && !selectedPerms.includes("settings_categories.view")) ||
                               (perm.id.startsWith("settings_escalation.") && perm.id !== "settings_escalation.view" && !selectedPerms.includes("settings_escalation.view")) ||
                               (perm.id.startsWith("sedana_quotations.") && perm.id !== "sedana_quotations.view" && !selectedPerms.includes("sedana_quotations.view")) ||

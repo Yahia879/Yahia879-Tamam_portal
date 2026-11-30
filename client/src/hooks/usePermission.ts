@@ -7,6 +7,7 @@ import { isProgressReportPermission } from "@shared/progressReportPermissions";
 import { isProjectPermission } from "@shared/projectPermissions";
 import { isBoardExecutivePermission } from "@shared/boardExecutivePermissions";
 import { isMawasimPermission } from "@shared/mawasimPermissions";
+import { isHomeBannerPermission } from "@shared/homeBanner";
 
 /**
  * التحقق مما إذا كانت الصلاحية تابعة لقسم إدارة المخزون
@@ -57,6 +58,7 @@ export function isStrictPermission(permission: string): boolean {
     isProjectPermission(permission) ||
     isBoardExecutivePermission(permission) ||
     isMawasimPermission(permission) ||
+    isHomeBannerPermission(permission) ||
     permission === "requests" || permission.startsWith("requests.") ||
     permission === "sedana_requests" || permission.startsWith("sedana_requests.") ||
     isInventoryPermission(permission) ||

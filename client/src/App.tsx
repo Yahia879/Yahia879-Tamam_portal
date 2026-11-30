@@ -84,6 +84,7 @@ import VisitReportPage from "./pages/VisitReportPage";
 import Partners from "./pages/Partners";
 import Branding from "./pages/Branding";
 import Settings from "./pages/Settings";
+import HomeBannerSettings from "./pages/HomeBannerSettings";
 import Profile from "./pages/Profile";
 import Notifications from "./pages/Notifications";
 import NotificationCustomization from "./pages/NotificationCustomization";
@@ -405,6 +406,7 @@ function Router() {
       <Route path="/partners">{() => <AdminRoute component={Partners} />}</Route>
       <Route path="/branding">{() => <AdminRoute component={Branding} />}</Route>
       <Route path="/settings">{() => <AdminRoute component={Settings} />}</Route>
+      <Route path="/settings/home-banner">{() => <AdminRoute component={HomeBannerSettings} />}</Route>
       <Route path="/profile" component={Profile} />
       <Route path="/notifications" component={Notifications} />
       <Route path="/reports">{() => <AdminRoute component={Reports} />}</Route>

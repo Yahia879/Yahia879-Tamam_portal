@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   Clock,
   Send,
+  Megaphone,
 } from "lucide-react";
 
 interface SettingCard {
@@ -56,6 +57,16 @@ const settingCards: SettingCard[] = [
     bgColor: "bg-purple-50 dark:bg-purple-950/30",
     group: "الجمعية",
     permission: "settings_branding.view",
+  },
+  {
+    icon: Megaphone,
+    title: "بانر الصفحة الرئيسية",
+    description: "تخصيص بطاقة الإعلان والخدمات الطارئة أو الموسمية (مثل التأهيل الرمضاني) والرابط المباشر",
+    path: "/settings/home-banner",
+    color: "text-emerald-600",
+    bgColor: "bg-emerald-50 dark:bg-emerald-950/30",
+    group: "الجمعية",
+    permission: "settings_home_banner.view",
   },
   // مجموعة: إدارة البيانات
   {
@@ -176,6 +187,12 @@ export default function Settings() {
       return (
         effectivePermissions.some(p => p.startsWith("settings_branding.")) ||
         effectivePermissions.includes("settings_branding")
+      );
+    }
+    if (perm === "settings_home_banner.view" || perm === "settings_home_banner.edit") {
+      return (
+        effectivePermissions.some(p => p.startsWith("settings_home_banner.")) ||
+        effectivePermissions.includes("settings_home_banner")
       );
     }
     if (perm === "settings_categories.view") {

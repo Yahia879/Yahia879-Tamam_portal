@@ -1,0 +1,133 @@
+import { z } from "zod";
+
+export const HOME_BANNER_VARIANTS = ["emerald", "amber", "teal", "rose"] as const;
+export type HomeBannerVariant = (typeof HOME_BANNER_VARIANTS)[number];
+
+export function isValidHomeBannerUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export const homeBannerSettingsSchema = z.object({
+  enabled: z.boolean(),
+  showOnRequesterDashboard: z.boolean(),
+  variant: z.enum(HOME_BANNER_VARIANTS),
+  badgeText: z.string().trim().min(1, "أدخل نص الشارة.").max(60, "الحد الأقصى للشارة ٦٠ حرفاً."),
+  title: z.string().trim().min(2, "أدخل العنوان الرئيسي للبانر.").max(140, "الحد الأقصى للعنوان ١٤٠ حرفاً."),
+  description: z.string().trim().min(4, "أدخل وصف الإعلان أو الخدمة.").max(400, "الحد الأقصى للوصف ٤٠٠ حرف."),
+  buttonText: z.string().trim().min(1, "أدخل نص الزر.").max(60, "الحد الأقصى لنص الزر ٦٠ حرفاً."),
+  buttonUrl: z
+    .string()
+    .trim()
+    .max(500, "الرابط طويل جداً.")
+    .refine(isValidHomeBannerUrl, "أدخل رابطاً داخلياً يبدأ بـ / أو رابطاً خارجياً يبدأ بـ https:// أو http://."),
+  secondaryNote: z.string().trim().max(160, "الحد الأقصى للملاحظة ١٦٠ حرفاً.").default(""),
+});
+
+export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
+
+export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
+  enabled: true,
+  showOnRequesterDashboard: true,
+  variant: "emerald",
+  badgeText: "التأهيل الرمضاني",
+  title: "برنامج التأهيل الرمضاني للمساجد — مواسم",
+  description:
+    "بادر الآن بتسجيل احتياج مسجدك ضمن حملة التأهيل الرمضاني والخدمات الموسمية المتاحة عبر البوابة بكل يسر وسهولة.",
+  buttonText: "التأهيل الرمضاني",
+  buttonUrl: "/requester/mawasim",
+  secondaryNote: "متاح التقديم المباشر عبر الرابط المخصص لبوابة برنامج مواسم",
+};
+
+export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeBannerSettings }> = [
+  {
+    id: "ramadan",
+    label: "حملة التأهيل الرمضاني",
+    data: DEFAULT_HOME_BANNER,
+  },
+  {
+    id: "urgent",
+    label: "إعلان خدمة / نداء طارئ",
+    data: {
+      enabled: true,
+      showOnRequesterDashboard: true,
+      variant: "rose",
+      badgeText: "إعلان هام وعاجل",
+      title: "استقبال طلبات الاحتياج الطارئ للمساجد",
+      description:
+        "تتيح الجمعية الآن استقبال البلاغات والاحتياجات العاجلة للمساجد لمعالجتها بشكل فوري حسب الأولوية.",
+      buttonText: "تقديم طلب عاجل",
+      buttonUrl: "/request-form-dynamic",
+      secondaryNote: "يُرجى إرفاق تفاصيل الاحتياج وصور الموقع لتسريع الاستجابة",
+    },
+  },
+];
+
+export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_HOME_BANNER };
+  const record = raw as Record<string, unknown>;
+  const variant = HOME_BANNER_VARIANTS.includes(record.variant as HomeBannerVariant)
+    ? (record.variant as HomeBannerVariant)
+    : DEFAULT_HOME_BANNER.variant;
+  const pickString = (key: keyof HomeBannerSettings, fallback: string) => {
+    const val = record[key];
+    return typeof val === "string" && val.trim().length > 0 ? val.trim() : fallback;
+  };
+  const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
+
+  return {
+    enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
+    showOnRequesterDashboard:
+      typeof record.showOnRequesterDashboard === "boolean"
+        ? record.showOnRequesterDashboard
+        : DEFAULT_HOME_BANNER.showOnRequesterDashboard,
+    variant,
+    badgeText: pickString("badgeText", DEFAULT_HOME_BANNER.badgeText),
+    title: pickString("title", DEFAULT_HOME_BANNER.title),
+    description: pickString("description", DEFAULT_HOME_BANNER.description),
+    buttonText: pickString("buttonText", DEFAULT_HOME_BANNER.buttonText),
+    buttonUrl: isValidHomeBannerUrl(buttonUrlRaw) ? buttonUrlRaw : DEFAULT_HOME_BANNER.buttonUrl,
+    secondaryNote:
+      typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
+  };
+}
+
+export const HOME_BANNER_PERMISSIONS = [
+  {
+    id: "settings_home_banner.view",
+    action: "view",
+    nameAr: "عرض إعدادات بانر الصفحة الرئيسية",
+    nameEn: "View Home Banner Settings",
+    description: "عرض صفحة إعدادات البانر والإعلانات البارزة في الصفحة الرئيسية",
+  },
+  {
+    id: "settings_home_banner.edit",
+    action: "edit",
+    nameAr: "تعديل وتخصيص بانر الصفحة الرئيسية",
+    nameEn: "Edit Home Banner Settings",
+    description: "تعديل محتوى البانر والزر والرابط المباشر وتفعيل أو إخفاء ظهوره",
+  },
+] as const;
+
+export const HOME_BANNER_PERMISSION_IDS: string[] = HOME_BANNER_PERMISSIONS.map(p => p.id);
+
+export function isHomeBannerPermission(permission: string): boolean {
+  return permission === "settings_home_banner" || permission.startsWith("settings_home_banner.");
+}
+
+export function canViewHomeBannerSettings(permissions?: readonly string[]): boolean {
+  if (!permissions) return false;
+  return permissions.includes("settings_home_banner.view") || permissions.includes("settings_home_banner.edit");
+}
+
+export function canEditHomeBannerSettings(permissions?: readonly string[]): boolean {
+  if (!permissions) return false;
+  return permissions.includes("settings_home_banner.edit");
+}

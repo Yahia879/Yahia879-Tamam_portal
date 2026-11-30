@@ -66,27 +66,28 @@ export const SEASONAL_SUBMISSION_NOTICE =
 
 export function SeasonalRegistrationNotice({ className }: { className?: string }) {
   return (
-    <Alert
+    <div
+      role="alert"
       dir="rtl"
       className={cn(
-        "rounded-2xl border-amber-300/85 bg-gradient-to-l from-amber-50/95 via-amber-50/75 to-background p-4 sm:p-5 text-right text-amber-950 shadow-xs dark:border-amber-800/70 dark:from-amber-950/40 dark:via-amber-950/25 dark:to-background dark:text-amber-100",
+        "w-full rounded-2xl border border-amber-300/85 bg-gradient-to-l from-amber-50/95 via-amber-50/75 to-background p-4 sm:p-5 text-right text-amber-950 shadow-xs dark:border-amber-800/70 dark:from-amber-950/40 dark:via-amber-950/25 dark:to-background dark:text-amber-100",
         className,
       )}
     >
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
-          <AlertTriangle className="size-5" />
+      <div className="flex items-start gap-3 sm:gap-3.5">
+        <div className="mt-0.5 flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+          <AlertTriangle className="size-4 sm:size-5" />
         </div>
-        <div className="space-y-1 text-right">
-          <AlertTitle className="text-right text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-200">
+        <div className="min-w-0 flex-1 space-y-1 text-right">
+          <h2 className="text-sm sm:text-base font-extrabold leading-snug text-amber-900 dark:text-amber-200">
             تنبيه هام حول التسجيل
-          </AlertTitle>
-          <AlertDescription className="text-right text-xs sm:text-sm leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+          </h2>
+          <p className="text-xs sm:text-sm leading-relaxed text-amber-900/90 dark:text-amber-200/90">
             {SEASONAL_PRE_SUBMIT_NOTICE}
-          </AlertDescription>
+          </p>
         </div>
       </div>
-    </Alert>
+    </div>
   );
 }
 

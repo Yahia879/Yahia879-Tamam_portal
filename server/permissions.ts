@@ -1,5 +1,6 @@
 import { MOSQUE_PERMISSION_IDS } from "../shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimPermission, MAWASIM_PERMISSIONS, MAWASIM_PERMISSION_IDS } from "../shared/mawasimPermissions";
+import { HOME_BANNER_PERMISSIONS, HOME_BANNER_PERMISSION_IDS, isHomeBannerPermission } from "../shared/homeBanner";
 import { isProgressInvoicePermission, PROGRESS_INVOICE_PERMISSION_IDS } from "../shared/progressInvoicePermissions";
 import { isProgressReportPermission, PROGRESS_REPORT_PERMISSION_IDS } from "../shared/progressReportPermissions";
 import { isProjectPermission, PROJECT_PERMISSION_IDS } from "../shared/projectPermissions";
@@ -67,6 +68,9 @@ export const PERMISSION_EXPANSION: Record<string, string[]> = {
   "mawasim.view_requests": ["mawasim.view_requests"],
   "mawasim.approve_requests": ["mawasim.approve_requests", "mawasim.view_requests"],
   "mawasim.delete_requests": ["mawasim.delete_requests", "mawasim.view_requests"],
+  settings_home_banner: HOME_BANNER_PERMISSION_IDS,
+  "settings_home_banner.view": ["settings_home_banner.view"],
+  "settings_home_banner.edit": ["settings_home_banner.edit", "settings_home_banner.view"],
   board_analytics: [],
   ...Object.fromEntries(BOARD_ANALYTICS_PERMISSION_IDS.map(permission => [permission, [permission]])),
   pending_reports: REQUEST_REPORT_PERMISSION_IDS,
@@ -2341,6 +2345,19 @@ async function ensureAllCustomPermissionsExist(db: any) {
       const [existing] = await db.select({ id: permissions.id }).from(permissions).where(eq(permissions.id, permission.id)).limit(1);
       if (!existing) {
         await db.insert(permissions).values({ id: permission.id, moduleId: "mawasim", action: permission.action, nameAr: permission.nameAr, nameEn: permission.nameEn, description: permission.description });
+      } else {
+        await db.update(permissions).set({ nameAr: permission.nameAr, nameEn: permission.nameEn, description: permission.description }).where(eq(permissions.id, permission.id));
+      }
+    }
+
+    const [homeBannerModule] = await db.select({ id: modules.id }).from(modules).where(eq(modules.id, "settings_home_banner")).limit(1);
+    if (!homeBannerModule) {
+      await db.insert(modules).values({ id: "settings_home_banner", nameAr: "بانر الصفحة الرئيسية", nameEn: "Home Banner Settings", icon: "Sparkles", displayOrder: 20, isActive: true });
+    }
+    for (const permission of HOME_BANNER_PERMISSIONS) {
+      const [existing] = await db.select({ id: permissions.id }).from(permissions).where(eq(permissions.id, permission.id)).limit(1);
+      if (!existing) {
+        await db.insert(permissions).values({ id: permission.id, moduleId: "settings_home_banner", action: permission.action, nameAr: permission.nameAr, nameEn: permission.nameEn, description: permission.description });
       } else {
         await db.update(permissions).set({ nameAr: permission.nameAr, nameEn: permission.nameEn, description: permission.description }).where(eq(permissions.id, permission.id));
       }
@@ -4748,6 +4765,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
 
       const isInv = (
         isMawasimPermission(p.id) ||
+        isHomeBannerPermission(p.id) ||
         isProjectPermission(p.id) ||
         isProgressReportPermission(p.id) ||
         isProgressInvoicePermission(p.id) ||
@@ -4804,7 +4822,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
     const section = perm === "mosques_map" ? "mosque_map" : perm;
     if (isRequestSectionPermission(perm) && perm.includes(".")) continue;
 
-    if (expanded && !(["mawasim", "requests", "sedana_requests", "beneficiary_evaluations", "beneficiary_satisfaction", "appointments", "appointments_calendar", "mosques", "mosque_map", "contracts", "quotations", "custody_requests", "progress_invoices", "progress_reports", "projects"].includes(section) && permissionsToExpand.some(p => p.startsWith(`${section}.`)))) {
+    if (expanded && !(["mawasim", "settings_home_banner", "requests", "sedana_requests", "beneficiary_evaluations", "beneficiary_satisfaction", "appointments", "appointments_calendar", "mosques", "mosque_map", "contracts", "quotations", "custody_requests", "progress_invoices", "progress_reports", "projects"].includes(section) && permissionsToExpand.some(p => p.startsWith(`${section}.`)))) {
 
       expanded.forEach(sub => {
         if (PROJECT_PERMISSION_IDS.includes(sub) && perm !== "projects" && !PROJECT_PERMISSION_IDS.includes(perm)) return;
@@ -5233,6 +5251,14 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
 
     allPermissions.delete("settings_branding.edit");
 
+  }
+
+  if (revokedPermissions.has("settings_home_banner.view") || revokedPermissions.has("settings_home_banner")) {
+    HOME_BANNER_PERMISSION_IDS.forEach(p => allPermissions.delete(p));
+    allPermissions.delete("settings_home_banner");
+  } else if (revokedPermissions.has("settings_home_banner.edit")) {
+    allPermissions.delete("settings_home_banner.edit");
+    allPermissions.delete("settings_home_banner");
   }
 
 
@@ -7387,6 +7413,7 @@ export const permissionsRouter = router({
       permsSet.delete("escalation");
       if (!customizedPermissions && ["super_admin", "system_admin"].includes(input.roleId)) {
         MAWASIM_PERMISSION_IDS.forEach(p => permsSet.add(p));
+        HOME_BANNER_PERMISSION_IDS.forEach(p => permsSet.add(p));
         ["mosques.add_imam", ...BENEFICIARY_MANAGEMENT_REQUIREMENT_IDS, "requester_accounts.create", "requester_accounts.delete", ...REQUEST_SECTION_PERMISSION_IDS.filter(p => !EXCLUDED_ADMIN_PERMISSIONS.includes(p)), ...REQUEST_REPORT_PERMISSION_IDS, ...BENEFICIARY_PERMISSION_IDS, ...CALENDAR_PERMISSION_IDS.filter(p => p !== "appointments.view_own")].forEach(p => permsSet.add(p));
       }
 

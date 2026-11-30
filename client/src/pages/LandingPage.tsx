@@ -12,13 +12,16 @@ import {
 import { getUserHomeRoute } from "@/lib/routePermissions";
 import { trpc } from "@/lib/trpc";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
+import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
+import { resolveHomeBanner } from "@shared/homeBanner";
 
 export default function LandingPage() {
   const { isAuthenticated, user, loading } = useAuth();
   const [, setLocation] = useLocation();
 
-  // جلب إعدادات الهوية البصرية
+  // جلب إعدادات الهوية البصرية وبانر الصفحة الرئيسية
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
+  const homeBanner = resolveHomeBanner((orgSettings as any)?.homeBanner);
   const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
   const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
 
@@ -206,6 +209,11 @@ export default function LandingPage() {
       {/* ═══════════════ دعوة للعمل ═══════════════ */}
       <section className="py-10 sm:py-12 md:py-16 bg-background">
         <div className="container mx-auto px-4 sm:px-6">
+          {homeBanner.enabled && (
+            <div className="max-w-4xl mx-auto mb-7 sm:mb-10">
+              <HomeAnnouncementBanner banner={homeBanner} />
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 max-w-4xl mx-auto">
             {/* بطاقة المستفيد */}
             <div className="bg-card rounded-2xl border border-border p-5 sm:p-7 shadow-sm hover:shadow-lg transition-all hover:-translate-y-0.5 flex flex-col justify-between">

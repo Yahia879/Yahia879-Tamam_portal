@@ -522,12 +522,14 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
   const hasFormsPerm = has("*") || permissions.some((p) => p.startsWith("forms_customization"));
   const hasNotifPerm = has("*") || permissions.some((p) => p.startsWith("staff_notifications") || p.startsWith("notification_center."));
   const hasOrgPerm = has("*") || permissions.some((p) => p.startsWith("settings_org"));
+  const hasHomeBannerPerm = permissions.some((p) => p.startsWith("settings_home_banner."));
 
   // لا يظهر قسم مركز الإعدادات إلا إذا كان الشخص أو الدور يملك صلاحية واحدة على الأقل من أقسام:
   // 1. تخصيص النماذج (forms_customization)
   // 2. تخصيص الإشعارات ومركز الإشعارات
   // 3. إعدادات الجمعية (settings_org)
-  const canViewSettingsCenter = hasFormsPerm || hasNotifPerm || hasOrgPerm;
+  // 4. إعدادات بانر الصفحة الرئيسية (settings_home_banner)
+  const canViewSettingsCenter = hasFormsPerm || hasNotifPerm || hasOrgPerm || hasHomeBannerPerm;
 
   if (canViewSettingsCenter) {
     settingsItems.push({ icon: Settings, label: "مركز الإعدادات", path: "/settings" });
@@ -564,7 +566,7 @@ export const isItemActive = (itemPath: string, currentPath: string, allItems: Pi
   )) {
     return true;
   }
-  if (itemPath === "/settings" && (cleanPath.startsWith("/organization-settings") || cleanPath.startsWith("/categories"))) {
+  if (itemPath === "/settings" && (cleanPath.startsWith("/organization-settings") || cleanPath.startsWith("/categories") || cleanPath.startsWith("/settings/home-banner"))) {
     return true;
   }
   if (itemPath === "/purchase-orders" && cleanPath.startsWith("/purchase-orders/")) {

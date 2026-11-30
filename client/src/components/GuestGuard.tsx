@@ -1,5 +1,6 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { isDashboardViewerUser } from "@/lib/dashboardViewer";
+import { resolvePostLoginRedirect } from "@/lib/routePermissions";
 import { useLocation } from "wouter";
 import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
@@ -19,7 +20,8 @@ export default function GuestGuard({ children }: GuestGuardProps) {
 
   useEffect(() => {
     if (!loading && isAuthenticated && user) {
-      const path = isDashboardViewerUser(user) ? "/information-dashboard" : user.role === "service_requester" ? "/requester" : "/dashboard";
+      const defaultPath = isDashboardViewerUser(user) ? "/information-dashboard" : user.role === "service_requester" ? "/requester" : "/dashboard";
+      const path = resolvePostLoginRedirect(window.location.search, user as any, defaultPath);
       navigate(path, { replace: true });
     }
   }, [isAuthenticated, user, loading, navigate]);

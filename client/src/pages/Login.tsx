@@ -89,7 +89,13 @@ export default function Login() {
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
   useEffect(() => {
     if (!loading && isAuthenticated) {
-      const path = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
+      const defaultPath = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
+      const searchParams = new URLSearchParams(window.location.search);
+      const rawRedirect = searchParams.get("redirect")?.trim() ?? "";
+      const path =
+        user?.role === "service_requester" && rawRedirect.startsWith("/requester") && !rawRedirect.startsWith("//")
+          ? rawRedirect
+          : defaultPath;
       setLocation(path, { replace: true });
     }
   }, [isAuthenticated, loading, user, setLocation]);
@@ -106,8 +112,10 @@ export default function Login() {
         localStorage.setItem("quick-response-lang", "en");
       }
       // توجيه المستفيد لصفحته الخاصة، ومستخدم لوحة المعلومات لشاشته، والموظفين للوحة التحكم مع استبدال السجل لمنع الرجوع
+      const rawRedirect = new URLSearchParams(window.location.search).get("redirect")?.trim() ?? "";
       if (data.user?.role === "service_requester") {
-        setLocation("/requester", { replace: true });
+        const target = rawRedirect.startsWith("/requester") && !rawRedirect.startsWith("//") ? rawRedirect : "/requester";
+        setLocation(target, { replace: true });
       } else if (data.user?.role === "dashboard_viewer") {
         setLocation("/information-dashboard", { replace: true });
       } else {
