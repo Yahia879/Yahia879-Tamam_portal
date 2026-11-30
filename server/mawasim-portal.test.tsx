@@ -273,7 +273,8 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(html).toContain('value="شارع الملك فهد"');
     expect(html).toContain('value="280"');
     expect(html).toContain("المساحة المسجلة:");
-    expect(html).toContain("سقف المسجد:");
+    expect(html).toContain("كمية كراتين المياه المتاحة:");
+    expect(html).not.toContain("سقف المسجد:");
     expect(html).not.toContain("readonly");
     expect(html).not.toContain("ابحث باسم المسجد");
     expect(html).toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
@@ -288,7 +289,7 @@ describe("Mawasim service requester portal UI & routing", () => {
     );
     // In buildPortalPayload, water perMosqueLimit is 100 and Input has no max="100" blocking attribute
     expect(html).not.toContain('max="100"');
-    expect(html).toContain("سقف المسجد: ١٠٠ كرتون");
+    expect(html).toContain("كمية كراتين المياه المتاحة: ١٠٠ كرتون");
     expect(html).not.toContain('type="file"');
     expect(html).not.toContain("صورة مصلى الرجال");
 

@@ -448,18 +448,26 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
 
       const allEnabledSettings = defaultSeasonalSettings();
       for (const s of Object.keys(allEnabledSettings.services) as Array<keyof typeof allEnabledSettings.services>) {
-        allEnabledSettings.services[s] = { ...allEnabledSettings.services[s], enabled: true, capacity: 100 };
+        allEnabledSettings.services[s] = { ...allEnabledSettings.services[s], enabled: true, capacity: 100, perMosqueLimit: 50 };
       }
       const allEnabledFormHtml = renderToStaticMarkup(
         <MawasimRequestForm
           season={{ id: 10, settings: allEnabledSettings }}
           mosque={mosque}
-          capacity={[]}
+          capacity={[
+            { service: "carpet", available: 100 },
+            { service: "water", available: 100 },
+            { service: "maintenance", available: 100 },
+          ]}
           allowExtraServices
           onSubmitted={vi.fn()}
         />,
       );
       expect(allEnabledFormHtml).not.toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+      expect(allEnabledFormHtml).not.toContain("سقف المسجد:");
+      expect(allEnabledFormHtml).toContain("الكمية المسموحة للمسجد: ٠٫٥ م²");
+      expect(allEnabledFormHtml).toContain("كمية كراتين المياه المتاحة: ٥٠ كرتون");
+      expect(allEnabledFormHtml).not.toContain("٥٠ مسجد");
 
       const base = sampleStaffData(true);
       state.permissions = ["mawasim.view", "mawasim.view_requests"];

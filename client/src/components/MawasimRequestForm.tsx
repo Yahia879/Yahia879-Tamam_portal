@@ -98,6 +98,27 @@ const SERVICE_ICONS: Record<SeasonalService, typeof Sparkles> = {
   fragrance: Wind,
 };
 
+const SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
+  carpet: "الكمية المسموحة للمسجد",
+  water: "كمية كراتين المياه المتاحة",
+  audio: "الكمية المسموحة للمسجد",
+  fragrance: "الكمية المسموحة للمسجد",
+};
+
+function serviceAvailabilityText(
+  service: SeasonalService,
+  available: number,
+  ceiling: number,
+  unit: string,
+): string | null {
+  if (available <= 0) return "السعة غير متاحة حاليًا";
+  if (service === "maintenance") return null;
+  const limitLabel = SERVICE_LIMIT_LABELS[service] ?? "الكمية المسموحة للمسجد";
+  return Number.isFinite(ceiling)
+    ? `${limitLabel}: ${displayQuantity(service, ceiling)} ${unit}`
+    : `متاح في الموسم: ${displayQuantity(service, available)} ${unit}`;
+}
+
 function FieldError({ id, message }: { id?: string; message?: string }) {
   return message ? <span id={id} role="alert" className="block text-xs font-medium text-destructive">{message}</span> : null;
 }
@@ -524,17 +545,12 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                         />
                       </label>
                     )}
-                    <p className="text-xs text-muted-foreground">
-                      {available > 0 ? (
-                        <>
-                          {Number.isFinite(ceiling)
-                            ? `سقف المسجد: ${displayQuantity(service, ceiling)} ${meta.unit}`
-                            : `متاح في الموسم: ${displayQuantity(service, available)} ${meta.unit}`}
-                        </>
-                      ) : (
-                        "السعة غير متاحة حاليًا"
-                      )}
-                    </p>
+                    {(() => {
+                      const availabilityText = serviceAvailabilityText(service, available, ceiling, meta.unit);
+                      return availabilityText ? (
+                        <p className="text-xs text-muted-foreground">{availabilityText}</p>
+                      ) : null;
+                    })()}
                     {service === "carpet" && <FieldError id={carpetErrorId} message={showErrors ? errors.carpet : undefined} />}
                     {service === "carpet" && selected && (
                       <div className="mt-3 space-y-3 border-t border-primary/20 pt-3.5">
