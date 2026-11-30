@@ -285,6 +285,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(detailsReadOnly).not.toContain("مراجعة الطلب والاعتماد وحجز السعة");
       expect(detailsReadOnly).not.toContain("اعتماد الكميات");
       expect(detailsReadOnly).not.toContain("الاعتذار عن الطلب");
+      expect(detailsReadOnly).not.toContain("حذف الطلب");
 
       // 3. mawasim.approve_requests shows 'أمر العمل' on scheduled cards, approval action in details, and work-order document
       state.permissions = ["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests"];
@@ -299,12 +300,39 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           season={base.season}
           employees={base.employees}
           canApprove={true}
+          canDelete={false}
           refresh={vi.fn()}
         />,
       );
       expect(detailsApprove).toContain("مراجعة الطلب والاعتماد وحجز السعة");
       expect(detailsApprove).toContain("اعتماد الكميات");
       expect(detailsApprove).toContain("الاعتذار عن الطلب");
+      expect(detailsApprove).not.toContain("حذف الطلب");
+
+      const detailsApproveAndDelete = renderToStaticMarkup(
+        <RequestDetails
+          request={reqs[0]}
+          season={base.season}
+          employees={base.employees}
+          canApprove={true}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsApproveAndDelete).toContain("حذف الطلب");
+
+      const detailsDeleteOnlyOnCompleted = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...reqs[0], status: "approved" }}
+          season={base.season}
+          employees={base.employees}
+          canApprove={false}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsDeleteOnlyOnCompleted).toContain("حذف الطلب");
+      expect(detailsDeleteOnlyOnCompleted).not.toContain("اعتماد الكميات");
 
       const scheduledReq = {
         ...reqs[0],

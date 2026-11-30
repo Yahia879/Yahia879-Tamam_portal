@@ -1071,7 +1071,7 @@ export default function RoleEdit() {
     }
     if (requiredView && !selectedPerms.includes(permId) && !selectedPerms.includes(requiredView)) {
       toast.warning(
-        permId === "mawasim.approve_requests"
+        permId === "mawasim.approve_requests" || permId === "mawasim.delete_requests"
           ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
           : permId.startsWith("mawasim.")
             ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"

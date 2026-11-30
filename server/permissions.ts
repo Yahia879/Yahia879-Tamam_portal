@@ -66,6 +66,7 @@ export const PERMISSION_EXPANSION: Record<string, string[]> = {
   "mawasim.manage": ["mawasim.manage"],
   "mawasim.view_requests": ["mawasim.view_requests"],
   "mawasim.approve_requests": ["mawasim.approve_requests", "mawasim.view_requests"],
+  "mawasim.delete_requests": ["mawasim.delete_requests", "mawasim.view_requests"],
   board_analytics: [],
   ...Object.fromEntries(BOARD_ANALYTICS_PERMISSION_IDS.map(permission => [permission, [permission]])),
   pending_reports: REQUEST_REPORT_PERMISSION_IDS,
@@ -4985,6 +4986,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
     if (revokedPermissions.has("mawasim.view_requests")) {
       allPermissions.delete("mawasim.view_requests");
       allPermissions.delete("mawasim.approve_requests");
+      allPermissions.delete("mawasim.delete_requests");
       allPermissions.delete("mawasim");
     }
     if (
@@ -4992,7 +4994,8 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
       revokedPermissions.has("mawasim.view_assigned") ||
       revokedPermissions.has("mawasim.create") ||
       revokedPermissions.has("mawasim.manage") ||
-      revokedPermissions.has("mawasim.approve_requests")
+      revokedPermissions.has("mawasim.approve_requests") ||
+      revokedPermissions.has("mawasim.delete_requests")
     ) {
       allPermissions.delete("mawasim");
     }

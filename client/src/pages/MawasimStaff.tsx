@@ -64,6 +64,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Trash2,
   User,
   Users,
   Volume2,
@@ -254,11 +255,13 @@ export default function MawasimStaff() {
   const hasManagePerm = usePermission("mawasim.manage");
   const hasViewRequestsPerm = usePermission("mawasim.view_requests");
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
-  const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm;
+  const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
+  const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canCreate = hasCreatePerm;
   const canManage = hasManagePerm;
-  const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm;
+  const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canApproveRequests = hasApproveRequestsPerm;
+  const canDeleteRequests = hasDeleteRequestsPerm;
   const [seasonId, setSeasonId] = useState<number>();
   const [edit, setEdit] = useState<"new" | "saved">();
   const [expanded, setExpanded] = useState<number>();
@@ -1192,6 +1195,7 @@ export default function MawasimStaff() {
                               season={season}
                               employees={data?.employees ?? []}
                               canApprove={canApproveRequests}
+                              canDelete={canDeleteRequests}
                               refresh={refresh}
                             />
                           )}
@@ -1631,12 +1635,14 @@ export function RequestDetails({
   season,
   employees = [],
   canApprove,
+  canDelete = false,
   refresh,
 }: {
   request: SeasonRequest;
   season: Season;
   employees?: CompanyEmployee[];
   canApprove: boolean;
+  canDelete?: boolean;
   refresh: () => void;
 }) {
   const [showPhotos, setShowPhotos] = useState(false);
@@ -1646,8 +1652,10 @@ export function RequestDetails({
   const [scheduledFor, setScheduledFor] = useState(request.scheduledFor ?? "");
   const [assignedTo, setAssignedTo] = useState<number | null>(defaultAssigneeId);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [approved, setApproved] = useState(request.requested);
   const [note, setNote] = useState("");
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const key = { seasonId: request.seasonId, requestId: request.id };
   const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
 
@@ -1679,6 +1687,26 @@ export function RequestDetails({
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
+
+  const deleteRequest = trpc.mawasim.deleteRequest.useMutation({
+    onSuccess: () => {
+      toast.success("تم حذف الطلب بنجاح.");
+      setShowDeleteModal(false);
+      refresh();
+    },
+    onError: (error: { message: string }) => toast.error(error.message),
+  });
+
+  const showReviewSection = canApprove && !["approved", "completed", "rejected"].includes(request.status);
+
+  const handleDeclineClick = () => {
+    if (!note.trim()) {
+      toast.error("يرجى كتابة سبب الاعتذار في خانة الملاحظة أولاً.");
+      noteInputRef.current?.focus();
+      return;
+    }
+    review.mutate({ ...key, approved: null, note });
+  };
 
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
@@ -1894,7 +1922,7 @@ export function RequestDetails({
       )}
 
       {/* Review Actions */}
-      {canApprove && !["approved", "completed", "rejected"].includes(request.status) && (
+      {showReviewSection && (
         <section className="space-y-3 rounded-xl border border-border/70 bg-muted/15 p-4">
           <h4 className="text-sm font-bold text-foreground">مراجعة الطلب والاعتماد وحجز السعة</h4>
           <Quantities
@@ -1905,6 +1933,7 @@ export function RequestDetails({
           />
           <MawasimField label="ملاحظة المراجعة أو سبب الاعتذار">
             <Textarea
+              ref={noteInputRef}
               maxLength={2000}
               className="rounded-xl bg-background"
               placeholder="اكتب ملاحظة الاعتماد أو سبب الاعتذار عن الطلب..."
@@ -1912,10 +1941,13 @@ export function RequestDetails({
               onChange={event => setNote(event.target.value)}
             />
           </MawasimField>
+          <p className="text-[11px] text-muted-foreground">
+            يتطلب زر الاعتذار عن الطلب كتابة السبب في خانة الملاحظة أعلاه.
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={review.isPending}
+              disabled={review.isPending || deleteRequest.isPending}
               onClick={openScheduleApproveModal}
               className="gap-1.5 rounded-xl cursor-pointer"
             >
@@ -1925,16 +1957,79 @@ export function RequestDetails({
             <Button
               type="button"
               variant="outline"
-              disabled={!note.trim() || review.isPending}
-              onClick={() => review.mutate({ ...key, approved: null, note })}
+              disabled={review.isPending || deleteRequest.isPending}
+              onClick={handleDeclineClick}
               className="gap-1.5 rounded-xl border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 cursor-pointer"
             >
               <XCircle className="size-4" />
               الاعتذار عن الطلب
             </Button>
+            {canDelete && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={review.isPending || deleteRequest.isPending}
+                onClick={() => setShowDeleteModal(true)}
+                className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
+              >
+                <Trash2 className="size-4" />
+                حذف الطلب
+              </Button>
+            )}
           </div>
         </section>
       )}
+
+      {!showReviewSection && canDelete && (
+        <div className="flex justify-end border-t border-border/50 pt-3">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deleteRequest.isPending}
+            onClick={() => setShowDeleteModal(true)}
+            className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
+          >
+            <Trash2 className="size-4" />
+            حذف الطلب
+          </Button>
+        </div>
+      )}
+
+      {/* Modal تأكيد حذف الطلب */}
+      <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+        <DialogContent dir="rtl" className="sm:max-w-md rounded-2xl">
+          <DialogHeader className="text-right">
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-destructive">
+              <Trash2 className="size-4" />
+              <span>تأكيد حذف الطلب</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+              هل أنت متأكد من حذف طلب مسجد <strong className="text-foreground">{request.mosqueName}</strong> (#{request.id}) نهائياً؟ لا يمكن التراجع عن هذا الإجراء.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-start">
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteRequest.isPending}
+              onClick={() => deleteRequest.mutate(key)}
+              className="gap-1.5 rounded-xl cursor-pointer"
+            >
+              {deleteRequest.isPending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+              <span>تأكيد الحذف النهائي</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteRequest.isPending}
+              onClick={() => setShowDeleteModal(false)}
+              className="rounded-xl cursor-pointer"
+            >
+              إلغاء
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal جدولة موعد التنفيذ عند الضغط على اعتماد الكميات */}
       <Dialog open={showScheduleModal} onOpenChange={setShowScheduleModal}>

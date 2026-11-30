@@ -110,9 +110,14 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       await expect(caller().photos({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(caller().review({ seasonId: 1, requestId: 1, approved: { water: 1 }, note: "" })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-      // View requests without approve: review must still be denied
+      // View requests without approve or delete: review and deleteRequest must still be denied
       state.selected = ["mawasim.view", "mawasim.view_requests"];
       await expect(caller().review({ seasonId: 1, requestId: 1, approved: { water: 1 }, note: "" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().deleteRequest({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // Approve without delete: deleteRequest must still be denied
+      state.selected = ["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests"];
+      await expect(caller().deleteRequest({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       // requests.create_seasonal_request allows staff (with empty requests) and searchMosques, but blocks review/photos/saveSeason
       state.selected = ["requests.view", "requests.create_seasonal_request"];
@@ -139,6 +144,14 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       state.direct = [];
       const managerPerms = (await calculateUserPermissions(1)).filter(p => p.startsWith("mawasim"));
       expect(managerPerms).toEqual(["mawasim.view_assigned", "mawasim.view_requests"]);
+
+      // Revoking only mawasim.delete_requests removes delete capability even with wildcard
+      state.selected = ["*", ...ids];
+      state.direct = [{ permissionId: "mawasim.delete_requests", granted: false }];
+      const withoutDelete = (await calculateUserPermissions(1)).filter(p => p.startsWith("mawasim"));
+      expect(withoutDelete).not.toContain("mawasim.delete_requests");
+      expect(withoutDelete).toContain("mawasim.approve_requests");
+      await expect(caller().deleteRequest({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       // Revoking only mawasim.create keeps view/manage but removes create and blocks saveSeason create
       state.selected = ["*", ...ids];

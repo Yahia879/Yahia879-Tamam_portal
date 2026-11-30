@@ -802,7 +802,7 @@ export default function UserPermissions() {
     }
     if (requiredView && !isChecked(permId) && !isChecked(requiredView)) {
       toast.warning(
-        permId === "mawasim.approve_requests"
+        permId === "mawasim.approve_requests" || permId === "mawasim.delete_requests"
           ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
           : permId.startsWith("mawasim.")
             ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"

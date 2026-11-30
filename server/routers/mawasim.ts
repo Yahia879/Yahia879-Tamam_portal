@@ -71,15 +71,20 @@ async function userCanManage(user: NonNullable<TrpcContext["user"]>): Promise<bo
 }
 
 async function userCanViewRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
-  const [viewReqs, approveReqs] = await Promise.all([
+  const [viewReqs, approveReqs, deleteReqs] = await Promise.all([
     checkPermission(user.id, "mawasim.view_requests").catch(() => false),
     checkPermission(user.id, "mawasim.approve_requests").catch(() => false),
+    checkPermission(user.id, "mawasim.delete_requests").catch(() => false),
   ]);
-  return viewReqs || approveReqs;
+  return viewReqs || approveReqs || deleteReqs;
 }
 
 async function userCanApproveRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
   return checkPermission(user.id, "mawasim.approve_requests").catch(() => false);
+}
+
+async function userCanDeleteRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
+  return checkPermission(user.id, "mawasim.delete_requests").catch(() => false);
 }
 
 async function userCanCreateSeasonalRequest(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
@@ -1183,6 +1188,23 @@ export const mawasimRouter = router({
     } catch (notifErr) {
       console.error("Error sending Mawasim review notifications:", notifErr);
     }
+  }),
+
+  deleteRequest: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
+    if (!(await userCanDeleteRequests(ctx.user))) denied();
+    const db = await database();
+    await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      await tx.update(mawasimExceptions)
+        .set({ activeRequestId: null })
+        .where(eq(mawasimExceptions.activeRequestId, request.id));
+      await tx.update(mawasimExceptions)
+        .set({ consumedByRequestId: null })
+        .where(eq(mawasimExceptions.consumedByRequestId, request.id));
+      await tx.delete(mawasimRequests).where(eq(mawasimRequests.id, request.id));
+    });
+    return { success: true };
   }),
 
   // تقديم طلب استثناء خاص ببرنامج مواسم (منفصل تماماً عن استثناءات الطلبات العادية)

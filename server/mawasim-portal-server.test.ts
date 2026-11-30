@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   insertedExceptions: [] as any[],
   updatedMosques: [] as any[],
   updatedExceptions: [] as any[],
+  deletedTables: [] as any[],
 }));
 
 function makeSelectChain(table: any, columns: any) {
@@ -124,6 +125,12 @@ function makeDb(inTx = false) {
           return Promise.resolve();
         },
       }),
+    }),
+    delete: (table: any) => ({
+      where: () => {
+        state.deletedTables.push(table);
+        return Promise.resolve();
+      },
     }),
     transaction: async (fn: (tx: any) => Promise<any>) => fn(makeDb(true)),
   };
@@ -1075,6 +1082,54 @@ describe("Mawasim requester portal & submit server enforcement", () => {
         scheduledFor: "2026-04-25",
         assignedTo: 25,
       });
+    } finally {
+      state.lockedRequestRow = null;
+    }
+  });
+
+  it("deletes a seasonal request only when mawasim.delete_requests and season access are granted", async () => {
+    state.allowAdmin = false;
+    state.grantedPermissions = ["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests"];
+    state.updatedExceptions = [];
+    state.deletedTables = [];
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 25, isOpen: true, settings: buildSettings() },
+    ];
+    state.lockedRequestRow = {
+      id: 96,
+      seasonId: 10,
+      mosqueId: 201,
+      mosqueName: "مسجد النور",
+      applicantId: 42,
+      status: "submitted",
+      scheduledFor: null,
+      assignedTo: null,
+      requested: { water: 10 },
+      extraServices: null,
+      approved: null,
+      specialRequest: null,
+      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+
+    try {
+      const noDeleteApi = callerFor({ id: 5, role: "projects_office", requesterType: null });
+      await expect(noDeleteApi.deleteRequest({ seasonId: 10, requestId: 96 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // Assigned season manager without access to season managed by someone else is denied
+      state.grantedPermissions = ["mawasim.view_assigned", "mawasim.view_requests", "mawasim.delete_requests"];
+      const wrongManagerApi = callerFor({ id: 99, role: "project_manager", requesterType: null });
+      await expect(wrongManagerApi.deleteRequest({ seasonId: 10, requestId: 96 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // Granted mawasim.view + mawasim.delete_requests succeeds and clears exception links
+      state.grantedPermissions = ["mawasim.view", "mawasim.view_requests", "mawasim.delete_requests"];
+      const deleterApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+      const res = await deleterApi.deleteRequest({ seasonId: 10, requestId: 96 });
+      expect(res).toEqual({ success: true });
+      expect(state.updatedExceptions).toEqual([
+        { activeRequestId: null },
+        { consumedByRequestId: null },
+      ]);
+      expect(state.deletedTables).toEqual([mawasimRequests]);
     } finally {
       state.lockedRequestRow = null;
     }
