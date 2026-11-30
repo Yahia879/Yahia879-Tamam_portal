@@ -21,7 +21,8 @@ export default function LandingPage() {
 
   // جلب إعدادات الهوية البصرية وبانر الصفحة الرئيسية
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
-  const homeBanner = resolveHomeBanner((orgSettings as any)?.homeBanner);
+  const homeBanner = resolveHomeBanner(orgSettings?.homeBanner);
+  const showHomeBanner = Boolean(orgSettings && homeBanner.enabled);
   const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
   const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
 
@@ -147,7 +148,7 @@ export default function LandingPage() {
       >
         <HeroMosqueBackdrop />
 
-        <div className="container relative z-10 mx-auto px-4 xs:px-6 pt-24 pb-14 sm:pt-28 sm:pb-20 md:pt-36 md:pb-28">
+        <div className={`container relative z-10 mx-auto px-4 xs:px-6 pt-24 pb-14 sm:pt-28 md:pt-36 ${showHomeBanner ? "sm:pb-16 md:pb-20" : "sm:pb-20 md:pb-28"}`}>
           <div className="max-w-3xl mx-auto text-center px-2 sm:px-4 py-2">
             {/* الشعار الكبير */}
             <div className="flex justify-center mt-6 sm:mt-8 md:mt-10 mb-3 sm:mb-4">
@@ -206,14 +207,17 @@ export default function LandingPage() {
         }} />
       </section>
 
+      {showHomeBanner && (
+        <aside aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
+          <div className="mx-auto max-w-5xl">
+            <HomeAnnouncementBanner banner={homeBanner} className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10" />
+          </div>
+        </aside>
+      )}
+
       {/* ═══════════════ دعوة للعمل ═══════════════ */}
       <section className="py-10 sm:py-12 md:py-16 bg-background">
         <div className="container mx-auto px-4 sm:px-6">
-          {homeBanner.enabled && (
-            <div className="max-w-4xl mx-auto mb-7 sm:mb-10">
-              <HomeAnnouncementBanner banner={homeBanner} />
-            </div>
-          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 max-w-4xl mx-auto">
             {/* بطاقة المستفيد */}
             <div className="bg-card rounded-2xl border border-border p-5 sm:p-7 shadow-sm hover:shadow-lg transition-all hover:-translate-y-0.5 flex flex-col justify-between">

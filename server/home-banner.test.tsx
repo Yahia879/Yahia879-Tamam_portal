@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   orgRows: [] as any[],
   updatedPayloads: [] as any[],
   insertedPayloads: [] as any[],
+  uploadedImages: [] as { key: string; bytes: Buffer; mimeType: string }[],
   data: {} as Record<string, any>,
 }));
 
@@ -121,6 +122,15 @@ vi.mock("./seoHelper", () => ({
   invalidateSeoCache: vi.fn(),
 }));
 
+vi.mock("./storage", () => ({
+  getAccessToken: vi.fn(),
+  isOneDriveConfigured: () => false,
+  storagePut: async (key: string, bytes: Buffer, mimeType: string) => {
+    state.uploadedImages.push({ key, bytes, mimeType });
+    return { key, url: `/uploads/${key}` };
+  },
+}));
+
 import { organizationRouter } from "./routers/organization";
 
 let LandingPage: React.ComponentType;
@@ -148,6 +158,7 @@ beforeEach(() => {
   state.orgRows = [];
   state.updatedPayloads = [];
   state.insertedPayloads = [];
+  state.uploadedImages = [];
   state.data = {
     "notifications.getUnreadCount": { count: 0 },
     "notifications.getRecent": [],
@@ -174,6 +185,7 @@ describe("Home announcement banner, settings, and permissions", () => {
     const resolved = resolveHomeBanner({ buttonUrl: "//bad", title: "إعلان طارئ" });
     expect(resolved.title).toBe("إعلان طارئ");
     expect(resolved.buttonUrl).toBe("/requester/mawasim");
+    expect(resolveHomeBanner("{invalid json")).toEqual(DEFAULT_HOME_BANNER);
   });
 
   it("enforces strict permissions, prerequisites, route access, and safe post-login redirects", () => {
@@ -246,12 +258,17 @@ describe("Home announcement banner, settings, and permissions", () => {
     const landingEnabled = renderToStaticMarkup(<LandingPage />);
     expect(landingEnabled).toContain("التأهيل الرمضاني");
     expect(landingEnabled).toContain('href="/requester/mawasim"');
+    const announcement = landingEnabled.indexOf('<aside aria-label="إعلان الصفحة الرئيسية"');
+    expect(announcement).toBeGreaterThan(landingEnabled.indexOf("طلب خدمة جديدة"));
+    expect(announcement).toBeLessThan(landingEnabled.indexOf("طلب خدمة لمسجدك"));
+    expect(landingEnabled).not.toContain('aria-haspopup="dialog"');
 
     state.data["organization.getSettings"] = {
       organizationName: "بوابة منارة",
       homeBanner: { ...DEFAULT_HOME_BANNER, enabled: false },
     };
     const landingDisabled = renderToStaticMarkup(<LandingPage />);
+    expect(landingDisabled).not.toContain('aria-label="إعلان الصفحة الرئيسية"');
     expect(landingDisabled).not.toContain('href="/requester/mawasim"');
 
     const hiddenBanner = renderToStaticMarkup(
@@ -269,11 +286,74 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(viewOnlySettings).toContain("أنت في وضع العرض فقط");
     expect(viewOnlySettings).not.toContain(">حفظ التعديلات<");
     expect(viewOnlySettings).not.toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(viewOnlySettings).not.toContain('type="file"');
 
     state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
     const editableSettings = renderToStaticMarkup(<HomeBannerSettings />);
     expect(editableSettings).toContain(">حفظ التعديلات<");
     expect(editableSettings).toContain("نسخ الرابط المباشر");
     expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
+    expect(editableSettings).toContain("حجم المعاينة");
+    expect(editableSettings).not.toContain('href="/requester/mawasim"');
+  });
+
+  it("publishes an uploaded banner image with the layout, focus, and text in the same update", async () => {
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    const caller = organizationRouter.createCaller({
+      user: { id: 1, role: "projects_office", status: "active" },
+      req: {},
+      res: {},
+    } as any);
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    const draft = {
+      ...DEFAULT_HOME_BANNER,
+      title: "حملة عمارة المساجد",
+      description: "تعرّف على الحملة\nوساهم معنا",
+      image: { url: "", alt: "مسجد عند الغروب", layout: "cover", focus: "left" } as const,
+      imageUpload: { mimeType: "image/png", base64: png } as const,
+    };
+
+    state.permissions = ["settings_home_banner.view"];
+    await expect(caller.updateHomeBanner(draft)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(state.uploadedImages).toHaveLength(0);
+
+    state.permissions.push("settings_home_banner.edit");
+    await expect(caller.updateHomeBanner({
+      ...draft,
+      imageUpload: { ...draft.imageUpload, base64: Buffer.from("not an image").toString("base64") },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.uploadedImages).toHaveLength(0);
+    expect(state.updatedPayloads).toHaveLength(0);
+
+    const saved = await caller.updateHomeBanner(draft);
+    expect(saved.image).toEqual({
+      ...draft.image,
+      url: expect.stringMatching(/^\/uploads\/organization\/home-banner-[a-f0-9]{64}\.png$/),
+    });
+    expect(state.uploadedImages).toEqual([{
+      key: saved.image?.url.slice("/uploads/".length),
+      bytes: Buffer.from(png, "base64"),
+      mimeType: "image/png",
+    }]);
+    expect(state.updatedPayloads.at(-1)?.homeBanner).toEqual(saved);
+
+    state.orgRows[0].homeBanner = JSON.stringify(saved);
+    expect(await caller.getHomeBanner()).toEqual(saved);
+    expect((await caller.getSettings()).homeBanner).toEqual(saved);
+    const { image: _image, ...legacySettings } = saved;
+    const editedByLegacyClient = await caller.updateHomeBanner({ ...legacySettings, title: "عنوان جديد" });
+    expect(editedByLegacyClient.image).toEqual(saved.image);
+
+    const removed = await caller.updateHomeBanner({ ...saved, image: null });
+    expect(removed.image).toBeNull();
+
+    const html = renderToStaticMarkup(<HomeAnnouncementBanner banner={saved} />);
+    expect(html).toContain('alt="مسجد عند الغروب"');
+    expect(html).toContain("object-position:left");
+    expect(html).toContain("حملة عمارة المساجد");
+    expect(html).toContain("whitespace-pre-line");
+    expect(html).toContain('href="/requester/mawasim"');
+    expect(renderToStaticMarkup(<HomeAnnouncementBanner banner={removed} />)).not.toContain("<img");
   });
 });

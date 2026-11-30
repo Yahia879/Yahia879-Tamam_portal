@@ -1,7 +1,8 @@
 import path from "path";
 import fs from "fs";
+import { createHash } from "node:crypto";
 import axios from "axios";
-import { isOneDriveConfigured, getAccessToken } from "../storage";
+import { isOneDriveConfigured, getAccessToken, storagePut } from "../storage";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
@@ -12,9 +13,27 @@ import { calculateUserPermissions } from "../permissions";
 import { invalidateSeoCache } from "../seoHelper";
 import {
   DEFAULT_HOME_BANNER,
+  HOME_BANNER_IMAGE_MAX_BYTES,
+  HOME_BANNER_IMAGE_TYPES,
   homeBannerSettingsSchema,
   resolveHomeBanner,
 } from "../../shared/homeBanner";
+
+const bannerImageFormats = {
+  "image/jpeg": { extension: "jpg", matches: (bytes: Buffer) => bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) },
+  "image/png": {
+    extension: "png",
+    matches: (bytes: Buffer) =>
+      bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      && bytes.toString("ascii", 12, 16) === "IHDR",
+  },
+  "image/webp": {
+    extension: "webp",
+    matches: (bytes: Buffer) => bytes.toString("ascii", 0, 4) === "RIFF"
+      && ["VP8 ", "VP8L", "VP8X"].includes(bytes.toString("ascii", 12, 16))
+      && bytes.toString("ascii", 8, 12) === "WEBP",
+  },
+};
 
 async function ensureSignatoriesUserIdColumn(db: any) {
   try {
@@ -80,7 +99,7 @@ export const organizationRouter = router({
     
     return {
       ...settings[0],
-      homeBanner: resolveHomeBanner((settings[0] as any).homeBanner),
+      homeBanner: resolveHomeBanner(settings[0].homeBanner),
     };
   }),
 
@@ -92,7 +111,12 @@ export const organizationRouter = router({
   }),
 
   updateHomeBanner: protectedProcedure
-    .input(homeBannerSettingsSchema)
+    .input(homeBannerSettingsSchema.extend({
+      imageUpload: z.object({
+        mimeType: z.enum(HOME_BANNER_IMAGE_TYPES),
+        base64: z.base64().min(1).max(Math.ceil(HOME_BANNER_IMAGE_MAX_BYTES / 3) * 4),
+      }).optional(),
+    }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
@@ -102,8 +126,27 @@ export const organizationRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل بانر الصفحة الرئيسية" });
       }
 
-      const normalized = resolveHomeBanner(input);
-      const existing = await db.select({ id: organizationSettings.id }).from(organizationSettings).limit(1);
+      const { imageUpload, ...settings } = input;
+      const existing = await db.select({ id: organizationSettings.id, homeBanner: organizationSettings.homeBanner })
+        .from(organizationSettings).limit(1);
+      let image = settings.image === undefined ? resolveHomeBanner(existing[0]?.homeBanner).image : settings.image;
+      if (imageUpload) {
+        if (!image) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد طريقة عرض صورة البانر." });
+        const bytes = Buffer.from(imageUpload.base64, "base64");
+        const format = bannerImageFormats[imageUpload.mimeType];
+        if (bytes.length > HOME_BANNER_IMAGE_MAX_BYTES || !format.matches(bytes)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "اختر صورة سليمة بصيغة JPG أو PNG أو WebP." });
+        }
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        try {
+          const { url } = await storagePut(`organization/home-banner-${hash}.${format.extension}`, bytes, imageUpload.mimeType);
+          image = { ...image, url };
+        } catch (error) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذّر حفظ صورة البانر. حاول مرة أخرى.", cause: error });
+        }
+      }
+
+      const normalized = resolveHomeBanner({ ...settings, image });
 
       if (existing.length === 0) {
         await db.insert(organizationSettings).values({

@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { ArrowLeft, ExternalLink, Megaphone, MoonStar, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { HomeBannerSettings, HomeBannerVariant } from "@shared/homeBanner";
 
@@ -20,8 +20,8 @@ const VARIANT_STYLES: Record<
       "border-emerald-200/80 bg-gradient-to-l from-emerald-50/95 via-teal-50/75 to-white dark:border-emerald-800/70 dark:from-emerald-950/55 dark:via-teal-950/35 dark:to-card",
     glow: "bg-emerald-400/20",
     iconBox: "bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-emerald-600/25",
-    badge: "bg-emerald-600 text-white",
-    button: "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20",
+    badge: "bg-emerald-700 text-white",
+    button: "bg-emerald-700 hover:bg-emerald-800 text-white shadow-emerald-600/20",
     note: "text-emerald-800/85 dark:text-emerald-300/90",
   },
   teal: {
@@ -29,8 +29,8 @@ const VARIANT_STYLES: Record<
       "border-teal-200/80 bg-gradient-to-l from-teal-50/95 via-cyan-50/75 to-white dark:border-teal-800/70 dark:from-teal-950/55 dark:via-cyan-950/35 dark:to-card",
     glow: "bg-teal-400/20",
     iconBox: "bg-gradient-to-br from-teal-600 to-cyan-700 text-white shadow-teal-600/25",
-    badge: "bg-teal-600 text-white",
-    button: "bg-teal-600 hover:bg-teal-700 text-white shadow-teal-600/20",
+    badge: "bg-teal-700 text-white",
+    button: "bg-teal-700 hover:bg-teal-800 text-white shadow-teal-600/20",
     note: "text-teal-800/85 dark:text-teal-300/90",
   },
   amber: {
@@ -38,8 +38,8 @@ const VARIANT_STYLES: Record<
       "border-amber-300/85 bg-gradient-to-l from-amber-50/95 via-orange-50/70 to-white dark:border-amber-800/70 dark:from-amber-950/50 dark:via-orange-950/30 dark:to-card",
     glow: "bg-amber-400/25",
     iconBox: "bg-gradient-to-br from-amber-600 to-orange-600 text-white shadow-amber-600/25",
-    badge: "bg-amber-600 text-white",
-    button: "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-600/20",
+    badge: "bg-amber-700 text-white",
+    button: "bg-amber-700 hover:bg-amber-800 text-white shadow-amber-600/20",
     note: "text-amber-900/85 dark:text-amber-300/90",
   },
   rose: {
@@ -47,8 +47,8 @@ const VARIANT_STYLES: Record<
       "border-rose-300/85 bg-gradient-to-l from-rose-50/95 via-red-50/70 to-white dark:border-rose-800/70 dark:from-rose-950/50 dark:via-red-950/30 dark:to-card",
     glow: "bg-rose-400/20",
     iconBox: "bg-gradient-to-br from-rose-600 to-red-600 text-white shadow-rose-600/25",
-    badge: "bg-rose-600 text-white",
-    button: "bg-rose-600 hover:bg-rose-700 text-white shadow-rose-600/20",
+    badge: "bg-rose-700 text-white",
+    button: "bg-rose-700 hover:bg-rose-800 text-white shadow-rose-600/20",
     note: "text-rose-900/85 dark:text-rose-300/90",
   },
 };
@@ -56,80 +56,123 @@ const VARIANT_STYLES: Record<
 export function HomeAnnouncementBanner({
   banner,
   className,
+  preview = false,
+  imagePreviewUrl,
 }: {
   banner: HomeBannerSettings;
   className?: string;
+  preview?: boolean;
+  imagePreviewUrl?: string;
 }) {
   if (!banner.enabled) return null;
   const style = VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
   const isExternal = /^https?:\/\//i.test(banner.buttonUrl.trim());
   const BannerIcon =
     banner.variant === "rose" || banner.variant === "amber" ? Megaphone : banner.variant === "emerald" ? MoonStar : Sparkles;
+  const image = banner.image;
+  const imageSrc = image ? (imagePreviewUrl ?? image.url) : "";
+  const isCover = Boolean(imageSrc) && image?.layout === "cover";
+  const isSide = Boolean(imageSrc) && image?.layout === "side";
+  const bannerArt = imageSrc && image ? (
+    <img
+      key={imageSrc}
+      src={imageSrc}
+      alt={image.alt}
+      loading={preview ? "eager" : "lazy"}
+      decoding="async"
+      className="absolute inset-0 size-full object-cover"
+      style={{ objectPosition: image.focus }}
+      onError={event => { event.currentTarget.hidden = true; }}
+    />
+  ) : null;
 
-  const ctaButton = (
-    <Button
-      size="lg"
-      className={cn(
-        "h-11 sm:h-12 px-6 rounded-xl font-extrabold text-sm shadow-md transition-all gap-2 w-full sm:w-auto shrink-0 cursor-pointer",
-        style.button,
-      )}
-    >
-      <BannerIcon className="size-4 shrink-0" />
-      <span>{banner.buttonText}</span>
-      {isExternal ? <ExternalLink className="size-4 shrink-0" /> : <ArrowLeft className="size-4 shrink-0" />}
-    </Button>
+  const ctaClass = cn(
+    buttonVariants({ size: "lg" }),
+    "h-auto min-h-11 w-full @sm:w-fit max-w-full whitespace-normal rounded-xl px-5 py-2.5 text-center font-extrabold shadow-md",
+    style.button,
+    isCover && "ring-1 ring-white/35 focus-visible:ring-white",
+    !preview && "cursor-pointer",
+  );
+  const ctaContent = (
+    <>
+      <span className="min-w-0 wrap-anywhere">{banner.buttonText}</span>
+      {isExternal ? <ExternalLink aria-hidden="true" /> : <ArrowLeft aria-hidden="true" />}
+    </>
   );
 
   return (
     <div
       dir="rtl"
       className={cn(
-        "relative overflow-hidden rounded-2xl sm:rounded-3xl border p-5 sm:p-6 md:p-7 shadow-sm transition-all",
+        "@container relative isolate overflow-hidden rounded-3xl border shadow-sm",
         style.wrapper,
+        imageSrc && "shadow-md",
         className,
       )}
     >
-      <div className={cn("pointer-events-none absolute -left-10 -top-10 size-44 rounded-full blur-3xl", style.glow)} />
-      <div className={cn("pointer-events-none absolute -right-10 -bottom-10 size-36 rounded-full blur-3xl", style.glow)} />
+      {isCover ? (
+        <>
+          <div className="absolute inset-0 bg-slate-950">{bannerArt}</div>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-linear-to-l from-slate-950/95 via-slate-950/80 to-slate-950/65 @2xl:to-slate-950/30" />
+        </>
+      ) : (
+        <div aria-hidden="true" className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)} />
+      )}
 
-      <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-start gap-4 min-w-0">
-          <div className={cn("flex size-12 sm:size-14 shrink-0 items-center justify-center rounded-2xl shadow-lg", style.iconBox)}>
-            <BannerIcon className="size-6 sm:size-7" />
+      <div className={cn("relative", isSide && "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
+        <div className={cn(
+          "flex min-w-0 flex-col items-start gap-5 p-5 @lg:p-7",
+          !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
+          isCover && "min-h-64 justify-center @lg:p-8 @2xl:min-h-76 @2xl:p-10 @2xl:pe-[24%]",
+        )}>
+          <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
+            {!imageSrc && (
+              <div className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}>
+                <BannerIcon className="size-5 @lg:size-7" aria-hidden="true" />
+              </div>
+            )}
+
+            <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
+              <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}>
+                <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+                <span className="wrap-anywhere">{banner.badgeText}</span>
+              </span>
+              <h2 className={cn(
+                "wrap-anywhere text-lg font-extrabold leading-tight text-foreground @lg:text-xl",
+                imageSrc && "text-2xl @lg:text-3xl",
+                isCover && "text-white",
+              )}>
+                {banner.title}
+              </h2>
+              <p className={cn(
+                "text-sm leading-relaxed whitespace-pre-line wrap-anywhere text-muted-foreground",
+                isCover && "text-slate-100 @lg:text-base",
+              )}>
+                {banner.description}
+              </p>
+              {banner.secondaryNote && (
+                <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")}>
+                  {banner.secondaryNote}
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="space-y-1.5 min-w-0 text-right">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={cn("inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-bold shadow-2xs", style.badge)}>
-                <Sparkles className="size-3" />
-                {banner.badgeText}
-              </span>
-            </div>
-            <h2 className="text-base sm:text-xl font-extrabold text-foreground leading-snug">
-              {banner.title}
-            </h2>
-            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-3xl">
-              {banner.description}
-            </p>
-            {banner.secondaryNote && (
-              <p className={cn("text-[11px] sm:text-xs font-semibold pt-0.5", style.note)}>
-                {banner.secondaryNote}
-              </p>
+          <div className="w-full shrink-0 @sm:w-auto @2xl:max-w-60">
+            {preview ? (
+              <span className={ctaClass}>{ctaContent}</span>
+            ) : isExternal ? (
+              <a href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{ctaContent}</a>
+            ) : (
+              <Link href={banner.buttonUrl} className={ctaClass}>{ctaContent}</Link>
             )}
           </div>
         </div>
-
-        <div className="shrink-0 w-full md:w-auto">
-          {isExternal ? (
-            <a href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className="block w-full md:w-auto">
-              {ctaButton}
-            </a>
-          ) : (
-            <Link href={banner.buttonUrl} className="block w-full md:w-auto">
-              {ctaButton}
-            </Link>
-          )}
-        </div>
+        {isSide && (
+          <div className="relative order-first aspect-2/1 min-h-36 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto @2xl:min-h-64">
+            {bannerArt}
+          </div>
+        )}
       </div>
     </div>
   );

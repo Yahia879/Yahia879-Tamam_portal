@@ -3,6 +3,18 @@ import { z } from "zod";
 export const HOME_BANNER_VARIANTS = ["emerald", "amber", "teal", "rose"] as const;
 export type HomeBannerVariant = (typeof HOME_BANNER_VARIANTS)[number];
 
+export const HOME_BANNER_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const HOME_BANNER_IMAGE_MAX_MB = 5;
+export const HOME_BANNER_IMAGE_MAX_BYTES = HOME_BANNER_IMAGE_MAX_MB * 1024 * 1024;
+
+export const homeBannerImageSchema = z.object({
+  url: z.string().regex(/^(?:\/uploads\/organization\/home-banner-[a-f0-9]{64}\.(?:jpg|png|webp))?$/),
+  alt: z.string().trim().max(160, "الحد الأقصى لوصف الصورة ١٦٠ حرفًا."),
+  layout: z.enum(["side", "cover"]),
+  focus: z.enum(["left", "center", "right"]),
+});
+export type HomeBannerImage = z.infer<typeof homeBannerImageSchema>;
+
 export function isValidHomeBannerUrl(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
@@ -29,6 +41,7 @@ export const homeBannerSettingsSchema = z.object({
     .max(500, "الرابط طويل جداً.")
     .refine(isValidHomeBannerUrl, "أدخل رابطاً داخلياً يبدأ بـ / أو رابطاً خارجياً يبدأ بـ https:// أو http://."),
   secondaryNote: z.string().trim().max(160, "الحد الأقصى للملاحظة ١٦٠ حرفاً.").default(""),
+  image: homeBannerImageSchema.nullable().optional(),
 });
 
 export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
@@ -44,6 +57,7 @@ export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   buttonText: "التأهيل الرمضاني",
   buttonUrl: "/requester/mawasim",
   secondaryNote: "متاح التقديم المباشر عبر الرابط المخصص لبوابة برنامج مواسم",
+  image: null,
 };
 
 export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeBannerSettings }> = [
@@ -66,12 +80,21 @@ export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeB
       buttonText: "تقديم طلب عاجل",
       buttonUrl: "/request-form-dynamic",
       secondaryNote: "يُرجى إرفاق تفاصيل الاحتياج وصور الموقع لتسريع الاستجابة",
+      image: null,
     },
   },
 ];
 
 export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
-  if (!raw || typeof raw !== "object") return { ...DEFAULT_HOME_BANNER };
+  // MariaDB returns JSON columns as text, while MySQL can return parsed values.
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return { ...DEFAULT_HOME_BANNER };
+    }
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_HOME_BANNER };
   const record = raw as Record<string, unknown>;
   const variant = HOME_BANNER_VARIANTS.includes(record.variant as HomeBannerVariant)
     ? (record.variant as HomeBannerVariant)
@@ -81,6 +104,7 @@ export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
     return typeof val === "string" && val.trim().length > 0 ? val.trim() : fallback;
   };
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
+  const image = homeBannerImageSchema.safeParse(record.image);
 
   return {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
@@ -96,6 +120,7 @@ export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
     buttonUrl: isValidHomeBannerUrl(buttonUrlRaw) ? buttonUrlRaw : DEFAULT_HOME_BANNER.buttonUrl,
     secondaryNote:
       typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
+    image: image.success && image.data.url ? image.data : null,
   };
 }
 
