@@ -495,6 +495,11 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(allEnabledFormHtml).not.toContain("سقف المسجد:");
       expect(allEnabledFormHtml).toContain("الكمية المسموحة للمسجد: ٠٫٥ م²");
       expect(allEnabledFormHtml).toContain("كمية كراتين المياه المتاحة: ٥٠ كرتون");
+      expect(allEnabledFormHtml).toContain("لطلب سقيا الماء، أدخل عدد الكراتين مباشرةً.");
+      expect(allEnabledFormHtml).toContain('placeholder="عدد الكراتين"');
+      expect(allEnabledFormHtml).toContain("تظهر حقول قياسات المصليات أسفل الخدمات عند الاختيار.");
+      expect(allEnabledFormHtml).not.toContain("قياسات المصليات لغسيل الفرش");
+      expect(allEnabledFormHtml).toContain("تُطلب الصيانة بحسب حاجة المسجد، ولا توجد كمية محددة للمسجد.");
       expect(allEnabledFormHtml).not.toContain("٥٠ مسجد");
 
       const base = sampleStaffData(true);

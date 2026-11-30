@@ -99,6 +99,8 @@ const SERVICE_ICONS: Record<SeasonalService, typeof Sparkles> = {
   fragrance: Wind,
 };
 
+const MAINTENANCE_QUANTITY_HINT = "تُطلب الصيانة بحسب حاجة المسجد، ولا توجد كمية محددة للمسجد.";
+
 const SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
   carpet: "الكمية المسموحة للمسجد",
   water: "كمية كراتين المياه المتاحة",
@@ -273,6 +275,9 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
   } | null>(null);
   const waterErrorId = useId();
   const carpetErrorId = useId();
+  const servicesId = useId();
+  const carpetMeasurementsId = useId();
+  const notesId = useId();
   const pledgeErrorId = useId();
   const utils = trpc.useUtils();
   const submit = trpc.mawasim.submit.useMutation({
@@ -299,12 +304,13 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
   const canAttachExtraServices = allowExtraServices && disabledServices.length > 0;
   const menErrors = carpetRequested ? measurementErrors(men) : undefined;
   const womenErrors = carpetRequested && snapshot.women ? measurementErrors(snapshot.women) : undefined;
-  const extraServicesErrors = canAttachExtraServices
-    ? extraServices.map(item => ({
-        quantity: Number.isFinite(item.quantity) && item.quantity > 0 ? undefined : "أدخل كمية موجبة.",
-      }))
+  const extraServicesQuantityErrors = canAttachExtraServices
+    ? extraServices.map(item =>
+        item.category !== "maintenance" && (!Number.isFinite(item.quantity) || item.quantity <= 0)
+          ? "أدخل كمية موجبة."
+          : undefined,
+      )
     : [];
-  const hasAnyExtraServiceError = extraServicesErrors.some(err => Object.values(err).some(Boolean));
   const hasSelectedService =
     Object.values(requested).some(amount => amount > 0) ||
     (canAttachExtraServices && extraServices.length > 0);
@@ -325,6 +331,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
       ? "مساحة غسيل الفرش يجب أن تكون ٠٫٠١ متر مربع على الأقل." : undefined,
     pledge: pledge ? undefined : "أكّد التعهّد بصحة البيانات قبل الإرسال.",
   };
+  const hasWaterError = showErrors && Boolean(errors.water);
   const setSnapshotValue = <K extends keyof SeasonalMosqueSnapshot,>(key: K, value: SeasonalMosqueSnapshot[K]) =>
     setSnapshot(current => ({ ...current, [key]: value }));
 
@@ -333,7 +340,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
     if (submit.isPending) return;
     setShowErrors(true);
     if (
-      hasAnyExtraServiceError ||
+      extraServicesQuantityErrors.some(Boolean) ||
       [...Object.values(errors), ...Object.values(menErrors ?? {}), ...Object.values(womenErrors ?? {})].some(Boolean)
     ) {
       const form = event.currentTarget;
@@ -355,7 +362,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
             id: item.id,
             category: item.category,
             title: meta.label,
-            quantity: Number(item.quantity),
+            quantity: item.category === "maintenance" ? 1 : Number(item.quantity),
             unit: meta.unit,
             costHalalas: 0,
             ...(item.notes.trim() ? { notes: item.notes.trim() } : {}),
@@ -473,7 +480,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
             <div>
               <CardTitle className="text-base font-bold">الخدمات المطلوبة</CardTitle>
               <CardDescription className="text-xs">
-                اختر الخدمات المطلوبة للمسجد ضمن السعة المتاحة في هذا الموسم
+                اختر الخدمات المطلوبة من مربعات الاختيار. لطلب سقيا الماء، أدخل عدد الكراتين مباشرةً.
               </CardDescription>
             </div>
           </div>
@@ -492,13 +499,15 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                 const ceiling = mosqueCeiling(service);
                 const selected = Boolean(requested[service]);
                 const disabled = available === 0 && !selected;
+                const availabilityText = serviceAvailabilityText(service, available, ceiling, meta.unit);
+                const helpId = `${servicesId}-${service}`;
+                const hasCarpetError = service === "carpet" && showErrors && Boolean(errors.carpet);
 
                 return (
                   <div
                     key={service}
                     className={cn(
-                      "space-y-2.5 rounded-xl border p-4 transition-all",
-                      service === "carpet" && selected && "sm:col-span-2",
+                      "min-w-0 space-y-2 rounded-xl border p-4 transition-colors",
                       selected
                         ? "border-primary/50 bg-primary/5 shadow-2xs"
                         : "border-border/60 bg-background hover:border-border"
@@ -513,8 +522,8 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                             min="0"
                             step="1"
                             disabled={disabled}
-                            aria-invalid={showErrors && errors.water ? true : undefined}
-                            aria-describedby={showErrors && errors.water ? waterErrorId : undefined}
+                            aria-invalid={hasWaterError || undefined}
+                            aria-describedby={hasWaterError ? `${helpId} ${waterErrorId}` : helpId}
                             placeholder="عدد الكراتين"
                             className="h-9 rounded-lg bg-background tabular-nums"
                             value={requested.water || ""}
@@ -527,18 +536,16 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                       <label className={cn("flex items-center justify-between gap-2 text-sm font-semibold", disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer")}>
                         <span className="flex items-center gap-2">
                           <Icon className="size-4 text-primary shrink-0" />
-                          <span>
-                            {meta.label}
-                            {service === "carpet" && area > 0 && ` · ${displayQuantity(service, area)} ${meta.unit}`}
-                          </span>
+                          <span>{meta.label}</span>
                         </span>
                         <input
                           type="checkbox"
                           className="size-4 rounded accent-primary"
                           checked={selected}
                           disabled={disabled}
-                          aria-invalid={service === "carpet" && showErrors && errors.carpet ? true : undefined}
-                          aria-describedby={service === "carpet" && showErrors && errors.carpet ? carpetErrorId : undefined}
+                          aria-controls={service === "carpet" && selected ? carpetMeasurementsId : undefined}
+                          aria-invalid={hasCarpetError || undefined}
+                          aria-describedby={hasCarpetError ? `${helpId} ${carpetErrorId}` : helpId}
                           onChange={event => {
                             const checked = event.target.checked;
                             setRequested(current => ({ ...current, [service]: Number(checked) }));
@@ -546,71 +553,97 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                         />
                       </label>
                     )}
-                    {(() => {
-                      const availabilityText = serviceAvailabilityText(service, available, ceiling, meta.unit);
-                      return availabilityText ? (
-                        <p className="text-xs text-muted-foreground">{availabilityText}</p>
-                      ) : null;
-                    })()}
-                    {service === "carpet" && <FieldError id={carpetErrorId} message={showErrors ? errors.carpet : undefined} />}
-                    {service === "carpet" && selected && (
-                      <div className="mt-3 space-y-3 border-t border-primary/20 pt-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                              <Ruler className="size-4" />
-                            </div>
-                            <div>
-                              <h4 className="text-sm font-bold text-foreground">قياسات المصليات</h4>
-                              <p className="text-xs text-muted-foreground">
-                                أدخل أبعاد المصليات بدقة لحساب المساحة المطلوبة تلقائيًا
-                              </p>
-                            </div>
-                          </div>
-                          {Boolean((previous?.men?.lengthCm && previous?.men?.widthCm) || (savedMen?.lengthCm && savedMen?.widthCm)) && (
-                            <Badge variant="outline" className="rounded-lg bg-background text-[11px] font-semibold text-primary">
-                              قياسات مسجلة مسبقاً — يرجى التأكد أو التعديل
-                            </Badge>
-                          )}
-                        </div>
-
-                        <PrayerMeasurements
-                          label="مصلى الرجال"
-                          value={men}
-                          fallbackArea={mosque.area}
-                          errors={showErrors ? menErrors : undefined}
-                          onChange={value => setSnapshotValue("men", value)}
-                        />
-
-                        <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/80 px-4 py-3">
-                          <div>
-                            <p className="text-sm font-semibold text-foreground">يوجد مصلى نساء</p>
-                            <p className="text-xs text-muted-foreground">فعّل هذا الخيار لإدخال أبعاد مصلى النساء</p>
-                          </div>
-                          <Switch
-                            checked={Boolean(snapshot.women)}
-                            onCheckedChange={checked => {
-                              setSnapshotValue("women", checked ? previous?.women ?? savedWomen ?? emptyMeasurements : null);
-                            }}
-                            aria-label="يوجد مصلى نساء"
-                            className="cursor-pointer"
-                          />
-                        </div>
-
-                        {snapshot.women && (
-                          <PrayerMeasurements
-                            label="مصلى النساء"
-                            value={snapshot.women}
-                            errors={showErrors ? womenErrors : undefined}
-                            onChange={value => setSnapshotValue("women", value)}
-                          />
-                        )}
-                      </div>
+                    <div id={helpId} className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+                      {service === "carpet" && !disabled && (
+                        selected ? (
+                          <a href={`#${carpetMeasurementsId}`} className="font-semibold text-primary underline underline-offset-4">
+                            راجع قياسات المصليات أدناه
+                          </a>
+                        ) : (
+                          <p>تظهر حقول قياسات المصليات أسفل الخدمات عند الاختيار.</p>
+                        )
+                      )}
+                      {service === "maintenance" && <p>{MAINTENANCE_QUANTITY_HINT}</p>}
+                      {(service === "audio" || service === "fragrance") && !disabled && (
+                        <p>{selected ? "تم اختيار الخدمة لهذا المسجد." : "يكفي اختيار الخدمة لإضافتها إلى الطلب."}</p>
+                      )}
+                      {availabilityText && <p>{availabilityText}</p>}
+                    </div>
+                    {service === "maintenance" && selected && (
+                      <a href={`#${notesId}`} className="text-xs font-semibold text-primary underline underline-offset-4">
+                        إضافة تفاصيل الصيانة في الملاحظات (اختياري)
+                      </a>
                     )}
+                    {service === "carpet" && <FieldError id={carpetErrorId} message={showErrors ? errors.carpet : undefined} />}
                   </div>
                 );
               })}
             </div>
+          )}
+
+          {carpetRequested && (
+            <section
+              id={carpetMeasurementsId}
+              aria-labelledby={`${carpetMeasurementsId}-title`}
+              tabIndex={-1}
+              className="scroll-mt-24 space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Ruler className="size-4" />
+                  </div>
+                  <div>
+                    <h3 id={`${carpetMeasurementsId}-title`} className="text-sm font-bold text-foreground">قياسات المصليات لغسيل الفرش</h3>
+                    <p className="text-xs text-muted-foreground">
+                      أدخل أبعاد المصليات بدقة لحساب المساحة المطلوبة تلقائيًا
+                    </p>
+                  </div>
+                </div>
+                {area > 0 && (
+                  <p className="text-xs font-semibold text-primary">
+                    المساحة المطلوبة {displayQuantity("carpet", area)} {seasonalServices.carpet.unit}
+                  </p>
+                )}
+                {Boolean((previous?.men?.lengthCm && previous?.men?.widthCm) || (savedMen?.lengthCm && savedMen?.widthCm)) && (
+                  <Badge variant="outline" className="rounded-lg bg-background text-[11px] font-semibold text-primary">
+                    قياسات مسجلة مسبقاً — يرجى التأكد أو التعديل
+                  </Badge>
+                )}
+              </div>
+
+              <PrayerMeasurements
+                label="مصلى الرجال"
+                value={men}
+                fallbackArea={mosque.area}
+                errors={showErrors ? menErrors : undefined}
+                onChange={value => setSnapshotValue("men", value)}
+              />
+
+              <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/80 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">يوجد مصلى نساء</p>
+                  <p className="text-xs text-muted-foreground">فعّل هذا الخيار لإدخال أبعاد مصلى النساء</p>
+                </div>
+                <Switch
+                  checked={Boolean(snapshot.women)}
+                  onCheckedChange={checked => {
+                    setSnapshotValue("women", checked ? previous?.women ?? savedWomen ?? emptyMeasurements : null);
+                  }}
+                  aria-label="يوجد مصلى نساء"
+                  className="cursor-pointer"
+                />
+              </div>
+
+              {snapshot.women && (
+                <PrayerMeasurements
+                  label="مصلى النساء"
+                  value={snapshot.women}
+                  errors={showErrors ? womenErrors : undefined}
+                  onChange={value => setSnapshotValue("women", value)}
+                />
+              )}
+            </section>
           )}
 
           {showErrors && errors.services && (
@@ -651,7 +684,6 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               {extraServices.length > 0 && (
                 <div className="space-y-3">
                   {extraServices.map((item, idx) => {
-                    const itemErrors = extraServicesErrors[idx];
                     const selectedMeta = seasonalServices[item.category];
                     return (
                       <div key={item.id} className="space-y-3 rounded-xl border border-border/70 bg-background p-3.5 shadow-2xs">
@@ -693,22 +725,26 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                             </Select>
                           </MawasimField>
 
-                          <RequestInput
-                            label={`الكمية (${selectedMeta.unit})`}
-                            error={showErrors ? itemErrors?.quantity : undefined}
-                            required
-                            type="number"
-                            min="0.01"
-                            step="any"
-                            className="h-9 rounded-lg bg-background tabular-nums"
-                            value={item.quantity || ""}
-                            onChange={event => {
-                              const value = Number(event.target.value);
-                              setExtraServices(current =>
-                                current.map(row => (row.id === item.id ? { ...row, quantity: value } : row)),
-                              );
-                            }}
-                          />
+                          {item.category === "maintenance" ? (
+                            <p className="self-center text-xs leading-relaxed text-muted-foreground">{MAINTENANCE_QUANTITY_HINT}</p>
+                          ) : (
+                            <RequestInput
+                              label={`الكمية (${selectedMeta.unit})`}
+                              error={showErrors ? extraServicesQuantityErrors[idx] : undefined}
+                              required
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              className="h-9 rounded-lg bg-background tabular-nums"
+                              value={item.quantity || ""}
+                              onChange={event => {
+                                const value = Number(event.target.value);
+                                setExtraServices(current =>
+                                  current.map(row => (row.id === item.id ? { ...row, quantity: value } : row)),
+                                );
+                              }}
+                            />
+                          )}
                         </div>
 
                         <MawasimField label="ملاحظات البند (اختياري)">
@@ -735,10 +771,11 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
 
           <MawasimField label="طلب خاص أو ملاحظات إضافية (اختياري)">
             <Textarea
+              id={notesId}
               value={specialRequest}
               maxLength={2000}
               placeholder="أي ملاحظات إضافية أو احتياج خاص بالمسجد..."
-              className="rounded-xl bg-background"
+              className="scroll-mt-24 rounded-xl bg-background"
               onChange={event => setSpecialRequest(event.target.value)}
             />
           </MawasimField>
@@ -820,7 +857,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                   <div key={item.service} className="flex flex-wrap items-center justify-start gap-2 text-right text-muted-foreground">
                     <span className="font-medium text-foreground">{item.label}:</span>
                     <span className="font-bold text-primary tabular-nums">
-                      {displayQuantity(item.service, item.requested)} {item.unit}
+                      {item.service === "maintenance" ? "حسب حاجة المسجد" : `${displayQuantity(item.service, item.requested)} ${item.unit}`}
                     </span>
                   </div>
                 ))}
@@ -828,7 +865,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                   <div key={item.id} className="flex flex-wrap items-center justify-start gap-2 text-right text-muted-foreground">
                     <span className="font-medium text-foreground">خدمة إضافية ({item.title}):</span>
                     <span className="font-bold text-primary tabular-nums">
-                      {item.quantity} {item.unit}
+                      {item.category === "maintenance" ? "حسب حاجة المسجد" : `${item.quantity} ${item.unit}`}
                     </span>
                   </div>
                 ))}
