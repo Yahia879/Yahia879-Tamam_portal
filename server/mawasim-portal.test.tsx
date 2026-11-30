@@ -2,6 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSeasonalSettings } from "../shared/mawasim";
+import { DEFAULT_HOME_BANNER } from "../shared/homeBanner";
 import { REQUESTER_ROUTES, hasRouteAccess } from "../client/src/lib/routePermissions";
 
 const state = vi.hoisted(() => ({
@@ -196,6 +197,10 @@ describe("Mawasim service requester portal UI & routing", () => {
   });
 
   it("shows برنامج مواسم entry point in RequesterDashboard only when an open season exists and omits it from BeneficiaryLayout header", () => {
+    const announcementTitle = "إعلان مخصص للصفحة الرئيسية";
+    state.data["organization.getSettings"] = {
+      homeBanner: { ...DEFAULT_HOME_BANNER, title: announcementTitle, showOnRequesterDashboard: true },
+    };
     state.data["mawasim.portal"] = buildPortalPayload(true);
     const navOpen = renderToStaticMarkup(
       <BeneficiaryLayout activeTab="dashboard">
@@ -209,6 +214,7 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(dashOpen).toContain("متاح للتسجيل");
     expect(dashOpen).toContain("يمكنك الآن تقديم طلب لمسجدك ضمن الخدمات المتاحة في برنامج مواسم.");
     expect(dashOpen).not.toContain("تأهيل مسجدك ضمن الخدمات الرمضانية");
+    expect(dashOpen).not.toContain(announcementTitle);
 
     state.data["mawasim.portal"] = buildPortalPayload(false);
     const navClosed = renderToStaticMarkup(
@@ -219,6 +225,7 @@ describe("Mawasim service requester portal UI & routing", () => {
     const dashClosed = renderToStaticMarkup(<RequesterDashboard />);
     expect(navClosed).not.toContain('href="/requester/mawasim"');
     expect(dashClosed).not.toContain('href="/requester/mawasim"');
+    expect(dashClosed).not.toContain(announcementTitle);
   });
 
   it("shows add-mosque guidance when requester has no eligible mosque on MawasimPortal", () => {

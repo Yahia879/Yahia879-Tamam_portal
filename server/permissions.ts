@@ -68,9 +68,10 @@ export const PERMISSION_EXPANSION: Record<string, string[]> = {
   "mawasim.view_requests": ["mawasim.view_requests"],
   "mawasim.approve_requests": ["mawasim.approve_requests", "mawasim.view_requests"],
   "mawasim.delete_requests": ["mawasim.delete_requests", "mawasim.view_requests"],
-  settings_home_banner: HOME_BANNER_PERMISSION_IDS,
+  settings_home_banner: ["settings_home_banner.view", "settings_home_banner.edit"],
   "settings_home_banner.view": ["settings_home_banner.view"],
   "settings_home_banner.edit": ["settings_home_banner.edit", "settings_home_banner.view"],
+  "settings_home_banner.delete": ["settings_home_banner.delete", "settings_home_banner.view"],
   board_analytics: [],
   ...Object.fromEntries(BOARD_ANALYTICS_PERMISSION_IDS.map(permission => [permission, [permission]])),
   pending_reports: REQUEST_REPORT_PERMISSION_IDS,
@@ -4695,7 +4696,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
 
     rolePermissionsData.push(...rolePermsResult.filter(rp =>
       !customizedQuotationRoles.has(rp.roleId) ||
-      !(isMawasimPermission(rp.permissionId) || isProjectPermission(rp.permissionId) || isProgressReportPermission(rp.permissionId) || isProgressInvoicePermission(rp.permissionId) || isBoardAnalyticsPermission(rp.permissionId) || isInformationDashboardPermission(rp.permissionId) || rp.permissionId === "mosques" || rp.permissionId.startsWith("mosques.") ||
+      !(isMawasimPermission(rp.permissionId) || isHomeBannerPermission(rp.permissionId) || isProjectPermission(rp.permissionId) || isProgressReportPermission(rp.permissionId) || isProgressInvoicePermission(rp.permissionId) || isBoardAnalyticsPermission(rp.permissionId) || isInformationDashboardPermission(rp.permissionId) || rp.permissionId === "mosques" || rp.permissionId.startsWith("mosques.") ||
         isRequestSectionPermission(rp.permissionId) || isBeneficiaryManagementPermission(rp.permissionId) ||
         rp.permissionId === "escalation" || rp.permissionId.startsWith("escalation.") ||
         rp.permissionId === "pending_reports" || rp.permissionId.startsWith("pending_reports.") ||
@@ -5256,8 +5257,8 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
   if (revokedPermissions.has("settings_home_banner.view") || revokedPermissions.has("settings_home_banner")) {
     HOME_BANNER_PERMISSION_IDS.forEach(p => allPermissions.delete(p));
     allPermissions.delete("settings_home_banner");
-  } else if (revokedPermissions.has("settings_home_banner.edit")) {
-    allPermissions.delete("settings_home_banner.edit");
+  } else if (HOME_BANNER_PERMISSION_IDS.some(permission => revokedPermissions.has(permission))) {
+    HOME_BANNER_PERMISSION_IDS.filter(permission => revokedPermissions.has(permission)).forEach(permission => allPermissions.delete(permission));
     allPermissions.delete("settings_home_banner");
   }
 
@@ -7395,7 +7396,7 @@ export const permissionsRouter = router({
             customizedPermissions = true;
 
             Array.from(permsSet).forEach(p => {
-              if (isMawasimPermission(p) || isProjectPermission(p) || isProgressReportPermission(p) || isProgressInvoicePermission(p) || isBoardAnalyticsPermission(p) || isInformationDashboardPermission(p) || isRequestSectionPermission(p) || isBeneficiaryManagementPermission(p) || p === "escalation" || p.startsWith("escalation.") || p === "pending_reports" || p.startsWith("pending_reports.") || p.startsWith("beneficiary_evaluations") || p === "beneficiary_satisfaction" || p.startsWith("appointments") || p === "mosques" || p.startsWith("mosques.") || p === "mosques_map" || p === "mosque_map" || p.startsWith("mosque_map.") || p === "quotations" || p.startsWith("quotations.") || p === "sedana_quotations" || p.startsWith("sedana_quotations.") || p === "custody_requests" || p.startsWith("custody_requests.")) permsSet.delete(p);
+              if (isMawasimPermission(p) || isHomeBannerPermission(p) || isProjectPermission(p) || isProgressReportPermission(p) || isProgressInvoicePermission(p) || isBoardAnalyticsPermission(p) || isInformationDashboardPermission(p) || isRequestSectionPermission(p) || isBeneficiaryManagementPermission(p) || p === "escalation" || p.startsWith("escalation.") || p === "pending_reports" || p.startsWith("pending_reports.") || p.startsWith("beneficiary_evaluations") || p === "beneficiary_satisfaction" || p.startsWith("appointments") || p === "mosques" || p.startsWith("mosques.") || p === "mosques_map" || p === "mosque_map" || p.startsWith("mosque_map.") || p === "quotations" || p.startsWith("quotations.") || p === "sedana_quotations" || p.startsWith("sedana_quotations.") || p === "custody_requests" || p.startsWith("custody_requests.")) permsSet.delete(p);
             });
             parsed.forEach(p => permsSet.add(p));
 

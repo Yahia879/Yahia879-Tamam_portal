@@ -3,6 +3,10 @@ import { Link } from "wouter";
 import DashboardLayout from "@/components/DashboardLayout";
 import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { usePermission } from "@/hooks/usePermission";
+import { useAnyPermission, usePermission } from "@/hooks/usePermission";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
@@ -18,12 +22,13 @@ import {
   HOME_BANNER_IMAGE_MAX_BYTES,
   HOME_BANNER_IMAGE_MAX_MB,
   HOME_BANNER_IMAGE_TYPES,
+  HOME_BANNER_PERMISSION_IDS,
   HOME_BANNER_PRESETS,
   HOME_BANNER_VARIANTS,
   homeBannerSettingsSchema,
-  resolveHomeBanner,
   type HomeBannerImage,
   type HomeBannerSettings as HomeBannerConfig,
+  type HomeBannerState,
   type HomeBannerVariant,
 } from "@shared/homeBanner";
 import {
@@ -63,11 +68,6 @@ const IMAGE_LAYOUT_OPTIONS = [
   { value: "side", label: "بجانب النص", description: "صورة مستقلة والنص بجانبها", icon: Columns2 },
   { value: "cover", label: "خلف النص", description: "صورة ممتدة والنص فوقها", icon: ImageIcon },
 ] as const;
-const IMAGE_FOCUS_OPTIONS = [
-  { value: "right", label: "اليمين" },
-  { value: "center", label: "الوسط" },
-  { value: "left", label: "اليسار" },
-] as const;
 const PREVIEW_SIZES = [
   { value: "wide", label: "كمبيوتر", icon: Monitor },
   { value: "mobile", label: "جوال", icon: Smartphone },
@@ -91,11 +91,11 @@ function readImageBase64(file: File) {
 }
 
 export default function HomeBannerSettings() {
-  const canViewSettings = usePermission("settings_home_banner.view");
+  const canView = useAnyPermission(HOME_BANNER_PERMISSION_IDS);
   const canEdit = usePermission("settings_home_banner.edit");
-  const canView = canViewSettings || canEdit;
+  const canDelete = usePermission("settings_home_banner.delete");
   const utils = trpc.useUtils();
-  const { data: serverBanner, isLoading } = trpc.organization.getHomeBanner.useQuery(undefined, {
+  const { data: settings, isLoading, refetch } = trpc.organization.getHomeBannerSettings.useQuery(undefined, {
     enabled: canView,
   });
 
@@ -103,12 +103,15 @@ export default function HomeBannerSettings() {
   const [pendingImage, setPendingImage] = useState<PendingBannerImage | null>(null);
   const [imageError, setImageError] = useState("");
   const [isSaving, setSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [previewSize, setPreviewSize] = useState<"wide" | "mobile">("wide");
   const [copiedLink, setCopiedLink] = useState(false);
-  const draft = editedBanner ?? resolveHomeBanner(serverBanner);
+  const bannerState = settings?.state ?? "default";
+  const draft = editedBanner ?? (bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER);
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
-  const canChangeDraft = canEdit && !isSaving;
+  const canSave = Boolean(settings) && canEdit;
+  const canDeleteBanner = canDelete && Boolean(settings) && bannerState !== "deleted";
 
   useEffect(() => () => {
     if (pendingImage) URL.revokeObjectURL(pendingImage.previewUrl);
@@ -118,20 +121,36 @@ export default function HomeBannerSettings() {
     setDraft(current => ({ ...(current ?? draft), ...changes }));
   }
 
+  function applySavedBanner(banner: HomeBannerConfig, state: HomeBannerState) {
+    utils.organization.getHomeBannerSettings.setData(undefined, { banner, state });
+    utils.organization.getHomeBanner.setData(undefined, banner);
+    setDraft(null);
+    setPendingImage(null);
+    setImageError("");
+    void utils.organization.getHomeBannerSettings.invalidate();
+    void utils.organization.getHomeBanner.invalidate();
+    void utils.organization.getSettings.invalidate();
+  }
+
   const updateMutation = trpc.organization.updateHomeBanner.useMutation({
     onSuccess: saved => {
-      utils.organization.getHomeBanner.setData(undefined, saved);
-      setDraft(null);
-      setPendingImage(null);
-      setImageError("");
-      void utils.organization.getHomeBanner.invalidate();
-      void utils.organization.getSettings.invalidate();
+      applySavedBanner(saved, "configured");
       toast.success("تم حفظ إعدادات بانر الصفحة الرئيسية بنجاح.");
     },
     onError: error => {
       toast.error(error.message || "حدث خطأ أثناء حفظ إعدادات البانر.");
     },
   });
+
+  const deleteMutation = trpc.organization.deleteHomeBanner.useMutation({
+    onSuccess: result => {
+      setDeleteOpen(false);
+      applySavedBanner(result.banner, result.state);
+      toast.success("تم حذف بانر الصفحة الرئيسية.");
+    },
+    onError: error => toast.error(error.message || "تعذّر حذف البانر."),
+  });
+  const canChangeDraft = canSave && !isSaving && !deleteMutation.isPending;
 
   function selectImage(file?: File) {
     if (!file || !canChangeDraft) return;
@@ -242,40 +261,56 @@ export default function HomeBannerSettings() {
             </div>
           </div>
 
-          {canEdit && (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setDraft(DEFAULT_HOME_BANNER);
-                  setPendingImage(null);
-                  setImageError("");
-                }}
-                disabled={!canChangeDraft || isLoading}
-                className="gap-1.5 rounded-xl cursor-pointer"
-              >
-                <RotateCcw className="size-4" />
-                <span>استعادة الافتراضي</span>
-              </Button>
-              <Button
-                type="button"
-                onClick={handleSave}
-                disabled={!canChangeDraft || isLoading}
-                className="gap-1.5 rounded-xl font-bold shadow-xs cursor-pointer"
-              >
-                {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                <span>{isSaving ? "جارٍ الحفظ…" : "حفظ التعديلات"}</span>
-              </Button>
+          {(canSave || canDeleteBanner) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canDeleteBanner && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSaving || deleteMutation.isPending}
+                  onClick={() => setDeleteOpen(true)}
+                  className="gap-1.5 rounded-xl text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="size-4" />
+                  حذف البانر
+                </Button>
+              )}
+              {canSave && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setDraft(DEFAULT_HOME_BANNER);
+                      setPendingImage(null);
+                      setImageError("");
+                    }}
+                    disabled={!canChangeDraft}
+                    className="gap-1.5 rounded-xl cursor-pointer"
+                  >
+                    <RotateCcw className="size-4" />
+                    <span>استعادة الافتراضي</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={!canChangeDraft}
+                    className="gap-1.5 rounded-xl font-bold shadow-xs cursor-pointer"
+                  >
+                    {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                    <span>{isSaving ? "جارٍ الحفظ…" : bannerState === "deleted" ? "حفظ البانر" : "حفظ التعديلات"}</span>
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>
 
-        {!canEdit && (
+        {!canSave && settings && bannerState !== "deleted" && (
           <Alert className="border-amber-200 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20">
             <AlertCircle className="size-4 text-amber-600" />
             <AlertDescription className="text-xs sm:text-sm">
-              أنت في وضع العرض فقط؛ يلزم توفر صلاحية «تعديل وتخصيص بانر الصفحة الرئيسية» لحفظ التعديلات.
+              تعديل محتوى البانر يتطلب صلاحية «تعديل وتخصيص بانر الصفحة الرئيسية».
             </AlertDescription>
           </Alert>
         )}
@@ -285,6 +320,21 @@ export default function HomeBannerSettings() {
             <CardContent className="flex items-center justify-center gap-3 py-12 text-muted-foreground">
               <Loader2 className="size-5 animate-spin text-primary" />
               <span className="text-sm">جارٍ تحميل إعدادات البانر…</span>
+            </CardContent>
+          </Card>
+        ) : !settings ? (
+          <Alert variant="destructive">
+            <AlertCircle className="size-4" />
+            <AlertDescription>
+              تعذّر تحميل إعدادات البانر.
+              <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>إعادة المحاولة</Button>
+            </AlertDescription>
+          </Alert>
+        ) : bannerState === "deleted" && !canSave ? (
+          <Card className="border-dashed">
+            <CardContent className="flex items-center justify-center gap-3 p-8 text-sm text-muted-foreground">
+              <Megaphone className="size-5 shrink-0" />
+              لا يوجد بانر في الصفحة الرئيسية حاليًا.
             </CardContent>
           </Card>
         ) : (
@@ -376,15 +426,15 @@ export default function HomeBannerSettings() {
                     ) : (
                       <div className="space-y-2">
                         <ImagePlus className="mx-auto size-7 text-primary" aria-hidden="true" />
-                        <p className="text-sm font-medium">{canEdit ? "اسحب صورة إلى هنا أو اخترها من جهازك" : "لا توجد صورة مضافة"}</p>
-                        {canEdit && (
+                        <p className="text-sm font-medium">{canSave ? "اسحب صورة إلى هنا أو اخترها من جهازك" : "لا توجد صورة مضافة"}</p>
+                        {canSave && (
                           <p id="banner-image-hint" className="text-xs text-muted-foreground">
                             <bdi dir="ltr">JPG · PNG · WebP</bdi> حتى {HOME_BANNER_IMAGE_MAX_MB.toLocaleString("ar-SA")} ميغابايت
                           </p>
                         )}
                       </div>
                     )}
-                    {canEdit && (
+                    {canSave && (
                       <label
                         htmlFor="banner-image-file"
                         className={cn(
@@ -399,7 +449,7 @@ export default function HomeBannerSettings() {
                         )}>{imageSrc ? "استبدال الصورة" : "اختيار صورة الإعلان"}</span>
                       </label>
                     )}
-                    {canEdit && (
+                    {canSave && (
                       <input
                         id="banner-image-file"
                         type="file"
@@ -414,7 +464,7 @@ export default function HomeBannerSettings() {
                       />
                     )}
                   </div>
-                  {image && canEdit && (
+                  {image && canSave && (
                     <div className="flex items-center justify-between gap-2">
                       {pendingImage ? (
                         <span className="min-w-0 truncate text-xs text-muted-foreground" dir="auto">{pendingImage.file.name}</span>
@@ -429,59 +479,26 @@ export default function HomeBannerSettings() {
                 </div>
 
                 {image && (
-                  <div className="space-y-4">
-                    <div className="space-y-2" role="group" aria-label="طريقة عرض الصورة">
-                      <p className="text-sm font-semibold">طريقة العرض</p>
-                      <div className="grid grid-cols-2 gap-2">
-                        {IMAGE_LAYOUT_OPTIONS.map(({ value, label, description, icon: Icon }) => (
-                          <button
-                            key={value}
-                            type="button"
-                            aria-pressed={image.layout === value}
-                            disabled={!canChangeDraft}
-                            onClick={() => editBanner({ image: { ...image, layout: value } })}
-                            className={cn(
-                              "space-y-1.5 rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary",
-                              image.layout === value ? "border-primary bg-primary/10 text-foreground" : "bg-background text-muted-foreground",
-                            )}
-                          >
-                            <Icon className="size-4 text-primary" aria-hidden="true" />
-                            <span className="block text-sm font-semibold">{label}</span>
-                            <span className="block text-xs">{description}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-2" role="group" aria-label="موضع التركيز في الصورة">
-                      <p className="text-sm font-semibold">موضع التركيز عند قصّ الصورة</p>
-                      <div className="flex flex-wrap gap-2">
-                        {IMAGE_FOCUS_OPTIONS.map(({ value, label }) => (
-                          <Button
-                            key={value}
-                            type="button"
-                            size="sm"
-                            variant={image.focus === value ? "default" : "outline"}
-                            aria-pressed={image.focus === value}
-                            disabled={!canChangeDraft}
-                            onClick={() => editBanner({ image: { ...image, focus: value } })}
-                            className="rounded-lg"
-                          >
-                            {label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="banner-image-alt">وصف الصورة لقارئات الشاشة (اختياري)</Label>
-                      <Input
-                        id="banner-image-alt"
-                        maxLength={160}
-                        disabled={!canChangeDraft}
-                        value={image.alt}
-                        onChange={event => editBanner({ image: { ...image, alt: event.target.value } })}
-                        placeholder="مثال: مسجد مضاء عند الغروب"
-                        className="h-10 rounded-xl"
-                      />
+                  <div className="space-y-2" role="group" aria-label="طريقة عرض الصورة">
+                    <p className="text-sm font-semibold">طريقة العرض</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {IMAGE_LAYOUT_OPTIONS.map(({ value, label, description, icon: Icon }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={image.layout === value}
+                          disabled={!canChangeDraft}
+                          onClick={() => editBanner({ image: { ...image, layout: value } })}
+                          className={cn(
+                            "space-y-1.5 rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary",
+                            image.layout === value ? "border-primary bg-primary/10 text-foreground" : "bg-background text-muted-foreground",
+                          )}
+                        >
+                          <Icon className="size-4 text-primary" aria-hidden="true" />
+                          <span className="block text-sm font-semibold">{label}</span>
+                          <span className="block text-xs">{description}</span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -498,7 +515,7 @@ export default function HomeBannerSettings() {
                       يمكنك تخصيص النصوص واللون والرابط يدوياً أو استخدام أحد القوالب الجاهزة
                     </CardDescription>
                   </div>
-                  {canEdit && (
+                  {canSave && (
                     <div className="flex flex-wrap gap-2">
                       {HOME_BANNER_PRESETS.map(preset => (
                         <Button
@@ -520,33 +537,18 @@ export default function HomeBannerSettings() {
               </CardHeader>
 
               <CardContent className="space-y-5 p-5">
-                {/* Visibility Toggles */}
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 p-4">
-                    <div className="space-y-0.5">
-                      <Label className="text-sm font-bold">تفعيل البانر في الصفحة الرئيسية (/)</Label>
-                      <p className="text-xs text-muted-foreground">إظهار البطاقة البارزة لجميع زوار الموقع</p>
-                    </div>
-                    <Switch
-                      checked={draft.enabled}
-                      disabled={!canChangeDraft}
-                      onCheckedChange={checked => editBanner({ enabled: checked })}
-                      className="cursor-pointer"
-                    />
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="banner-enabled" className="text-sm font-bold">تفعيل البانر في الصفحة الرئيسية</Label>
+                    <p className="text-xs text-muted-foreground">إظهار البطاقة البارزة لجميع زوار الموقع</p>
                   </div>
-
-                  <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 p-4">
-                    <div className="space-y-0.5">
-                      <Label className="text-sm font-bold">إظهاره في لوحة طالب الخدمة (/requester)</Label>
-                      <p className="text-xs text-muted-foreground">عرض نفس البطاقة للمستفيدين بعد تسجيل الدخول</p>
-                    </div>
-                    <Switch
-                      checked={draft.showOnRequesterDashboard}
-                      disabled={!canChangeDraft}
-                      onCheckedChange={checked => editBanner({ showOnRequesterDashboard: checked })}
-                      className="cursor-pointer"
-                    />
-                  </div>
+                  <Switch
+                    id="banner-enabled"
+                    checked={draft.enabled}
+                    disabled={!canChangeDraft}
+                    onCheckedChange={checked => editBanner({ enabled: checked })}
+                    className="cursor-pointer"
+                  />
                 </div>
 
                 {/* Variant Picker */}
@@ -684,7 +686,7 @@ export default function HomeBannerSettings() {
                     </p>
                   )}
 
-                  {canEdit && (
+                  {canSave && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <span className="text-xs text-muted-foreground">روابط سريعة:</span>
                       {QUICK_LINKS.map(item => (
@@ -707,6 +709,30 @@ export default function HomeBannerSettings() {
             </Card>
           </>
         )}
+
+        <AlertDialog open={deleteOpen && canDeleteBanner} onOpenChange={open => {
+          if (!deleteMutation.isPending) setDeleteOpen(open);
+        }}>
+          <AlertDialogContent dir="rtl" className="rounded-2xl">
+            <AlertDialogHeader className="text-right sm:text-right">
+              <AlertDialogTitle>حذف بانر الصفحة الرئيسية</AlertDialogTitle>
+              <AlertDialogDescription>
+                سيزول الإعلان الحالي من صفحات العرض. هل تريد متابعة الحذف؟
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="sm:justify-start">
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={!canDeleteBanner || deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate()}
+              >
+                {deleteMutation.isPending ? "جارٍ الحذف…" : "تأكيد الحذف"}
+              </Button>
+              <AlertDialogCancel disabled={deleteMutation.isPending}>إلغاء</AlertDialogCancel>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </DashboardLayout>
   );

@@ -25,8 +25,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import BeneficiaryLayout from "@/components/BeneficiaryLayout";
-import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
-import { resolveHomeBanner } from "@shared/homeBanner";
 
 // حساب نسبة التقدم بناءً على المراحل العشر (زيادة 10% في كل مرحلة)
 const getProgressPercentage = (stage: string): number => {
@@ -85,15 +83,6 @@ export default function RequesterDashboard() {
   const { data: mawasimPortal } = trpc.mawasim.portal.useQuery(undefined, {
     enabled: !!user && user.role === "service_requester",
   });
-  const { data: orgSettings } = trpc.organization.getSettings.useQuery();
-  const homeBanner = resolveHomeBanner((orgSettings as any)?.homeBanner);
-  const isMawasimBannerLink = homeBanner.buttonUrl.trim() === "/requester/mawasim";
-  const showBannerOnDashboard = Boolean(
-    (orgSettings as any)?.homeBanner &&
-      homeBanner.enabled &&
-      homeBanner.showOnRequesterDashboard &&
-      (!isMawasimBannerLink || mawasimPortal?.hasOpenSeason),
-  );
 
   const myRequests = Array.isArray(myRequestsData)
     ? myRequestsData
@@ -151,13 +140,6 @@ export default function RequesterDashboard() {
               </AlertDescription>
             </div>
           </Alert>
-        </div>
-      )}
-
-      {/* بانر الصفحة الرئيسية القابل للتخصيص */}
-      {showBannerOnDashboard && (
-        <div className="mb-6 sm:mb-8 dir-rtl">
-          <HomeAnnouncementBanner banner={homeBanner} />
         </div>
       )}
 

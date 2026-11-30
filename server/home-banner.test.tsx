@@ -5,6 +5,7 @@ import { getTableName } from "drizzle-orm";
 import { organizationSettings } from "../drizzle/schema";
 import {
   DEFAULT_HOME_BANNER,
+  HOME_BANNER_PERMISSIONS,
   HOME_BANNER_PERMISSION_IDS,
   isValidHomeBannerUrl,
   resolveHomeBanner,
@@ -31,6 +32,7 @@ const state = vi.hoisted(() => ({
   insertedPayloads: [] as any[],
   uploadedImages: [] as { key: string; bytes: Buffer; mimeType: string }[],
   data: {} as Record<string, any>,
+  location: "/settings/home-banner",
 }));
 
 vi.mock("@/_core/hooks/useAuth", () => ({
@@ -44,7 +46,8 @@ vi.mock("@/_core/hooks/useAuth", () => ({
 
 vi.mock("wouter", () => ({
   Link: ({ href, children }: any) => <a href={href}>{children}</a>,
-  useLocation: () => ["/settings/home-banner", vi.fn()],
+  useLocation: () => [state.location, vi.fn()],
+  useRoute: () => [true, { id: state.location.split("/")[state.location.startsWith("/staff/") ? 3 : 2] }],
   useSearch: () => "",
 }));
 
@@ -84,15 +87,17 @@ vi.mock("@/lib/trpc", () => {
   return { trpc: proxy() };
 });
 
-vi.mock("./db", () => ({
-  getDb: async () => ({
+vi.mock("./db", () => {
+  const db = {
     select: () => ({
       from: (table: any) => {
         const rows = getTableName(table) === "organization_settings" ? state.orgRows : [];
         const chain: any = {
           leftJoin: () => chain,
           where: () => chain,
-          limit: async () => rows,
+          orderBy: () => chain,
+          limit: () => chain,
+          for: () => chain,
           then: (resolve: any, reject?: any) => Promise.resolve(rows).then(resolve, reject),
         };
         return chain;
@@ -101,6 +106,7 @@ vi.mock("./db", () => ({
     insert: () => ({
       values: async (vals: any) => {
         state.insertedPayloads.push(vals);
+        state.orgRows.push({ id: 1, ...vals });
         return [{ id: 1 }];
       },
     }),
@@ -108,11 +114,13 @@ vi.mock("./db", () => ({
       set: (vals: any) => ({
         where: async () => {
           state.updatedPayloads.push(vals);
+          Object.assign(state.orgRows[0], vals);
         },
       }),
     }),
-  }),
-}));
+  };
+  return { getDb: async () => ({ ...db, transaction: async (run: (tx: typeof db) => unknown) => run(db) }) };
+});
 
 vi.mock("./permissions", () => ({
   calculateUserPermissions: async () => state.permissions,
@@ -136,12 +144,18 @@ import { organizationRouter } from "./routers/organization";
 let LandingPage: React.ComponentType;
 let HomeBannerSettings: React.ComponentType;
 let HomeAnnouncementBanner: React.ComponentType<any>;
+let RoleEdit: React.ComponentType;
+let RolePermissions: React.ComponentType;
+let UserPermissions: React.ComponentType;
 
 beforeAll(async () => {
   vi.stubGlobal("React", React);
   LandingPage = (await import("../client/src/pages/LandingPage")).default;
   HomeBannerSettings = (await import("../client/src/pages/HomeBannerSettings")).default;
   HomeAnnouncementBanner = (await import("../client/src/components/HomeAnnouncementBanner")).HomeAnnouncementBanner;
+  RoleEdit = (await import("../client/src/pages/RoleEdit")).default;
+  RolePermissions = (await import("../client/src/pages/RolePermissions")).default;
+  UserPermissions = (await import("../client/src/pages/UserPermissions")).default;
 });
 
 beforeEach(() => {
@@ -159,6 +173,7 @@ beforeEach(() => {
   state.updatedPayloads = [];
   state.insertedPayloads = [];
   state.uploadedImages = [];
+  state.location = "/settings/home-banner";
   state.data = {
     "notifications.getUnreadCount": { count: 0 },
     "notifications.getRecent": [],
@@ -167,7 +182,7 @@ beforeEach(() => {
       organizationNameShort: "لإدارة طلبات المساجد",
       homeBanner: DEFAULT_HOME_BANNER,
     },
-    "organization.getHomeBanner": DEFAULT_HOME_BANNER,
+    "organization.getHomeBannerSettings": { state: "configured", banner: DEFAULT_HOME_BANNER },
   };
 });
 
@@ -192,6 +207,7 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(HOME_BANNER_PERMISSION_IDS).toEqual([
       "settings_home_banner.view",
       "settings_home_banner.edit",
+      "settings_home_banner.delete",
     ]);
     expect(isStrictPermission("settings_home_banner.view")).toBe(true);
     expect(isStrictPermission("settings_home_banner.edit")).toBe(true);
@@ -202,9 +218,19 @@ describe("Home announcement banner, settings, and permissions", () => {
       "settings_home_banner.view",
       "settings_home_banner.edit",
     ]);
+    expect(sectionPermissionDependents("settings_home_banner.view")).not.toContain("settings_home_banner.create");
+    expect(sectionPermissionDependents("settings_home_banner.view")).toContain("settings_home_banner.delete");
+    expect(sectionPermissionSelection(HOME_BANNER_PERMISSION_IDS)).toEqual(HOME_BANNER_PERMISSION_IDS);
+    expect(sectionPermissionSelection(["settings_home_banner.view", "settings_home_banner.create"])).toEqual(["settings_home_banner.view"]);
+    for (const id of HOME_BANNER_PERMISSION_IDS.slice(1)) {
+      expect(sectionPermissionPrerequisite(id)).toBe("settings_home_banner.view");
+      expect(sectionPermissionSelection([id])).toEqual([]);
+      expect(isStrictPermission(id)).toBe(true);
+    }
 
     expect(hasRouteAccess("/settings/home-banner", "projects_office", [], false)).toBe(false);
     expect(hasRouteAccess("/settings/home-banner", "projects_office", ["*"], false)).toBe(false);
+    expect(hasRouteAccess("/settings/home-banner", "projects_office", ["settings_home_banner.create"], false)).toBe(false);
     expect(hasRouteAccess("/settings/home-banner", "projects_office", ["settings_home_banner.view"], false)).toBe(true);
 
     expect(
@@ -253,6 +279,91 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(state.updatedPayloads.at(-1)?.homeBanner).toEqual(updated);
   });
 
+  it("enforces edit and delete independently across the banner lifecycle", async () => {
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    const caller = organizationRouter.createCaller({ user: state.user, req: {}, res: {} } as any);
+    state.permissions = ["*"];
+    await expect(caller.getHomeBannerSettings()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await caller.getHomeBanner()).toEqual(DEFAULT_HOME_BANNER);
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.create"];
+    expect((await caller.getHomeBannerSettings()).state).toBe("default");
+    await expect(caller.updateHomeBanner(DEFAULT_HOME_BANNER)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    const created = await caller.updateHomeBanner({ ...DEFAULT_HOME_BANNER, enabled: false });
+    expect((await caller.getHomeBannerSettings()).state).toBe("configured");
+    await expect(caller.deleteHomeBanner()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const edited = await caller.updateHomeBanner({ ...created, enabled: true, title: "إعلان جديد" });
+    expect((await caller.getHomeBanner()).title).toBe(edited.title);
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.delete"];
+    await expect(caller.updateHomeBanner(created)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await caller.deleteHomeBanner()).state).toBe("deleted");
+    expect((await caller.getSettings()).homeBanner.enabled).toBe(false);
+    expect((await caller.getHomeBanner()).enabled).toBe(false);
+    expect(await caller.getHomeBannerSettings()).toMatchObject({ state: "deleted" });
+    const updateCount = state.updatedPayloads.length;
+    await caller.deleteHomeBanner();
+    expect(state.updatedPayloads).toHaveLength(updateCount);
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    await expect(caller.updateHomeBanner(edited)).resolves.toEqual(edited);
+    expect((await caller.getHomeBannerSettings()).state).toBe("configured");
+  });
+
+  it("shows only the actions allowed for the current banner state", () => {
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.delete"];
+    const deleteOnly = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(deleteOnly).toContain("حذف البانر");
+    expect(deleteOnly).not.toContain("حفظ التعديلات");
+
+    state.permissions = ["settings_home_banner.view"];
+    const existing = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(existing).not.toContain("حفظ التعديلات");
+    expect(existing).not.toContain("حذف البانر");
+    state.data["organization.getHomeBannerSettings"] = { state: "deleted", banner: { ...DEFAULT_HOME_BANNER, enabled: false } };
+    const deleted = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(deleted).toContain("لا يوجد بانر في الصفحة الرئيسية حاليًا.");
+    expect(deleted).not.toContain("حفظ البانر");
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    const editOnly = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(editOnly).toContain("حفظ البانر");
+    expect(editOnly).toContain('type="file"');
+  });
+
+  it.each([
+    "/users/1/permissions",
+    "/staff/roles/board_chairman",
+    "/roles/new",
+    "/roles/custom_role_1781420621086/edit",
+  ])("lists the active banner permissions in %s", location => {
+    state.location = location;
+    const roles = [
+      { id: "board_chairman", nameAr: "رئيس مجلس الإدارة", isSystem: true },
+      { id: "custom_role_1781420621086", nameAr: "دور مخصص", isSystem: false },
+    ];
+    Object.assign(state.data, {
+      "permissions.getRole": roles[1],
+      "permissions.getRoles": roles,
+      "permissions.getRolePermissions": [],
+      "users.getById": { id: 1, role: "super_admin", name: "مدير النظام" },
+      "permissions.getUserRoles": [],
+      "permissions.getUserRolePermissions": [],
+      "permissions.getUserDirectPermissions": [],
+      "permissions.getStructure": [{
+        id: "settings_home_banner",
+        nameAr: "بانر الصفحة الرئيسية",
+        permissions: HOME_BANNER_PERMISSIONS,
+      }],
+    });
+    const Page = location.startsWith("/users/") ? UserPermissions : location.startsWith("/staff/") ? RolePermissions : RoleEdit;
+    const html = renderToStaticMarkup(<Page />);
+    for (const permission of HOME_BANNER_PERMISSIONS) expect(html).toContain(permission.nameAr);
+    expect(html).not.toContain("إضافة بانر للصفحة الرئيسية");
+  });
+
   it("renders banner on LandingPage when enabled and respects permissions on HomeBannerSettings", () => {
     state.user = null;
     const landingEnabled = renderToStaticMarkup(<LandingPage />);
@@ -283,18 +394,30 @@ describe("Home announcement banner, settings, and permissions", () => {
 
     state.permissions = ["settings_home_banner.view"];
     const viewOnlySettings = renderToStaticMarkup(<HomeBannerSettings />);
-    expect(viewOnlySettings).toContain("أنت في وضع العرض فقط");
+    expect(viewOnlySettings).toContain("تعديل محتوى البانر يتطلب صلاحية");
     expect(viewOnlySettings).not.toContain(">حفظ التعديلات<");
     expect(viewOnlySettings).not.toContain("قالب: إعلان خدمة / نداء طارئ");
     expect(viewOnlySettings).not.toContain('type="file"');
 
     state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    state.data["organization.getHomeBannerSettings"] = {
+      state: "configured",
+      banner: {
+        ...DEFAULT_HOME_BANNER,
+        image: { url: `/uploads/organization/home-banner-${"a".repeat(64)}.png`, layout: "cover", focus: "left", alt: "مسجد" },
+      },
+    };
     const editableSettings = renderToStaticMarkup(<HomeBannerSettings />);
     expect(editableSettings).toContain(">حفظ التعديلات<");
     expect(editableSettings).toContain("نسخ الرابط المباشر");
     expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
     expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
     expect(editableSettings).toContain("حجم المعاينة");
+    expect(editableSettings).toContain('aria-label="طريقة عرض الصورة"');
+    expect(editableSettings).toContain("تفعيل البانر في الصفحة الرئيسية");
+    expect(editableSettings).not.toContain("وصف الصورة لقارئات الشاشة");
+    expect(editableSettings).not.toContain("موضع التركيز عند قصّ الصورة");
+    expect(editableSettings).not.toContain("إظهاره في لوحة طالب الخدمة");
     expect(editableSettings).not.toContain('href="/requester/mawasim"');
   });
 

@@ -29,7 +29,6 @@ export function isValidHomeBannerUrl(value: string): boolean {
 
 export const homeBannerSettingsSchema = z.object({
   enabled: z.boolean(),
-  showOnRequesterDashboard: z.boolean(),
   variant: z.enum(HOME_BANNER_VARIANTS),
   badgeText: z.string().trim().min(1, "أدخل نص الشارة.").max(60, "الحد الأقصى للشارة ٦٠ حرفاً."),
   title: z.string().trim().min(2, "أدخل العنوان الرئيسي للبانر.").max(140, "الحد الأقصى للعنوان ١٤٠ حرفاً."),
@@ -45,10 +44,11 @@ export const homeBannerSettingsSchema = z.object({
 });
 
 export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
+export type StoredHomeBanner = HomeBannerSettings | { deleted: true };
+export type HomeBannerState = "default" | "configured" | "deleted";
 
 export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   enabled: true,
-  showOnRequesterDashboard: true,
   variant: "emerald",
   badgeText: "التأهيل الرمضاني",
   title: "برنامج التأهيل الرمضاني للمساجد — مواسم",
@@ -71,7 +71,6 @@ export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeB
     label: "إعلان خدمة / نداء طارئ",
     data: {
       enabled: true,
-      showOnRequesterDashboard: true,
       variant: "rose",
       badgeText: "إعلان هام وعاجل",
       title: "استقبال طلبات الاحتياج الطارئ للمساجد",
@@ -85,17 +84,23 @@ export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeB
   },
 ];
 
-export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
+function parseHomeBannerRecord(raw: unknown): Record<string, unknown> | null {
   // MariaDB returns JSON columns as text, while MySQL can return parsed values.
   if (typeof raw === "string") {
     try {
       raw = JSON.parse(raw);
     } catch {
-      return { ...DEFAULT_HOME_BANNER };
+      return null;
     }
   }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_HOME_BANNER };
-  const record = raw as Record<string, unknown>;
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+}
+
+export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; banner: HomeBannerSettings } {
+  const record = parseHomeBannerRecord(raw);
+  if (!record) return { state: "default", banner: { ...DEFAULT_HOME_BANNER } };
+  if (record.deleted === true) return { state: "deleted", banner: { ...DEFAULT_HOME_BANNER, enabled: false } };
+
   const variant = HOME_BANNER_VARIANTS.includes(record.variant as HomeBannerVariant)
     ? (record.variant as HomeBannerVariant)
     : DEFAULT_HOME_BANNER.variant;
@@ -106,12 +111,8 @@ export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
   const image = homeBannerImageSchema.safeParse(record.image);
 
-  return {
+  const banner = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
-    showOnRequesterDashboard:
-      typeof record.showOnRequesterDashboard === "boolean"
-        ? record.showOnRequesterDashboard
-        : DEFAULT_HOME_BANNER.showOnRequesterDashboard,
     variant,
     badgeText: pickString("badgeText", DEFAULT_HOME_BANNER.badgeText),
     title: pickString("title", DEFAULT_HOME_BANNER.title),
@@ -122,6 +123,11 @@ export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
       typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
     image: image.success && image.data.url ? image.data : null,
   };
+  return { state: "configured", banner };
+}
+
+export function resolveHomeBanner(raw: unknown): HomeBannerSettings {
+  return readHomeBannerSettings(raw).banner;
 }
 
 export const HOME_BANNER_PERMISSIONS = [
@@ -139,6 +145,13 @@ export const HOME_BANNER_PERMISSIONS = [
     nameEn: "Edit Home Banner Settings",
     description: "تعديل محتوى البانر والزر والرابط المباشر وتفعيل أو إخفاء ظهوره",
   },
+  {
+    id: "settings_home_banner.delete",
+    action: "delete",
+    nameAr: "حذف بانر الصفحة الرئيسية",
+    nameEn: "Delete Home Banner",
+    description: "حذف الإعلان الحالي وإزالته من صفحات العرض",
+  },
 ] as const;
 
 export const HOME_BANNER_PERMISSION_IDS: string[] = HOME_BANNER_PERMISSIONS.map(p => p.id);
@@ -148,11 +161,5 @@ export function isHomeBannerPermission(permission: string): boolean {
 }
 
 export function canViewHomeBannerSettings(permissions?: readonly string[]): boolean {
-  if (!permissions) return false;
-  return permissions.includes("settings_home_banner.view") || permissions.includes("settings_home_banner.edit");
-}
-
-export function canEditHomeBannerSettings(permissions?: readonly string[]): boolean {
-  if (!permissions) return false;
-  return permissions.includes("settings_home_banner.edit");
+  return permissions?.some(permission => HOME_BANNER_PERMISSION_IDS.includes(permission)) ?? false;
 }

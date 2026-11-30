@@ -4,6 +4,7 @@ import { useLocation, Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useUserPermissions } from "@/hooks/usePermission";
 import { trpc } from "@/lib/trpc";
+import { canViewHomeBannerSettings } from "@shared/homeBanner";
 import { Button } from "@/components/ui/button";
 import {
   Settings as SettingsIcon,
@@ -165,6 +166,7 @@ export default function Settings() {
 
   const hasPermission = (perm?: string) => {
     if (!perm) return true;
+    if (perm === "settings_home_banner.view") return canViewHomeBannerSettings(effectivePermissions);
     if (effectivePermissions.includes("*")) return true;
 
     if (perm === "settings_org.view") {
@@ -187,12 +189,6 @@ export default function Settings() {
       return (
         effectivePermissions.some(p => p.startsWith("settings_branding.")) ||
         effectivePermissions.includes("settings_branding")
-      );
-    }
-    if (perm === "settings_home_banner.view" || perm === "settings_home_banner.edit") {
-      return (
-        effectivePermissions.some(p => p.startsWith("settings_home_banner.")) ||
-        effectivePermissions.includes("settings_home_banner")
       );
     }
     if (perm === "settings_categories.view") {

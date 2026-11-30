@@ -3,7 +3,7 @@ import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermission
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
 import { canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
-import { canViewHomeBannerSettings } from "@shared/homeBanner";
+import { canViewHomeBannerSettings, HOME_BANNER_PERMISSION_IDS } from "@shared/homeBanner";
 import { isDashboardViewerUser } from "./dashboardViewer";
 import { informationDashboardTabs } from "@shared/informationDashboardPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS, boardAnalyticsTabs } from "@shared/boardAnalyticsPermissions";
@@ -340,8 +340,7 @@ export const ROUTE_PERMISSION_MAP: Record<string, string | string[]> = {
     "settings_branding.edit_colors",
     "settings_branding.upload_logos",
     "settings_branding.delete_logos",
-    "settings_home_banner.view",
-    "settings_home_banner.edit",
+    ...HOME_BANNER_PERMISSION_IDS,
     "settings_contracts.view",
     "settings_contracts.edit",
     "settings_categories.view",
@@ -376,10 +375,7 @@ export const ROUTE_PERMISSION_MAP: Record<string, string | string[]> = {
     "settings_branding.upload_logos",
     "settings_branding.delete_logos"
   ],
-  "/settings/home-banner": [
-    "settings_home_banner.view",
-    "settings_home_banner.edit"
-  ],
+  "/settings/home-banner": HOME_BANNER_PERMISSION_IDS,
   "/organization-settings": [
     "settings_org.view",
     "settings_org.edit_basic",

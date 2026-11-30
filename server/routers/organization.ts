@@ -15,7 +15,9 @@ import {
   DEFAULT_HOME_BANNER,
   HOME_BANNER_IMAGE_MAX_BYTES,
   HOME_BANNER_IMAGE_TYPES,
+  canViewHomeBannerSettings,
   homeBannerSettingsSchema,
+  readHomeBannerSettings,
   resolveHomeBanner,
 } from "../../shared/homeBanner";
 
@@ -34,6 +36,7 @@ const bannerImageFormats = {
       && bytes.toString("ascii", 8, 12) === "WEBP",
   },
 };
+const homeBannerColumns = { id: organizationSettings.id, homeBanner: organizationSettings.homeBanner };
 
 async function ensureSignatoriesUserIdColumn(db: any) {
   try {
@@ -49,7 +52,7 @@ export const organizationRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-    const settings = await db.select().from(organizationSettings).limit(1);
+    const settings = await db.select().from(organizationSettings).orderBy(organizationSettings.id).limit(1);
     
     if (settings.length === 0) {
       // إرجاع قيم افتراضية إذا لم توجد إعدادات
@@ -106,8 +109,19 @@ export const organizationRouter = router({
   getHomeBanner: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return DEFAULT_HOME_BANNER;
-    const settings = await db.select({ homeBanner: organizationSettings.homeBanner }).from(organizationSettings).limit(1);
+    const settings = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
     return resolveHomeBanner(settings[0]?.homeBanner);
+  }),
+
+  getHomeBannerSettings: protectedProcedure.query(async ({ ctx }) => {
+    const userPermissions = await calculateUserPermissions(ctx.user.id);
+    if (!canViewHomeBannerSettings(userPermissions)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية عرض إعدادات بانر الصفحة الرئيسية" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+    const [existing] = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
+    return readHomeBannerSettings(existing?.homeBanner);
   }),
 
   updateHomeBanner: protectedProcedure
@@ -127,11 +141,12 @@ export const organizationRouter = router({
       }
 
       const { imageUpload, ...settings } = input;
-      const existing = await db.select({ id: organizationSettings.id, homeBanner: organizationSettings.homeBanner })
-        .from(organizationSettings).limit(1);
-      let image = settings.image === undefined ? resolveHomeBanner(existing[0]?.homeBanner).image : settings.image;
+      let uploadedUrl: string | undefined;
       if (imageUpload) {
-        if (!image) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد طريقة عرض صورة البانر." });
+        const [existing] = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
+        if (!(settings.image === undefined ? resolveHomeBanner(existing?.homeBanner).image : settings.image)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد طريقة عرض صورة البانر." });
+        }
         const bytes = Buffer.from(imageUpload.base64, "base64");
         const format = bannerImageFormats[imageUpload.mimeType];
         if (bytes.length > HOME_BANNER_IMAGE_MAX_BYTES || !format.matches(bytes)) {
@@ -140,29 +155,55 @@ export const organizationRouter = router({
         const hash = createHash("sha256").update(bytes).digest("hex");
         try {
           const { url } = await storagePut(`organization/home-banner-${hash}.${format.extension}`, bytes, imageUpload.mimeType);
-          image = { ...image, url };
+          uploadedUrl = url;
         } catch (error) {
           throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذّر حفظ صورة البانر. حاول مرة أخرى.", cause: error });
         }
       }
 
-      const normalized = resolveHomeBanner({ ...settings, image });
-
-      if (existing.length === 0) {
-        await db.insert(organizationSettings).values({
-          organizationName: "بوابة منارة",
-          homeBanner: normalized,
-          updatedBy: ctx.user.id,
-        });
-      } else {
-        await db.update(organizationSettings)
-          .set({ homeBanner: normalized, updatedBy: ctx.user.id })
-          .where(eq(organizationSettings.id, existing[0].id));
-      }
-
+      const saved = await db.transaction(async tx => {
+        const [existing] = await tx.select(homeBannerColumns).from(organizationSettings)
+          .orderBy(organizationSettings.id).limit(1).for("update");
+        let image = settings.image === undefined ? resolveHomeBanner(existing?.homeBanner).image : settings.image;
+        if (uploadedUrl) {
+          if (!image) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت إعدادات الصورة. أعد فتح الصفحة وحاول مرة أخرى." });
+          image = { ...image, url: uploadedUrl };
+        }
+        const banner = resolveHomeBanner({ ...settings, image });
+        if (existing) {
+          await tx.update(organizationSettings).set({ homeBanner: banner, updatedBy: ctx.user.id })
+            .where(eq(organizationSettings.id, existing.id));
+        } else {
+          await tx.insert(organizationSettings).values({ organizationName: "بوابة منارة", homeBanner: banner, updatedBy: ctx.user.id });
+        }
+        return banner;
+      });
       invalidateSeoCache();
-      return normalized;
+      return saved;
     }),
+
+  deleteHomeBanner: protectedProcedure.mutation(async ({ ctx }) => {
+    const userPermissions = await calculateUserPermissions(ctx.user.id);
+    if (!userPermissions.includes("settings_home_banner.delete")) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية حذف بانر الصفحة الرئيسية" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+    const homeBanner = { deleted: true } as const;
+    await db.transaction(async tx => {
+      const [existing] = await tx.select(homeBannerColumns).from(organizationSettings)
+        .orderBy(organizationSettings.id).limit(1).for("update");
+      if (readHomeBannerSettings(existing?.homeBanner).state === "deleted") return;
+      if (existing) {
+        await tx.update(organizationSettings).set({ homeBanner, updatedBy: ctx.user.id })
+          .where(eq(organizationSettings.id, existing.id));
+      } else {
+        await tx.insert(organizationSettings).values({ organizationName: "بوابة منارة", homeBanner, updatedBy: ctx.user.id });
+      }
+    });
+    invalidateSeoCache();
+    return readHomeBannerSettings(homeBanner);
+  }),
 
   // جلب شعار الجمعية بصيغة Base64 لتصدير ملفات الـ PDF بشكل نظيف ودون مشاكل Tainted Canvas
   getLogoBase64: publicProcedure.query(async () => {
