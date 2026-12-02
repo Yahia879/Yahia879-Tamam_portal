@@ -4,6 +4,14 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
+import {
+  DisbursementLinksField,
+  buildLinkAttachmentsPayload,
+  createEmptyDisbursementLink,
+  partitionDisbursementAttachments,
+  type DisbursementAttachmentLink,
+  type RawAttachmentItem,
+} from "@/components/DisbursementLinksField";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,6 +85,12 @@ export default function EditLinkedDisbursementRequest() {
   const [suppliers, setSuppliers] = useState<SupplierEntry[]>([]);
 
   const [customSupplierInfo, setCustomSupplierInfo] = useState<any>(null);
+  const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(false);
+  const [attachmentLinks, setAttachmentLinks] = useState<DisbursementAttachmentLink[]>(() => [
+    createEmptyDisbursementLink(),
+  ]);
+  const [preservedAttachments, setPreservedAttachments] = useState<RawAttachmentItem[]>([]);
+  const [hadExistingLinks, setHadExistingLinks] = useState<boolean>(false);
 
   // استعلام جلب طلب الصرف الحالي
   const { data: request, isLoading: isRequestLoading } = trpc.disbursements.getRequestById.useQuery(
@@ -214,6 +228,14 @@ export default function EditLinkedDisbursementRequest() {
           ]);
         }
       }
+
+      const { metadataAttachments, links, hadExistingLinks: hasLinks } = partitionDisbursementAttachments(
+        request.attachmentsJson
+      );
+      setPreservedAttachments(metadataAttachments);
+      setHadExistingLinks(hasLinks);
+      setShowAttachmentFields(hasLinks);
+      setAttachmentLinks(links.length > 0 ? links : [createEmptyDisbursementLink()]);
     }
   }, [request]);
 
@@ -374,10 +396,11 @@ export default function EditLinkedDisbursementRequest() {
 
     const isManual = paymentIdRaw.startsWith("manual-") || (!!request && !(request as any).contractPaymentId && !!(request as any).paymentId);
     
+    const { linkName: _legacyLinkName, linkUrl: _legacyLinkUrl, ...cleanCustomSupplierInfo } = customSupplierInfo || {};
     const customSupplierMetadata = isCustom ? [{
       name: "custom_supplier_info",
       url: JSON.stringify({
-        ...(customSupplierInfo || {}),
+        ...cleanCustomSupplierInfo,
         name: suppliers[0]?.name || "",
         bank: suppliers[0]?.bank || "",
         iban: suppliers[0]?.iban || "",
@@ -386,6 +409,25 @@ export default function EditLinkedDisbursementRequest() {
       }),
       type: "metadata"
     }] : [];
+
+    const nonCustomMetadata = preservedAttachments
+      .filter((att) => !(isCustom && att.name === "custom_supplier_info"))
+      .map((att) => {
+        if (att.name === "linked_request_info" && att.url) {
+          try {
+            const parsed = JSON.parse(att.url);
+            if (parsed && typeof parsed === "object" && ("linkUrl" in parsed || "linkName" in parsed)) {
+              const { linkName: _ln, linkUrl: _lu, ...rest } = parsed;
+              return { ...att, url: JSON.stringify(rest) };
+            }
+          } catch {
+            // keep as-is
+          }
+        }
+        return att;
+      });
+    const linkAttachments = buildLinkAttachmentsPayload(showAttachmentFields, attachmentLinks);
+    const finalAttachments = [...nonCustomMetadata, ...customSupplierMetadata, ...linkAttachments];
 
     updateMutation.mutate({
       id: requestId,
@@ -398,7 +440,7 @@ export default function EditLinkedDisbursementRequest() {
       completionPercentage: Number(formData.completionPercentage),
       contractPaymentId: isCustom ? undefined : (isManual ? undefined : (formData.contractPaymentId || undefined)),
       paymentId: isCustom ? undefined : (isManual ? formData.contractPaymentId : undefined),
-      attachments: isCustom ? customSupplierMetadata : undefined,
+      attachments: (finalAttachments.length > 0 || hadExistingLinks) ? finalAttachments : undefined,
     });
   };
 
@@ -691,6 +733,13 @@ export default function EditLinkedDisbursementRequest() {
                     className="text-right border-border focus:ring-primary rounded-xl text-xs leading-relaxed font-bold text-slate-900 dark:text-slate-100 bg-background"
                   />
                 </div>
+
+                <DisbursementLinksField
+                  enabled={showAttachmentFields}
+                  onEnabledChange={setShowAttachmentFields}
+                  links={attachmentLinks}
+                  onLinksChange={setAttachmentLinks}
+                />
               </CardContent>
             </Card>
 
