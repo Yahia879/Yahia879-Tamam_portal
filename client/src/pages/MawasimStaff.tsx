@@ -210,7 +210,7 @@ const SERVICE_VISUALS: Record<
   maintenance: {
     icon: Wrench,
     iconBg: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
-    darkCard: "bg-orange-700 border-orange-600/80",
+    darkCard: "bg-amber-700 border-amber-600/80",
     activeBorder: "border-amber-500/40 dark:border-amber-500/50",
     activeBg: "bg-amber-50/40 dark:bg-amber-950/20",
     badgeBg: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20",
