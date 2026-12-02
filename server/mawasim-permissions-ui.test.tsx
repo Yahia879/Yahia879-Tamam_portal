@@ -593,3 +593,40 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
     });
   },
 );
+
+describe("MawasimStaff capacity tracking cards", () => {
+  it("renders 5 dark service cards instead of a capacity table when services are configured", () => {
+    const base = sampleStaffData(true);
+    state.permissions = ["mawasim.view"];
+    state.data["mawasim.staff"] = {
+      ...base,
+      capacity: [
+        { service: "carpet", limit: 100_000, requested: 45_000, approved: 30_000, performed: 0, reserved: 30_000, available: 70_000 },
+        { service: "water", limit: 500, requested: 220, approved: 150, performed: 0, reserved: 150, available: 350 },
+        { service: "maintenance", limit: 40, requested: 18, approved: 12, performed: 0, reserved: 12, available: 28 },
+        { service: "audio", limit: 30, requested: 14, approved: 10, performed: 0, reserved: 10, available: 20 },
+        { service: "fragrance", limit: 60, requested: 25, approved: 20, performed: 0, reserved: 20, available: 40 },
+      ],
+    };
+
+    const html = renderToStaticMarkup(<MawasimStaff />);
+    expect(html).toContain("السعة والمتابعة");
+    expect(html).not.toContain("<table");
+    for (const label of [
+      "غسيل الفرش",
+      "سقيا الماء",
+      "صيانة دورات المياه والكهرباء",
+      "ضبط الصوتيات",
+      "تعطير المسجد",
+    ]) {
+      expect(html).toContain(label);
+    }
+    for (const darkBg of ["bg-teal-800", "bg-sky-800", "bg-orange-700", "bg-indigo-800", "bg-emerald-800"]) {
+      expect(html).toContain(darkBg);
+    }
+    expect(html).toContain("وصل التسجيل");
+    expect(html).toContain("السعة");
+    expect(html).toContain("المعتمد");
+    expect(html).toContain("المتبقي");
+  });
+});
