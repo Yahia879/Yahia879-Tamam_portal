@@ -10,6 +10,10 @@ import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import { numberToArabicText } from "@shared/tafqeet";
 import { toast } from "sonner";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
+import {
+  DisbursementAttachedLinksList,
+  extractDisbursementLinks,
+} from "@/components/DisbursementLinksField";
 
 function toHijriDate(date: Date): string {
   let formatted = "";
@@ -260,12 +264,10 @@ export default function DisbursementRequestPrint() {
   
   let customSupplier: any = null;
   let linkedRequestInfo: any = null;
-  let rawAttachments: any[] = [];
   if (request?.attachmentsJson) {
     try {
       const attachments = typeof request.attachmentsJson === "string" ? JSON.parse(request.attachmentsJson) : request.attachmentsJson;
       if (Array.isArray(attachments)) {
-        rawAttachments = attachments;
         const infoAttachment = attachments.find((a: any) => a.name === "custom_supplier_info");
         if (infoAttachment && infoAttachment.url) {
           customSupplier = typeof infoAttachment.url === "string" ? JSON.parse(infoAttachment.url) : infoAttachment.url;
@@ -280,40 +282,8 @@ export default function DisbursementRequestPrint() {
     }
   }
 
-  // تجميع كافة الروابط والمرفقات الخارجية لعرضها في زر الروابط المرفقة
-  const documentationLinks: { name: string; url: string; type?: string }[] = [];
-
-  rawAttachments.forEach((a: any) => {
-    if (a && a.name !== "custom_supplier_info" && a.name !== "linked_request_info" && a.name !== "general_account_coverage" && a.type !== "metadata") {
-      const urlStr = (a.url || a.link || "").trim();
-      if (urlStr && (urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/") || urlStr.includes("."))) {
-        const fullUrl = (urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/")) ? urlStr : `https://${urlStr}`;
-        if (!documentationLinks.some(item => item.url === fullUrl)) {
-          documentationLinks.push({
-            name: a.name || "مستند / رابط خارجي",
-            url: fullUrl,
-            type: a.type || "link"
-          });
-        }
-      }
-    }
-  });
-
-  if (customSupplier?.linkUrl && typeof customSupplier.linkUrl === "string" && !documentationLinks.some(item => item.url === customSupplier.linkUrl)) {
-    documentationLinks.push({
-      name: customSupplier.linkName?.trim() || "رابط خارجي توثيقي",
-      url: customSupplier.linkUrl.trim(),
-      type: "link"
-    });
-  }
-
-  if (linkedRequestInfo?.linkUrl && typeof linkedRequestInfo.linkUrl === "string" && !documentationLinks.some(item => item.url === linkedRequestInfo.linkUrl)) {
-    documentationLinks.push({
-      name: linkedRequestInfo.linkName?.trim() || "رابط خارجي توثيقي",
-      url: linkedRequestInfo.linkUrl.trim(),
-      type: "link"
-    });
-  }
+  // تجميع كافة الروابط والمرفقات الخارجية لعرضها مكدسة عمودياً في المعاينة والزر العائم
+  const documentationLinks = extractDisbursementLinks(request?.attachmentsJson);
 
   const isCustomType = !!customSupplier && ["supplier_one_time", "sadad_invoice", "misc_expenses"].includes(customSupplier.requestType);
 
@@ -906,6 +876,14 @@ export default function DisbursementRequestPrint() {
           </div>
         </div>
       </div>
+      {documentationLinks.length > 0 && (
+        <div className="w-full max-w-full sm:max-w-[210mm] mx-auto mt-4 print:hidden">
+          <DisbursementAttachedLinksList
+            links={documentationLinks}
+            className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
+          />
+        </div>
+      )}
       </div>
 
       {/* نافذة / زر الروابط المرفقة العائم */}
@@ -948,9 +926,15 @@ export default function DisbursementRequestPrint() {
                       {item.name || `رابط مرفق #${idx + 1}`}
                     </div>
 
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-white dark:bg-slate-800 p-1.5 rounded border border-slate-100 dark:border-slate-700/50 dir-ltr text-left" dir="ltr">
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block text-[11px] font-mono text-blue-600 dark:text-blue-400 hover:underline truncate bg-white dark:bg-slate-800 p-1.5 rounded border border-slate-100 dark:border-slate-700/50 text-left"
+                      dir="ltr"
+                    >
                       {item.url}
-                    </div>
+                    </a>
 
                     <div className="flex items-center gap-1.5 pt-0.5">
                       <a
