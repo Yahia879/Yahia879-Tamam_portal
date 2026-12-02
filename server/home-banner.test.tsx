@@ -7,7 +7,11 @@ import {
   DEFAULT_HOME_BANNER,
   HOME_BANNER_PERMISSIONS,
   HOME_BANNER_PERMISSION_IDS,
+  HOME_BANNER_PRESETS,
+  getHexContrastColor,
+  homeBannerSettingsSchema,
   isValidHomeBannerUrl,
+  normalizeHexColor,
   resolveHomeBanner,
 } from "../shared/homeBanner";
 import {
@@ -143,6 +147,7 @@ import { organizationRouter } from "./routers/organization";
 
 let LandingPage: React.ComponentType;
 let HomeBannerSettings: React.ComponentType;
+let shouldConfirmBannerPresetOverwrite: typeof import("../client/src/pages/HomeBannerSettings").shouldConfirmBannerPresetOverwrite;
 let HomeAnnouncementBanner: React.ComponentType<any>;
 let RoleEdit: React.ComponentType;
 let RolePermissions: React.ComponentType;
@@ -151,7 +156,9 @@ let UserPermissions: React.ComponentType;
 beforeAll(async () => {
   vi.stubGlobal("React", React);
   LandingPage = (await import("../client/src/pages/LandingPage")).default;
-  HomeBannerSettings = (await import("../client/src/pages/HomeBannerSettings")).default;
+  const bannerSettingsMod = await import("../client/src/pages/HomeBannerSettings");
+  HomeBannerSettings = bannerSettingsMod.default;
+  shouldConfirmBannerPresetOverwrite = bannerSettingsMod.shouldConfirmBannerPresetOverwrite;
   HomeAnnouncementBanner = (await import("../client/src/components/HomeAnnouncementBanner")).HomeAnnouncementBanner;
   RoleEdit = (await import("../client/src/pages/RoleEdit")).default;
   RolePermissions = (await import("../client/src/pages/RolePermissions")).default;
@@ -478,5 +485,72 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(html).toContain("whitespace-pre-line");
     expect(html).toContain('href="/requester/mawasim"');
     expect(renderToStaticMarkup(<HomeAnnouncementBanner banner={removed} />)).not.toContain("<img");
+  });
+
+  it("supports navy, mauve, and custom hex color presets, persistence, and contrast rendering", async () => {
+    expect(normalizeHexColor("#1E3A5F")).toBe("#1e3a5f");
+    expect(normalizeHexColor("#AbC")).toBe("#aabbcc");
+    expect(normalizeHexColor("not-hex")).toBeNull();
+    expect(getHexContrastColor("#1e3a5f")).toBe("#ffffff");
+    expect(getHexContrastColor("#fef08a")).toBe("#0f172a");
+
+    expect(
+      homeBannerSettingsSchema.safeParse({
+        ...DEFAULT_HOME_BANNER,
+        variant: "custom",
+        customColor: "",
+      }).success,
+    ).toBe(false);
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    state.data["organization.getHomeBannerSettings"] = {
+      state: "configured",
+      banner: { ...DEFAULT_HOME_BANNER, variant: "custom", customColor: "#1e3a5f" },
+    };
+    const settingsHtml = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(settingsHtml).toContain("أزرق بحري");
+    expect(settingsHtml).toContain("موف غامق");
+    expect(settingsHtml).toContain("لون مخصص");
+    expect(settingsHtml).toContain("قوالب جاهزة لتعبئة النصوص والإعدادات تلقائياً لتسريع الإعداد:");
+    expect(settingsHtml).toContain('type="color"');
+    expect(settingsHtml).toContain('value="#1e3a5f"');
+
+    const urgentPreset = HOME_BANNER_PRESETS[1].data;
+    expect(shouldConfirmBannerPresetOverwrite(DEFAULT_HOME_BANNER, DEFAULT_HOME_BANNER, false, urgentPreset)).toBe(false);
+    expect(shouldConfirmBannerPresetOverwrite({ ...DEFAULT_HOME_BANNER, title: "عنوان مخصص" }, DEFAULT_HOME_BANNER, true, urgentPreset)).toBe(true);
+    expect(shouldConfirmBannerPresetOverwrite({ ...DEFAULT_HOME_BANNER, title: "عنوان محفوظ مسبقاً" }, { ...DEFAULT_HOME_BANNER, title: "عنوان محفوظ مسبقاً" }, false, urgentPreset)).toBe(true);
+
+    const navyHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "navy" }} />,
+    );
+    expect(navyHtml).toContain("bg-blue-900");
+
+    const mauveHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "mauve" }} />,
+    );
+    expect(mauveHtml).toContain("bg-fuchsia-900");
+
+    const darkCustomHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "custom", customColor: "#1e3a5f" }} />,
+    );
+    expect(darkCustomHtml).toContain("background-color:#1e3a5f");
+    expect(darkCustomHtml).toContain("color:#ffffff");
+
+    const lightCustomHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "custom", customColor: "#fef08a" }} />,
+    );
+    expect(lightCustomHtml).toContain("background-color:#fef08a");
+    expect(lightCustomHtml).toContain("color:#0f172a");
+
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    const caller = organizationRouter.createCaller({ user: state.user, req: {}, res: {} } as any);
+    const savedCustom = await caller.updateHomeBanner({
+      ...DEFAULT_HOME_BANNER,
+      variant: "custom",
+      customColor: "#5C2751",
+    });
+    expect(savedCustom.variant).toBe("custom");
+    expect(savedCustom.customColor).toBe("#5c2751");
+    expect((await caller.getHomeBanner()).customColor).toBe("#5c2751");
   });
 });
