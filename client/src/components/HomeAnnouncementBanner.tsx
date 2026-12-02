@@ -2,10 +2,18 @@ import { Link } from "wouter";
 import { ArrowLeft, ExternalLink, Megaphone, MoonStar, Sparkles } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { HomeBannerSettings, HomeBannerVariant } from "@shared/homeBanner";
+import {
+  DEFAULT_HOME_BANNER_CUSTOM_COLOR,
+  getHexContrastColor,
+  normalizeHexColor,
+  type HomeBannerSettings,
+  type HomeBannerVariant,
+} from "@shared/homeBanner";
+
+type PresetHomeBannerVariant = Exclude<HomeBannerVariant, "custom">;
 
 const VARIANT_STYLES: Record<
-  HomeBannerVariant,
+  PresetHomeBannerVariant,
   {
     wrapper: string;
     glow: string;
@@ -51,6 +59,24 @@ const VARIANT_STYLES: Record<
     button: "bg-rose-700 hover:bg-rose-800 text-white shadow-rose-600/20",
     note: "text-rose-900/85 dark:text-rose-300/90",
   },
+  navy: {
+    wrapper:
+      "border-blue-300/80 bg-gradient-to-l from-blue-50/95 via-sky-50/75 to-white dark:border-blue-800/70 dark:from-blue-950/55 dark:via-slate-900/40 dark:to-card",
+    glow: "bg-blue-500/20",
+    iconBox: "bg-gradient-to-br from-blue-800 to-blue-950 text-white shadow-blue-900/25",
+    badge: "bg-blue-900 text-white",
+    button: "bg-blue-900 hover:bg-blue-950 text-white shadow-blue-900/20",
+    note: "text-blue-900/85 dark:text-blue-300/90",
+  },
+  mauve: {
+    wrapper:
+      "border-fuchsia-300/80 bg-gradient-to-l from-fuchsia-50/95 via-purple-50/75 to-white dark:border-fuchsia-800/70 dark:from-fuchsia-950/50 dark:via-purple-950/35 dark:to-card",
+    glow: "bg-fuchsia-500/20",
+    iconBox: "bg-gradient-to-br from-fuchsia-800 to-purple-900 text-white shadow-fuchsia-900/25",
+    badge: "bg-fuchsia-900 text-white",
+    button: "bg-fuchsia-900 hover:bg-fuchsia-950 text-white shadow-fuchsia-900/20",
+    note: "text-fuchsia-900/85 dark:text-fuchsia-300/90",
+  },
 };
 
 export function HomeAnnouncementBanner({
@@ -65,7 +91,24 @@ export function HomeAnnouncementBanner({
   imagePreviewUrl?: string;
 }) {
   if (!banner.enabled) return null;
-  const style = VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
+  const isCustom = banner.variant === "custom";
+  const customHex = isCustom
+    ? normalizeHexColor(banner.customColor) ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR
+    : null;
+  const customContrastText = customHex ? getHexContrastColor(customHex) : undefined;
+  const style = isCustom
+    ? {
+        wrapper: "bg-white dark:bg-card",
+        glow: "",
+        iconBox: "",
+        badge: "",
+        button: "hover:opacity-90 transition-opacity",
+        note: "text-foreground/85 dark:text-slate-200",
+      }
+    : VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
+  const solidAccentStyle = customHex
+    ? { backgroundColor: customHex, color: customContrastText }
+    : undefined;
   const isExternal = /^https?:\/\//i.test(banner.buttonUrl.trim());
   const BannerIcon =
     banner.variant === "rose" || banner.variant === "amber" ? Megaphone : banner.variant === "emerald" ? MoonStar : Sparkles;
@@ -103,6 +146,14 @@ export function HomeAnnouncementBanner({
   return (
     <div
       dir="rtl"
+      style={
+        customHex && !isCover
+          ? {
+              borderColor: `${customHex}55`,
+              backgroundImage: `linear-gradient(to left, ${customHex}1f, ${customHex}0d, transparent)`,
+            }
+          : undefined
+      }
       className={cn(
         "@container relative isolate overflow-hidden rounded-3xl border shadow-sm",
         style.wrapper,
@@ -116,7 +167,11 @@ export function HomeAnnouncementBanner({
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-linear-to-l from-slate-950/95 via-slate-950/80 to-slate-950/65 @2xl:to-slate-950/30" />
         </>
       ) : (
-        <div aria-hidden="true" className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)} />
+        <div
+          aria-hidden="true"
+          style={customHex ? { backgroundColor: `${customHex}33` } : undefined}
+          className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)}
+        />
       )}
 
       <div className={cn("relative", isSide && "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
@@ -127,13 +182,19 @@ export function HomeAnnouncementBanner({
         )}>
           <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
             {!imageSrc && (
-              <div className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}>
+              <div
+                style={solidAccentStyle}
+                className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}
+              >
                 <BannerIcon className="size-5 @lg:size-7" aria-hidden="true" />
               </div>
             )}
 
             <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
-              <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}>
+              <span
+                style={solidAccentStyle}
+                className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}
+              >
                 <Sparkles className="size-3 shrink-0" aria-hidden="true" />
                 <span className="wrap-anywhere">{banner.badgeText}</span>
               </span>
@@ -160,11 +221,11 @@ export function HomeAnnouncementBanner({
 
           <div className="w-full shrink-0 @sm:w-auto @2xl:max-w-60">
             {preview ? (
-              <span className={ctaClass}>{ctaContent}</span>
+              <span style={solidAccentStyle} className={ctaClass}>{ctaContent}</span>
             ) : isExternal ? (
-              <a href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{ctaContent}</a>
+              <a style={solidAccentStyle} href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{ctaContent}</a>
             ) : (
-              <Link href={banner.buttonUrl} className={ctaClass}>{ctaContent}</Link>
+              <Link style={solidAccentStyle} href={banner.buttonUrl} className={ctaClass}>{ctaContent}</Link>
             )}
           </div>
         </div>
