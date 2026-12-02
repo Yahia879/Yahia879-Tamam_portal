@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import DashboardLayout from "@/components/DashboardLayout";
+import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
 import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -146,6 +147,7 @@ export default function HomeBannerSettings() {
   const draft = editedBanner ?? savedBanner;
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
+  const hasUnsavedChanges = editedBanner !== null || pendingImage !== null;
   const canSave = Boolean(settings) && canEdit;
   const canDeleteBanner = canDelete && Boolean(settings) && bannerState !== "deleted";
 
@@ -399,12 +401,25 @@ export default function HomeBannerSettings() {
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Eye className="size-4 text-primary" />
-                    <CardTitle className="text-base font-bold">معاينة مباشرة للبانر</CardTitle>
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Eye className="size-4 text-primary" />
+                      <CardTitle className="text-base font-bold">معاينة مباشرة للبانر</CardTitle>
+                      {hasUnsavedChanges && (
+                        <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-[11px]">
+                          معاينة قبل الحفظ
+                        </Badge>
+                      )}
+                    </div>
+                    <CardDescription className="text-xs">
+                      محاكاة حية لظهور البانر في الصفحة الرئيسية قبل تسجيل الدخول — لا يتم الحفظ إلا بعد الضغط على زر الحفظ
+                    </CardDescription>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {!draft.enabled && <Badge variant="secondary">مخفي عن الزوار</Badge>}
+                    <span className="hidden sm:inline-flex items-center rounded-lg border border-border/60 bg-background px-2.5 py-1 text-[11px] font-mono text-muted-foreground" dir="ltr">
+                      {draft.bannerWidth}×{draft.bannerHeight}px · R{draft.borderRadius}
+                    </span>
                     <div className="flex rounded-xl border bg-background p-0.5" role="group" aria-label="حجم المعاينة">
                       {PREVIEW_SIZES.map(({ value, label, icon: Icon }) => (
                         <Button
@@ -425,13 +440,45 @@ export default function HomeBannerSettings() {
                 </div>
               </CardHeader>
               <CardContent className="p-3 sm:p-5">
-                <div className="rounded-2xl bg-muted/40 p-3 sm:p-5">
-                  <div className={cn("mx-auto min-w-0", previewSize === "mobile" && "max-w-[24rem]")}>
-                    <HomeAnnouncementBanner
-                      banner={{ ...draft, enabled: true }}
-                      imagePreviewUrl={pendingImage?.previewUrl}
-                      preview
-                    />
+                <div className="overflow-hidden rounded-2xl border border-border/60 bg-background shadow-inner">
+                  <div className={cn("mx-auto min-w-0 bg-background pb-6", previewSize === "mobile" && "max-w-[24rem] border-x border-border/40")}>
+                    {/* Simulated Pre-Login Homepage Hero */}
+                    <div
+                      className="relative overflow-hidden px-4 pt-6 pb-12 text-center sm:px-6 sm:pt-8 sm:pb-14"
+                      style={{ background: "linear-gradient(135deg, #0d9488 0%, #0f766e 40%, #1e40af 100%)" }}
+                    >
+                      <HeroMosqueBackdrop />
+                      <div className="relative z-10 mx-auto max-w-2xl space-y-2">
+                        <p className="text-base font-bold text-white sm:text-xl drop-shadow-sm">
+                          بوابة منارة
+                        </p>
+                        <p className="text-xs font-medium text-white/85 sm:text-sm">
+                          لإدارة طلبات المساجد
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5">
+                          <span className="inline-flex h-8 items-center rounded-lg bg-white px-3.5 text-[11px] font-bold text-teal-700 shadow-sm">
+                            طلب خدمة جديدة
+                          </span>
+                          <span className="inline-flex h-8 items-center rounded-lg border border-white/60 px-3.5 text-[11px] font-semibold text-white">
+                            لديك حساب؟ سجّل دخولك
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className="absolute bottom-0 left-0 right-0 h-6 bg-background sm:h-8"
+                        style={{ clipPath: "ellipse(55% 100% at 50% 100%)" }}
+                      />
+                    </div>
+
+                    {/* Live Overlapping Banner */}
+                    <aside aria-label="معاينة البانر في الصفحة الرئيسية" className="relative z-20 -mt-6 px-3 sm:-mt-8 sm:px-5">
+                      <HomeAnnouncementBanner
+                        banner={{ ...draft, enabled: true }}
+                        imagePreviewUrl={pendingImage?.previewUrl}
+                        preview
+                        className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"
+                      />
+                    </aside>
                   </div>
                 </div>
               </CardContent>
