@@ -621,7 +621,7 @@ describe("MawasimStaff capacity tracking cards", () => {
     ]) {
       expect(html).toContain(label);
     }
-    for (const darkBg of ["bg-teal-800", "bg-sky-800", "bg-orange-700", "bg-indigo-800", "bg-emerald-800"]) {
+    for (const darkBg of ["bg-teal-800", "bg-sky-800", "bg-amber-700", "bg-indigo-800", "bg-emerald-800"]) {
       expect(html).toContain(darkBg);
     }
     expect(html).toContain("وصل التسجيل");
