@@ -4,6 +4,12 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
+import {
+  DisbursementLinksField,
+  buildLinkAttachmentsPayload,
+  createEmptyDisbursementLink,
+  type DisbursementAttachmentLink,
+} from "@/components/DisbursementLinksField";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -213,8 +219,6 @@ export default function NewLinkedDisbursementRequest() {
     billerName: string;
     sadadNumber: string;
     billerCode: string;
-    linkName: string;
-    linkUrl: string;
     actualProjectValue?: number;
     amountsSpent?: number;
     fundingSourceName?: string;
@@ -243,15 +247,31 @@ export default function NewLinkedDisbursementRequest() {
     billerName: "",
     sadadNumber: "",
     billerCode: "",
-    linkName: "",
-    linkUrl: "",
     actualProjectValue: 0,
     amountsSpent: 0,
     fundingSourceName: "",
   });
-  
+
+  const [attachmentLinks, setAttachmentLinks] = useState<DisbursementAttachmentLink[]>(() => {
+    if (Array.isArray(savedState?.attachmentLinks) && savedState.attachmentLinks.length > 0) {
+      return savedState.attachmentLinks;
+    }
+    if (savedState?.formData?.linkUrl || savedState?.formData?.linkName) {
+      return [{
+        ...createEmptyDisbursementLink(),
+        name: savedState.formData.linkName || "",
+        url: savedState.formData.linkUrl || "",
+      }];
+    }
+    return [createEmptyDisbursementLink()];
+  });
+
   const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(() => {
-    return Boolean(savedState?.formData?.linkUrl || savedState?.showAttachmentFields);
+    return Boolean(
+      savedState?.formData?.linkUrl ||
+      savedState?.showAttachmentFields ||
+      (Array.isArray(savedState?.attachmentLinks) && savedState.attachmentLinks.some((l: any) => l?.url || l?.name))
+    );
   });
   const [selectedReportId, setSelectedReportId] = useState<number | null>(() => (initialUrlParams.reportId > 0 ? initialUrlParams.reportId : savedState?.selectedReportId ?? null));
   const [isAdvanceSelected, setIsAdvanceSelected] = useState<boolean>(() => {
@@ -345,6 +365,7 @@ export default function NewLinkedDisbursementRequest() {
         suppliers,
         isTamamLinked,
         showAttachmentFields,
+        attachmentLinks,
       };
       sessionStorage.setItem("new-linked-disbursement-state", JSON.stringify(stateToSave));
       navigate(`/progress-reports/${selectedReport.id}/print`);
@@ -1985,11 +2006,7 @@ export default function NewLinkedDisbursementRequest() {
         }]
       : [];
 
-    const linkAttachment = (showAttachmentFields && formData.linkUrl && formData.linkUrl.trim()) ? [{
-      name: formData.linkName?.trim() || "رابط خارجي",
-      url: formData.linkUrl.trim(),
-      type: "link"
-    }] : [];
+    const linkAttachment = buildLinkAttachmentsPayload(showAttachmentFields, attachmentLinks);
 
     const baseAttachments = isCustom 
       ? customSupplierMetadata 
@@ -3177,48 +3194,12 @@ export default function NewLinkedDisbursementRequest() {
                 )}
 
                 {/* إضافة رابط لطلب الصرف */}
-                <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800/40 mt-4 space-y-4 text-right">
-                  <div className="flex items-center gap-2 justify-start">
-                    <Checkbox 
-                      id="add-external-link" 
-                      checked={showAttachmentFields}
-                      onCheckedChange={(checked) => {
-                        setShowAttachmentFields(!!checked);
-                        if (!checked) {
-                          setFormData(prev => ({ ...prev, linkName: "", linkUrl: "" }));
-                        }
-                      }}
-                    />
-                    <Label htmlFor="add-external-link" className="text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
-                      إضافة رابط لطلب الصرف
-                    </Label>
-                  </div>
-
-                  {showAttachmentFields && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200/60 dark:border-slate-800/50">
-                      <div className="space-y-2 text-right">
-                        <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">اسم الرابط (اختياري)</Label>
-                        <Input
-                          placeholder="مثال: عرض سعر شركة الأعمال"
-                          value={formData.linkName}
-                          onChange={(e) => setFormData({ ...formData, linkName: e.target.value })}
-                          className="border-border rounded-xl h-11 text-right bg-background"
-                        />
-                      </div>
-
-                      <div className="space-y-2 text-right">
-                        <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">الرابط (اختياري)</Label>
-                        <Input
-                          placeholder="https://example.com/quotation"
-                          value={formData.linkUrl}
-                          onChange={(e) => setFormData({ ...formData, linkUrl: e.target.value })}
-                          className="border-border rounded-xl h-11 text-left bg-background"
-                          dir="ltr"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <DisbursementLinksField
+                  enabled={showAttachmentFields}
+                  onEnabledChange={setShowAttachmentFields}
+                  links={attachmentLinks}
+                  onLinksChange={setAttachmentLinks}
+                />
               </CardContent>
               <CardFooter className="border-t border-border/40 p-4 sm:px-6 sm:py-4 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-between items-stretch sm:items-center gap-2.5">
                 {isFundSurplusExceeded && (
