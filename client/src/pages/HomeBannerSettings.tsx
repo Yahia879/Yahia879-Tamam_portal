@@ -484,6 +484,124 @@ export default function HomeBannerSettings() {
               </CardContent>
             </Card>
 
+            {/* Banner Dimensions & Corner Radius */}
+            <Card className="border-border/60 shadow-xs">
+              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <SlidersHorizontal className="size-[18px]" aria-hidden="true" />
+                    </span>
+                    <div className="space-y-1">
+                      <CardTitle className="text-base font-bold">أبعاد البانر وتدوير الحواف</CardTitle>
+                      <CardDescription className="text-xs">
+                        تحكّم في الارتفاع والعرض وتدوير الحواف للشاشات الكبيرة مع تكيّف تلقائي آمن على الجوال
+                      </CardDescription>
+                    </div>
+                  </div>
+                  {canSave && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!canChangeDraft}
+                      onClick={() =>
+                        editBanner({
+                          bannerHeight: HOME_BANNER_HEIGHT_RANGE.default,
+                          bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
+                          borderRadius: HOME_BANNER_RADIUS_RANGE.default,
+                        })
+                      }
+                      className="gap-1.5 rounded-xl text-xs cursor-pointer"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>استعادة الأبعاد الافتراضية</span>
+                    </Button>
+                  )}
+                </div>
+              </CardHeader>
+
+              <CardContent className="grid gap-4 p-5 sm:grid-cols-3">
+                {[
+                  {
+                    id: "banner-height",
+                    label: "الارتفاع",
+                    value: draft.bannerHeight ?? HOME_BANNER_HEIGHT_RANGE.default,
+                    range: HOME_BANNER_HEIGHT_RANGE,
+                    step: 4,
+                    onChange: (val: number) => editBanner({ bannerHeight: val }),
+                  },
+                  {
+                    id: "banner-width",
+                    label: "العرض",
+                    value: draft.bannerWidth ?? HOME_BANNER_WIDTH_RANGE.default,
+                    range: HOME_BANNER_WIDTH_RANGE,
+                    step: 16,
+                    onChange: (val: number) => editBanner({ bannerWidth: val }),
+                  },
+                  {
+                    id: "banner-radius",
+                    label: "تدوير الحواف",
+                    value: draft.borderRadius ?? HOME_BANNER_RADIUS_RANGE.default,
+                    range: HOME_BANNER_RADIUS_RANGE,
+                    step: 2,
+                    onChange: (val: number) => editBanner({ borderRadius: val }),
+                  },
+                ].map((control) => (
+                  <div
+                    key={control.id}
+                    className="space-y-2.5 rounded-xl border border-border/60 bg-muted/15 p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor={control.id} className="text-xs font-bold">
+                        {control.label}
+                      </Label>
+                      <div className="flex items-center gap-1" dir="ltr">
+                        <Input
+                          id={control.id}
+                          type="number"
+                          disabled={!canChangeDraft}
+                          min={control.range.min}
+                          max={control.range.max}
+                          value={control.value}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              control.onChange(Math.round(num));
+                            }
+                          }}
+                          onBlur={() => {
+                            const clamped = Math.min(
+                              control.range.max,
+                              Math.max(control.range.min, Math.round(control.value)),
+                            );
+                            if (clamped !== control.value) control.onChange(clamped);
+                          }}
+                          className="h-8 w-20 rounded-lg bg-background px-2 text-center font-mono text-xs"
+                        />
+                        <span className="text-[11px] font-mono text-muted-foreground">px</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={control.label}
+                      disabled={!canChangeDraft}
+                      min={control.range.min}
+                      max={control.range.max}
+                      step={control.step}
+                      value={Math.min(control.range.max, Math.max(control.range.min, control.value))}
+                      onChange={(e) => control.onChange(Number(e.target.value))}
+                      className="w-full accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-muted-foreground" dir="ltr">
+                      <span>{control.range.min}px</span>
+                      <span>{control.range.max}px</span>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
                 <div className="flex items-start gap-3">
@@ -605,124 +723,6 @@ export default function HomeBannerSettings() {
                     </div>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-
-            {/* Banner Dimensions & Corner Radius */}
-            <Card className="border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                      <SlidersHorizontal className="size-[18px]" aria-hidden="true" />
-                    </span>
-                    <div className="space-y-1">
-                      <CardTitle className="text-base font-bold">أبعاد البانر وتدوير الحواف</CardTitle>
-                      <CardDescription className="text-xs">
-                        تحكّم في الارتفاع والعرض وتدوير الحواف للشاشات الكبيرة مع تكيّف تلقائي آمن على الجوال
-                      </CardDescription>
-                    </div>
-                  </div>
-                  {canSave && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!canChangeDraft}
-                      onClick={() =>
-                        editBanner({
-                          bannerHeight: HOME_BANNER_HEIGHT_RANGE.default,
-                          bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
-                          borderRadius: HOME_BANNER_RADIUS_RANGE.default,
-                        })
-                      }
-                      className="gap-1.5 rounded-xl text-xs cursor-pointer"
-                    >
-                      <RotateCcw className="size-3.5" />
-                      <span>استعادة الأبعاد الافتراضية</span>
-                    </Button>
-                  )}
-                </div>
-              </CardHeader>
-
-              <CardContent className="grid gap-4 p-5 sm:grid-cols-3">
-                {[
-                  {
-                    id: "banner-height",
-                    label: "الارتفاع",
-                    value: draft.bannerHeight ?? HOME_BANNER_HEIGHT_RANGE.default,
-                    range: HOME_BANNER_HEIGHT_RANGE,
-                    step: 4,
-                    onChange: (val: number) => editBanner({ bannerHeight: val }),
-                  },
-                  {
-                    id: "banner-width",
-                    label: "العرض",
-                    value: draft.bannerWidth ?? HOME_BANNER_WIDTH_RANGE.default,
-                    range: HOME_BANNER_WIDTH_RANGE,
-                    step: 16,
-                    onChange: (val: number) => editBanner({ bannerWidth: val }),
-                  },
-                  {
-                    id: "banner-radius",
-                    label: "تدوير الحواف",
-                    value: draft.borderRadius ?? HOME_BANNER_RADIUS_RANGE.default,
-                    range: HOME_BANNER_RADIUS_RANGE,
-                    step: 2,
-                    onChange: (val: number) => editBanner({ borderRadius: val }),
-                  },
-                ].map((control) => (
-                  <div
-                    key={control.id}
-                    className="space-y-2.5 rounded-xl border border-border/60 bg-muted/15 p-3.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Label htmlFor={control.id} className="text-xs font-bold">
-                        {control.label}
-                      </Label>
-                      <div className="flex items-center gap-1" dir="ltr">
-                        <Input
-                          id={control.id}
-                          type="number"
-                          disabled={!canChangeDraft}
-                          min={control.range.min}
-                          max={control.range.max}
-                          value={control.value}
-                          onChange={(e) => {
-                            const num = Number(e.target.value);
-                            if (Number.isFinite(num)) {
-                              control.onChange(Math.round(num));
-                            }
-                          }}
-                          onBlur={() => {
-                            const clamped = Math.min(
-                              control.range.max,
-                              Math.max(control.range.min, Math.round(control.value)),
-                            );
-                            if (clamped !== control.value) control.onChange(clamped);
-                          }}
-                          className="h-8 w-20 rounded-lg bg-background px-2 text-center font-mono text-xs"
-                        />
-                        <span className="text-[11px] font-mono text-muted-foreground">px</span>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label={control.label}
-                      disabled={!canChangeDraft}
-                      min={control.range.min}
-                      max={control.range.max}
-                      step={control.step}
-                      value={Math.min(control.range.max, Math.max(control.range.min, control.value))}
-                      onChange={(e) => control.onChange(Number(e.target.value))}
-                      className="w-full accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                    />
-                    <div className="flex justify-between text-[10px] font-mono text-muted-foreground" dir="ltr">
-                      <span>{control.range.min}px</span>
-                      <span>{control.range.max}px</span>
-                    </div>
-                  </div>
-                ))}
               </CardContent>
             </Card>
 
