@@ -4,6 +4,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_HOME_BANNER_CUSTOM_COLOR,
+  HOME_BANNER_HEIGHT_RANGE,
+  HOME_BANNER_RADIUS_RANGE,
+  HOME_BANNER_WIDTH_RANGE,
   getHexContrastColor,
   normalizeHexColor,
   type HomeBannerSettings,
@@ -91,12 +94,11 @@ export function HomeAnnouncementBanner({
   imagePreviewUrl?: string;
 }) {
   if (!banner.enabled) return null;
-  const isCustom = banner.variant === "custom";
-  const customHex = isCustom
+  const customHex = banner.variant === "custom"
     ? normalizeHexColor(banner.customColor) ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR
     : null;
   const customContrastText = customHex ? getHexContrastColor(customHex) : undefined;
-  const style = isCustom
+  const style = banner.variant === "custom"
     ? {
         wrapper: "bg-white dark:bg-card",
         glow: "",
@@ -143,19 +145,26 @@ export function HomeAnnouncementBanner({
     </>
   );
 
+  const resolvedHeight = banner.bannerHeight ?? HOME_BANNER_HEIGHT_RANGE.default;
+  const resolvedWidth = banner.bannerWidth ?? HOME_BANNER_WIDTH_RANGE.default;
+  const resolvedRadius = banner.borderRadius ?? HOME_BANNER_RADIUS_RANGE.default;
+
   return (
     <div
       dir="rtl"
-      style={
-        customHex && !isCover
+      style={{
+        ...(customHex && !isCover
           ? {
               borderColor: `${customHex}55`,
               backgroundImage: `linear-gradient(to left, ${customHex}1f, ${customHex}0d, transparent)`,
             }
-          : undefined
-      }
+          : {}),
+        maxWidth: `min(100%, ${resolvedWidth}px)`,
+        borderRadius: `${resolvedRadius}px`,
+        ["--banner-height" as string]: `${resolvedHeight}px`,
+      }}
       className={cn(
-        "@container relative isolate overflow-hidden rounded-3xl border shadow-sm",
+        "@container relative isolate mx-auto w-full overflow-hidden border shadow-sm",
         style.wrapper,
         imageSrc && "shadow-md",
         className,
@@ -174,40 +183,39 @@ export function HomeAnnouncementBanner({
         />
       )}
 
-      <div className={cn("relative", isSide && "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
+      <div className={cn("relative @2xl:min-h-[var(--banner-height)]", isSide && "grid @2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]")}>
         <div className={cn(
-          "flex min-w-0 flex-col items-start gap-5 p-5 @lg:p-7",
+          "flex min-w-0 flex-col items-start justify-center gap-3.5 p-4 @lg:px-6 @lg:py-4 @2xl:min-h-[var(--banner-height)]",
           !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
-          isCover && "min-h-64 justify-center @lg:p-8 @2xl:min-h-76 @2xl:p-10 @2xl:pe-[24%]",
+          isCover && "@lg:px-7 @lg:py-5 @2xl:pe-[24%]",
         )}>
-          <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
+          <div className="flex min-w-0 items-start gap-3 @lg:gap-3.5">
             {!imageSrc && (
               <div
                 style={solidAccentStyle}
-                className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}
+                className={cn("flex size-10 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-12", style.iconBox)}
               >
-                <BannerIcon className="size-5 @lg:size-7" aria-hidden="true" />
+                <BannerIcon className="size-5 @lg:size-6" aria-hidden="true" />
               </div>
             )}
 
-            <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
+            <div className={cn("min-w-0 space-y-1.5 text-right", isCover && "max-w-xl")}>
               <span
                 style={solidAccentStyle}
-                className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}
+                className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold", style.badge)}
               >
                 <Sparkles className="size-3 shrink-0" aria-hidden="true" />
                 <span className="wrap-anywhere">{banner.badgeText}</span>
               </span>
               <h2 className={cn(
-                "wrap-anywhere text-lg font-extrabold leading-tight text-foreground @lg:text-xl",
-                imageSrc && "text-2xl @lg:text-3xl",
+                "wrap-anywhere text-base font-extrabold leading-snug text-foreground @lg:text-xl",
                 isCover && "text-white",
               )}>
                 {banner.title}
               </h2>
               <p className={cn(
-                "text-sm leading-relaxed whitespace-pre-line wrap-anywhere text-muted-foreground",
-                isCover && "text-slate-100 @lg:text-base",
+                "text-xs leading-relaxed whitespace-pre-line wrap-anywhere text-muted-foreground @lg:text-sm",
+                isCover && "text-slate-100",
               )}>
                 {banner.description}
               </p>
@@ -230,7 +238,7 @@ export function HomeAnnouncementBanner({
           </div>
         </div>
         {isSide && (
-          <div className="relative order-first aspect-2/1 min-h-36 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto @2xl:min-h-64">
+          <div className="relative order-first aspect-[5/2] min-h-32 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto @2xl:h-full @2xl:min-h-0">
             {bannerArt}
           </div>
         )}
