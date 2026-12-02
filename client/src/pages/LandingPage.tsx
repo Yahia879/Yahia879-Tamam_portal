@@ -209,7 +209,7 @@ export default function LandingPage() {
 
       {showHomeBanner && (
         <aside aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
-          <div className="mx-auto max-w-5xl">
+          <div className="mx-auto w-full">
             <HomeAnnouncementBanner banner={homeBanner} className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10" />
           </div>
         </aside>
