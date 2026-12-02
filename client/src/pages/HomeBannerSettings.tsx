@@ -19,13 +19,18 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_HOME_BANNER,
+  DEFAULT_HOME_BANNER_CUSTOM_COLOR,
+  HOME_BANNER_HEIGHT_RANGE,
   HOME_BANNER_IMAGE_MAX_BYTES,
   HOME_BANNER_IMAGE_MAX_MB,
   HOME_BANNER_IMAGE_TYPES,
   HOME_BANNER_PERMISSION_IDS,
   HOME_BANNER_PRESETS,
+  HOME_BANNER_RADIUS_RANGE,
   HOME_BANNER_VARIANTS,
+  HOME_BANNER_WIDTH_RANGE,
   homeBannerSettingsSchema,
+  normalizeHexColor,
   type HomeBannerImage,
   type HomeBannerSettings as HomeBannerConfig,
   type HomeBannerState,
@@ -45,6 +50,7 @@ import {
   Monitor,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Trash2,
@@ -56,6 +62,9 @@ const VARIANT_OPTIONS: Array<{ value: HomeBannerVariant; label: string; swatch: 
   { value: "teal", label: "أزرق مخضر (عام)", swatch: "bg-teal-600" },
   { value: "amber", label: "كهرماني (تنبيه هام)", swatch: "bg-amber-600" },
   { value: "rose", label: "أحمر (عاجل وطارئ)", swatch: "bg-rose-600" },
+  { value: "navy", label: "أزرق بحري", swatch: "bg-blue-900" },
+  { value: "mauve", label: "موف غامق", swatch: "bg-fuchsia-900" },
+  { value: "custom", label: "لون مخصص", swatch: "" },
 ];
 
 const QUICK_LINKS = [
@@ -73,6 +82,31 @@ const PREVIEW_SIZES = [
   { value: "mobile", label: "جوال", icon: Smartphone },
 ] as const;
 const DEFAULT_IMAGE: HomeBannerImage = { url: "", alt: "", layout: "side", focus: "center" };
+const BANNER_TEMPLATE_FIELDS = [
+  "variant",
+  "customColor",
+  "badgeText",
+  "title",
+  "description",
+  "buttonText",
+  "buttonUrl",
+  "secondaryNote",
+] as const;
+
+export function matchesBannerTemplate(a: HomeBannerConfig, b: HomeBannerConfig): boolean {
+  return BANNER_TEMPLATE_FIELDS.every((key) => (a[key] ?? "") === (b[key] ?? ""));
+}
+
+export function shouldConfirmBannerPresetOverwrite(
+  draft: HomeBannerConfig,
+  savedBanner: HomeBannerConfig,
+  hasDraftEdits: boolean,
+  targetPreset: HomeBannerConfig,
+): boolean {
+  if (matchesBannerTemplate(draft, targetPreset)) return false;
+  if (hasDraftEdits && !matchesBannerTemplate(draft, savedBanner)) return true;
+  return !HOME_BANNER_PRESETS.some((preset) => matchesBannerTemplate(draft, preset.data));
+}
 
 type PendingBannerImage = {
   file: File;
@@ -104,10 +138,12 @@ export default function HomeBannerSettings() {
   const [imageError, setImageError] = useState("");
   const [isSaving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [pendingPreset, setPendingPreset] = useState<(typeof HOME_BANNER_PRESETS)[number] | null>(null);
   const [previewSize, setPreviewSize] = useState<"wide" | "mobile">("wide");
   const [copiedLink, setCopiedLink] = useState(false);
   const bannerState = settings?.state ?? "default";
-  const draft = editedBanner ?? (bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER);
+  const savedBanner = bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER;
+  const draft = editedBanner ?? savedBanner;
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
   const canSave = Boolean(settings) && canEdit;
@@ -119,6 +155,26 @@ export default function HomeBannerSettings() {
 
   function editBanner(changes: Partial<HomeBannerConfig>) {
     setDraft(current => ({ ...(current ?? draft), ...changes }));
+  }
+
+  function applyPreset(preset: (typeof HOME_BANNER_PRESETS)[number]) {
+    setDraft({
+      ...preset.data,
+      image,
+      bannerHeight: draft.bannerHeight,
+      bannerWidth: draft.bannerWidth,
+      borderRadius: draft.borderRadius,
+    });
+    setPendingPreset(null);
+  }
+
+  function handlePresetSelect(preset: (typeof HOME_BANNER_PRESETS)[number]) {
+    if (!canChangeDraft) return;
+    if (shouldConfirmBannerPresetOverwrite(draft, savedBanner, editedBanner !== null, preset.data)) {
+      setPendingPreset(preset);
+      return;
+    }
+    applyPreset(preset);
   }
 
   function applySavedBanner(banner: HomeBannerConfig, state: HomeBannerState) {
@@ -505,6 +561,124 @@ export default function HomeBannerSettings() {
               </CardContent>
             </Card>
 
+            {/* Banner Dimensions & Corner Radius */}
+            <Card className="border-border/60 shadow-xs">
+              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <SlidersHorizontal className="size-[18px]" aria-hidden="true" />
+                    </span>
+                    <div className="space-y-1">
+                      <CardTitle className="text-base font-bold">أبعاد البانر وتدوير الحواف</CardTitle>
+                      <CardDescription className="text-xs">
+                        تحكّم في الارتفاع والعرض وتدوير الحواف للشاشات الكبيرة مع تكيّف تلقائي آمن على الجوال
+                      </CardDescription>
+                    </div>
+                  </div>
+                  {canSave && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!canChangeDraft}
+                      onClick={() =>
+                        editBanner({
+                          bannerHeight: HOME_BANNER_HEIGHT_RANGE.default,
+                          bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
+                          borderRadius: HOME_BANNER_RADIUS_RANGE.default,
+                        })
+                      }
+                      className="gap-1.5 rounded-xl text-xs cursor-pointer"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>استعادة الأبعاد الافتراضية</span>
+                    </Button>
+                  )}
+                </div>
+              </CardHeader>
+
+              <CardContent className="grid gap-4 p-5 sm:grid-cols-3">
+                {[
+                  {
+                    id: "banner-height",
+                    label: "الارتفاع",
+                    value: draft.bannerHeight ?? HOME_BANNER_HEIGHT_RANGE.default,
+                    range: HOME_BANNER_HEIGHT_RANGE,
+                    step: 4,
+                    onChange: (val: number) => editBanner({ bannerHeight: val }),
+                  },
+                  {
+                    id: "banner-width",
+                    label: "العرض",
+                    value: draft.bannerWidth ?? HOME_BANNER_WIDTH_RANGE.default,
+                    range: HOME_BANNER_WIDTH_RANGE,
+                    step: 16,
+                    onChange: (val: number) => editBanner({ bannerWidth: val }),
+                  },
+                  {
+                    id: "banner-radius",
+                    label: "تدوير الحواف",
+                    value: draft.borderRadius ?? HOME_BANNER_RADIUS_RANGE.default,
+                    range: HOME_BANNER_RADIUS_RANGE,
+                    step: 2,
+                    onChange: (val: number) => editBanner({ borderRadius: val }),
+                  },
+                ].map((control) => (
+                  <div
+                    key={control.id}
+                    className="space-y-2.5 rounded-xl border border-border/60 bg-muted/15 p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor={control.id} className="text-xs font-bold">
+                        {control.label}
+                      </Label>
+                      <div className="flex items-center gap-1" dir="ltr">
+                        <Input
+                          id={control.id}
+                          type="number"
+                          disabled={!canChangeDraft}
+                          min={control.range.min}
+                          max={control.range.max}
+                          value={control.value}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              control.onChange(Math.round(num));
+                            }
+                          }}
+                          onBlur={() => {
+                            const clamped = Math.min(
+                              control.range.max,
+                              Math.max(control.range.min, Math.round(control.value)),
+                            );
+                            if (clamped !== control.value) control.onChange(clamped);
+                          }}
+                          className="h-8 w-20 rounded-lg bg-background px-2 text-center font-mono text-xs"
+                        />
+                        <span className="text-[11px] font-mono text-muted-foreground">px</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={control.label}
+                      disabled={!canChangeDraft}
+                      min={control.range.min}
+                      max={control.range.max}
+                      step={control.step}
+                      value={Math.min(control.range.max, Math.max(control.range.min, control.value))}
+                      onChange={(e) => control.onChange(Number(e.target.value))}
+                      className="w-full accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-muted-foreground" dir="ltr">
+                      <span>{control.range.min}px</span>
+                      <span>{control.range.max}px</span>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
             {/* Customization Form */}
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
@@ -516,21 +690,27 @@ export default function HomeBannerSettings() {
                     </CardDescription>
                   </div>
                   {canSave && (
-                    <div className="flex flex-wrap gap-2">
-                      {HOME_BANNER_PRESETS.map(preset => (
-                        <Button
-                          key={preset.id}
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!canChangeDraft}
-                          onClick={() => setDraft({ ...preset.data, image })}
-                          className="gap-1.5 rounded-xl text-xs cursor-pointer"
-                        >
-                          <Sparkles className="size-3.5 text-primary" />
-                          <span>قالب: {preset.label}</span>
-                        </Button>
-                      ))}
+                    <div className="space-y-1.5 text-right">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        قوالب جاهزة لتعبئة النصوص والإعدادات تلقائياً لتسريع الإعداد:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {HOME_BANNER_PRESETS.map(preset => (
+                          <Button
+                            key={preset.id}
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!canChangeDraft}
+                            title="تعبئة تلقائية لنصوص وإعدادات القالب الجاهز لتسريع الإعداد"
+                            onClick={() => handlePresetSelect(preset)}
+                            className="gap-1.5 rounded-xl text-xs cursor-pointer"
+                          >
+                            <Sparkles className="size-3.5 text-primary" />
+                            <span>قالب: {preset.label}</span>
+                          </Button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -552,30 +732,81 @@ export default function HomeBannerSettings() {
                 </div>
 
                 {/* Variant Picker */}
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <Label className="text-sm font-bold">نمط ولون البانر</Label>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
                     {VARIANT_OPTIONS.filter(opt => HOME_BANNER_VARIANTS.includes(opt.value)).map(opt => {
                       const active = draft.variant === opt.value;
+                      const customSwatch = normalizeHexColor(draft.customColor) ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR;
                       return (
                         <button
                           key={opt.value}
                           type="button"
                           disabled={!canChangeDraft}
                           aria-pressed={active}
-                          onClick={() => editBanner({ variant: opt.value })}
+                          onClick={() =>
+                            editBanner(
+                              opt.value === "custom"
+                                ? {
+                                    variant: "custom",
+                                    customColor: normalizeHexColor(draft.customColor) ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR,
+                                  }
+                                : { variant: opt.value },
+                            )
+                          }
                           className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
                             active
                               ? "border-primary bg-primary/10 text-foreground shadow-2xs"
                               : "border-border/60 bg-background text-muted-foreground hover:border-border"
                           }`}
                         >
-                          <span className={`size-3.5 rounded-full shrink-0 ${opt.swatch}`} />
+                          <span
+                            style={opt.value === "custom" ? { backgroundColor: customSwatch } : undefined}
+                            className={`size-3.5 rounded-full shrink-0 border border-black/10 ${opt.swatch}`}
+                          />
                           <span className="truncate">{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
+
+                  {draft.variant === "custom" && (() => {
+                    const pickerHex = normalizeHexColor(draft.customColor) ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR;
+                    const rawHex = draft.customColor ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR;
+                    const isHexInvalid = rawHex.trim().length > 0 && !normalizeHexColor(rawHex);
+                    return (
+                      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-muted/20 p-3">
+                        <Label htmlFor="banner-custom-color-picker" className="text-xs font-semibold">
+                          اختر اللون المخصص
+                        </Label>
+                        <input
+                          id="banner-custom-color-picker"
+                          type="color"
+                          aria-label="منتقي اللون المخصص"
+                          disabled={!canChangeDraft}
+                          value={pickerHex}
+                          onChange={e => editBanner({ variant: "custom", customColor: e.target.value })}
+                          className="h-10 w-14 cursor-pointer rounded-lg border border-border bg-background p-1 disabled:cursor-not-allowed disabled:opacity-60"
+                        />
+                        <Input
+                          id="banner-custom-color-hex"
+                          aria-label="كود اللون Hex"
+                          dir="ltr"
+                          disabled={!canChangeDraft}
+                          maxLength={7}
+                          value={rawHex}
+                          onChange={e => editBanner({ variant: "custom", customColor: e.target.value })}
+                          placeholder="#0F4C5C"
+                          className="h-10 w-32 rounded-xl font-mono text-left uppercase"
+                        />
+                        {isHexInvalid && (
+                          <span className="text-xs font-medium text-destructive">
+                            أدخل كود لون Hex صحيح مثل #1E3A5F
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Text Fields */}
@@ -730,6 +961,31 @@ export default function HomeBannerSettings() {
                 {deleteMutation.isPending ? "جارٍ الحذف…" : "تأكيد الحذف"}
               </Button>
               <AlertDialogCancel disabled={deleteMutation.isPending}>إلغاء</AlertDialogCancel>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog open={Boolean(pendingPreset)} onOpenChange={open => {
+          if (!open) setPendingPreset(null);
+        }}>
+          <AlertDialogContent dir="rtl" className="rounded-2xl">
+            <AlertDialogHeader className="text-right sm:text-right">
+              <AlertDialogTitle>استبدال محتوى البانر بالقالب الجاهز</AlertDialogTitle>
+              <AlertDialogDescription>
+                {pendingPreset
+                  ? `سيؤدي تطبيق قالب «${pendingPreset.label}» إلى استبدال النصوص واللون والرابط الحاليين في النموذج بقيم القالب الافتراضية دون حفظ تلقائي. هل تريد المتابعة؟`
+                  : ""}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="sm:justify-start">
+              <Button
+                type="button"
+                onClick={() => pendingPreset && applyPreset(pendingPreset)}
+                className="cursor-pointer"
+              >
+                تأكيد الاستبدال
+              </Button>
+              <AlertDialogCancel>إلغاء</AlertDialogCancel>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
