@@ -182,6 +182,7 @@ const SERVICE_VISUALS: Record<
   {
     icon: typeof Sparkles;
     iconBg: string;
+    darkCard: string;
     activeBorder: string;
     activeBg: string;
     badgeBg: string;
@@ -191,6 +192,7 @@ const SERVICE_VISUALS: Record<
   carpet: {
     icon: Sparkles,
     iconBg: "bg-teal-500/12 text-teal-700 dark:text-teal-300",
+    darkCard: "bg-teal-800 border-teal-700/80",
     activeBorder: "border-teal-500/40 dark:border-teal-500/50",
     activeBg: "bg-teal-50/40 dark:bg-teal-950/20",
     badgeBg: "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20",
@@ -199,6 +201,7 @@ const SERVICE_VISUALS: Record<
   water: {
     icon: Droplets,
     iconBg: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    darkCard: "bg-sky-800 border-sky-700/80",
     activeBorder: "border-sky-500/40 dark:border-sky-500/50",
     activeBg: "bg-sky-50/40 dark:bg-sky-950/20",
     badgeBg: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
@@ -207,6 +210,7 @@ const SERVICE_VISUALS: Record<
   maintenance: {
     icon: Wrench,
     iconBg: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+    darkCard: "bg-amber-800 border-amber-700/80",
     activeBorder: "border-amber-500/40 dark:border-amber-500/50",
     activeBg: "bg-amber-50/40 dark:bg-amber-950/20",
     badgeBg: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20",
@@ -215,6 +219,7 @@ const SERVICE_VISUALS: Record<
   audio: {
     icon: Volume2,
     iconBg: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+    darkCard: "bg-indigo-800 border-indigo-700/80",
     activeBorder: "border-indigo-500/40 dark:border-indigo-500/50",
     activeBg: "bg-indigo-50/40 dark:bg-indigo-950/20",
     badgeBg: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20",
@@ -223,6 +228,7 @@ const SERVICE_VISUALS: Record<
   fragrance: {
     icon: Wind,
     iconBg: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+    darkCard: "bg-emerald-800 border-emerald-700/80",
     activeBorder: "border-emerald-500/40 dark:border-emerald-500/50",
     activeBg: "bg-emerald-50/40 dark:bg-emerald-950/20",
     badgeBg: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20",
@@ -671,108 +677,129 @@ export default function MawasimStaff() {
               />
             </div>
 
-            {/* Capacity & Tracking Table */}
-            <Card className="overflow-hidden border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/25 px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                      <BarChart3 className="size-4" />
-                    </div>
-                    <div>
-                      <CardTitle className="text-base font-bold">السعة والمتابعة</CardTitle>
-                      <CardDescription className="text-xs">
-                        متابعة السعة المتاحة والمحجوزة لكل خدمة في الموسم
-                      </CardDescription>
-                    </div>
-                  </div>
+            {/* Capacity & Tracking Cards */}
+            <section className="space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <BarChart3 className="size-4" />
                 </div>
-              </CardHeader>
-              <CardContent className="p-0">
-                {(() => {
-                  const rows = data.capacity.filter(row => row.limit > 0 || row.requested > 0);
-                  if (rows.length === 0) {
-                    return (
-                      <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
+                <div>
+                  <h2 className="text-base font-bold text-foreground">السعة والمتابعة</h2>
+                  <p className="text-xs text-muted-foreground">
+                    متابعة السعة المتاحة والمحجوزة لكل خدمة في الموسم
+                  </p>
+                </div>
+              </div>
+
+              {(() => {
+                const rows = data.capacity.filter(row => row.limit > 0 || row.requested > 0);
+                if (rows.length === 0) {
+                  return (
+                    <Card className="border-dashed border-border/80 bg-card/60">
+                      <CardContent className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
                         <Sparkles className="mb-2 size-7 text-muted-foreground/50" />
                         {canManage
                           ? "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد. افتح «إعدادات الموسم» لضبط السعات."
                           : "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد."}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[44rem] text-start text-sm">
-                        <thead>
-                          <tr className="border-b bg-muted/30 text-xs font-semibold text-muted-foreground">
-                            <th scope="col" className="px-5 py-3 text-start">الخدمة</th>
-                            <th scope="col" className="px-3 py-3 text-start">السعة</th>
-                            <th scope="col" className="px-3 py-3 text-start">المطلوب القائم</th>
-                            <th scope="col" className="px-3 py-3 text-start">المعتمد</th>
-                            <th scope="col" className="px-3 py-3 text-start">المتبقي</th>
-                            <th scope="col" className="w-40 px-5 py-3 text-start">الاستهلاك</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/50">
-                          {rows.map(row => {
-                            const meta = seasonalServices[row.service];
-                            const visual = SERVICE_VISUALS[row.service];
-                            const Icon = visual.icon;
-                            const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
-                            const remainingTone =
-                              row.available === 0
-                                ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800"
-                                : pct >= 80
-                                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                                  : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
-
-                            return (
-                              <tr key={row.service} className="transition-colors hover:bg-muted/25">
-                                <th scope="row" className="px-5 py-3.5 text-start font-semibold">
-                                  <div className="flex items-center gap-2.5">
-                                    <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", visual.iconBg)}>
-                                      <Icon className="size-4" />
-                                    </span>
-                                    <div>
-                                      <span className="block text-foreground">{meta.label}</span>
-                                      <span className="text-[11px] font-normal text-muted-foreground">الوحدة: {meta.unit}</span>
-                                    </div>
-                                  </div>
-                                </th>
-                                <td className="px-3 py-3.5 font-semibold tabular-nums text-foreground">
-                                  {displayQuantity(row.service, row.limit)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums text-muted-foreground">
-                                  {displayQuantity(row.service, row.requested)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums text-sky-700 dark:text-sky-400 font-medium">
-                                  {displayQuantity(row.service, row.approved)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums">
-                                  <Badge variant="outline" className={cn("rounded-lg font-bold", remainingTone)}>
-                                    {displayQuantity(row.service, row.available)}
-                                  </Badge>
-                                </td>
-                                <td className="px-5 py-3.5">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                                      <span>محجوز</span>
-                                      <span className="font-semibold tabular-nums text-foreground">{pct}%</span>
-                                    </div>
-                                    <Progress value={pct} className="h-1.5" />
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                      </CardContent>
+                    </Card>
                   );
-                })()}
-              </CardContent>
-            </Card>
+                }
+
+                return (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {rows.map(row => {
+                      const meta = seasonalServices[row.service];
+                      const visual = SERVICE_VISUALS[row.service];
+                      const Icon = visual.icon;
+                      const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
+
+                      return (
+                        <Card
+                          key={row.service}
+                          className={cn(
+                            "overflow-hidden text-white shadow-sm transition-all hover:shadow-md",
+                            visual.darkCard
+                          )}
+                        >
+                          <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white ring-1 ring-white/20">
+                                  <Icon className="size-5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <h3 className="text-base font-bold leading-snug text-white">
+                                    {meta.label}
+                                  </h3>
+                                  <p className="text-xs text-white/75">الوحدة: {meta.unit}</p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold tabular-nums text-white ring-1 ring-white/20">
+                                {pct}% محجوز
+                              </span>
+                            </div>
+
+                            <div>
+                              <p className="text-xs font-medium text-white/80">
+                                وصل التسجيل (المطلوب القائم)
+                              </p>
+                              <div className="mt-1 flex items-baseline gap-2">
+                                <span className="text-3xl font-extrabold tracking-tight tabular-nums text-white">
+                                  {displayQuantity(row.service, row.requested)}
+                                </span>
+                                <span className="text-xs font-semibold text-white/80">
+                                  {meta.unit}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/10 p-3 ring-1 ring-white/15">
+                              <div className="min-w-0">
+                                <span className="block text-[11px] font-medium text-white/75">
+                                  السعة
+                                </span>
+                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
+                                  {displayQuantity(row.service, row.limit)}
+                                </span>
+                              </div>
+                              <div className="min-w-0 border-s border-white/15 ps-2">
+                                <span className="block text-[11px] font-medium text-white/75">
+                                  المعتمد
+                                </span>
+                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
+                                  {displayQuantity(row.service, row.approved)}
+                                </span>
+                              </div>
+                              <div className="min-w-0 border-s border-white/15 ps-2">
+                                <span className="block text-[11px] font-medium text-white/75">
+                                  المتبقي
+                                </span>
+                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
+                                  {displayQuantity(row.service, row.available)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-xs text-white/85">
+                                <span>الاستهلاك</span>
+                                <span className="font-bold tabular-nums text-white">{pct}%</span>
+                              </div>
+                              <Progress
+                                value={pct}
+                                aria-label={`استهلاك ${meta.label}`}
+                                className="h-2 bg-white/20 [&>[data-slot=progress-indicator]]:bg-white"
+                              />
+                            </div>
+                          </CardContent>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </section>
 
             {/* Season Extra Services Expenses Card */}
             {canViewRequests && (() => {
