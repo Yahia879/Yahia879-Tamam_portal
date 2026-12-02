@@ -570,6 +570,9 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(settingsHtml).toContain("العرض");
     expect(settingsHtml).toContain("تدوير الحواف");
     expect(settingsHtml).toContain("استعادة الأبعاد الافتراضية");
+    expect(settingsHtml).toContain('aria-label="معاينة البانر في الصفحة الرئيسية"');
+    expect(settingsHtml).toContain("محاكاة حية لظهور البانر في الصفحة الرئيسية قبل تسجيل الدخول");
+    expect(settingsHtml).toContain("920×156px · R12");
 
     const customDimHtml = renderToStaticMarkup(
       <HomeAnnouncementBanner
