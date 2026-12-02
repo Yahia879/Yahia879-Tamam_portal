@@ -553,4 +553,52 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(savedCustom.customColor).toBe("#5c2751");
     expect((await caller.getHomeBanner()).customColor).toBe("#5c2751");
   });
+
+  it("supports customizable banner height, width, and borderRadius with slim responsive defaults", async () => {
+    expect(DEFAULT_HOME_BANNER.bannerHeight).toBe(168);
+    expect(DEFAULT_HOME_BANNER.bannerWidth).toBe(1024);
+    expect(DEFAULT_HOME_BANNER.borderRadius).toBe(16);
+
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    state.data["organization.getHomeBannerSettings"] = {
+      state: "configured",
+      banner: { ...DEFAULT_HOME_BANNER, bannerHeight: 156, bannerWidth: 920, borderRadius: 12 },
+    };
+    const settingsHtml = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(settingsHtml).toContain("أبعاد البانر وتدوير الحواف");
+    expect(settingsHtml).toContain("الارتفاع");
+    expect(settingsHtml).toContain("العرض");
+    expect(settingsHtml).toContain("تدوير الحواف");
+    expect(settingsHtml).toContain("استعادة الأبعاد الافتراضية");
+
+    const customDimHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner
+        banner={{
+          ...DEFAULT_HOME_BANNER,
+          bannerHeight: 156,
+          bannerWidth: 920,
+          borderRadius: 12,
+          image: { url: `/uploads/organization/home-banner-${"b".repeat(64)}.png`, layout: "side", focus: "center", alt: "بانر" },
+        }}
+      />,
+    );
+    expect(customDimHtml).toContain("max-width:min(100%, 920px)");
+    expect(customDimHtml).toContain("border-radius:12px");
+    expect(customDimHtml).toContain("--banner-height:156px");
+    expect(customDimHtml).not.toContain("min-h-76");
+    expect(customDimHtml).not.toContain("@2xl:min-h-64");
+
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    const caller = organizationRouter.createCaller({ user: state.user, req: {}, res: {} } as any);
+    const saved = await caller.updateHomeBanner({
+      ...DEFAULT_HOME_BANNER,
+      bannerHeight: 180,
+      bannerWidth: 1120,
+      borderRadius: 20,
+    });
+    expect(saved.bannerHeight).toBe(180);
+    expect(saved.bannerWidth).toBe(1120);
+    expect(saved.borderRadius).toBe(20);
+    expect(await caller.getHomeBanner()).toEqual(saved);
+  });
 });
