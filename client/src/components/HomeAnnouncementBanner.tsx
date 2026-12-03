@@ -4,13 +4,25 @@ import { ArrowLeft, ExternalLink, Megaphone, MoonStar, Sparkles } from "lucide-r
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
+  DEFAULT_HOME_BANNER_CUSTOM_COLOR,
   DEFAULT_HOME_BANNER_DIMENSIONS,
+  homeBannerCustomColorSchema,
   homeBannerDimensionsSchema,
   type HomeBannerSettings,
   type HomeBannerVariant,
 } from "@shared/homeBanner";
 
 export type HomeBannerTextField = "badgeText" | "title" | "description" | "secondaryNote" | "buttonText";
+
+function getContrastTextColor(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#ffffff";
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.62 ? "#0f172a" : "#ffffff";
+}
 
 const VARIANT_STYLES: Record<
   HomeBannerVariant,
@@ -32,23 +44,23 @@ const VARIANT_STYLES: Record<
     button: "bg-emerald-700 hover:bg-emerald-800 text-white shadow-emerald-600/20",
     note: "text-emerald-800/85 dark:text-emerald-300/90",
   },
-  teal: {
+  navy: {
     wrapper:
-      "border-teal-200/80 bg-gradient-to-l from-teal-50/95 via-cyan-50/75 to-white dark:border-teal-800/70 dark:from-teal-950/55 dark:via-cyan-950/35 dark:to-card",
-    glow: "bg-teal-400/20",
-    iconBox: "bg-gradient-to-br from-teal-600 to-cyan-700 text-white shadow-teal-600/25",
-    badge: "bg-teal-700 text-white",
-    button: "bg-teal-700 hover:bg-teal-800 text-white shadow-teal-600/20",
-    note: "text-teal-800/85 dark:text-teal-300/90",
+      "border-blue-300/80 bg-gradient-to-l from-sky-50/95 via-blue-50/75 to-white dark:border-blue-800/70 dark:from-blue-950/60 dark:via-sky-950/35 dark:to-card",
+    glow: "bg-blue-500/20",
+    iconBox: "bg-gradient-to-br from-blue-800 to-sky-700 text-white shadow-blue-800/25",
+    badge: "bg-blue-800 text-white",
+    button: "bg-blue-800 hover:bg-blue-900 text-white shadow-blue-800/20",
+    note: "text-blue-900/85 dark:text-sky-300/90",
   },
-  amber: {
+  purple: {
     wrapper:
-      "border-amber-300/85 bg-gradient-to-l from-amber-50/95 via-orange-50/70 to-white dark:border-amber-800/70 dark:from-amber-950/50 dark:via-orange-950/30 dark:to-card",
-    glow: "bg-amber-400/25",
-    iconBox: "bg-gradient-to-br from-amber-600 to-orange-600 text-white shadow-amber-600/25",
-    badge: "bg-amber-700 text-white",
-    button: "bg-amber-700 hover:bg-amber-800 text-white shadow-amber-600/20",
-    note: "text-amber-900/85 dark:text-amber-300/90",
+      "border-purple-300/85 bg-gradient-to-l from-purple-50/95 via-fuchsia-50/70 to-white dark:border-purple-800/70 dark:from-purple-950/55 dark:via-fuchsia-950/35 dark:to-card",
+    glow: "bg-purple-400/20",
+    iconBox: "bg-gradient-to-br from-purple-600 to-violet-700 text-white shadow-purple-600/25",
+    badge: "bg-purple-700 text-white",
+    button: "bg-purple-700 hover:bg-purple-800 text-white shadow-purple-600/20",
+    note: "text-purple-900/85 dark:text-purple-300/90",
   },
   rose: {
     wrapper:
@@ -58,6 +70,14 @@ const VARIANT_STYLES: Record<
     badge: "bg-rose-700 text-white",
     button: "bg-rose-700 hover:bg-rose-800 text-white shadow-rose-600/20",
     note: "text-rose-900/85 dark:text-rose-300/90",
+  },
+  custom: {
+    wrapper: "",
+    glow: "",
+    iconBox: "",
+    badge: "",
+    button: "hover:brightness-95 transition-[filter]",
+    note: "",
   },
 };
 
@@ -77,10 +97,15 @@ export function HomeAnnouncementBanner({
   if (!banner.enabled) return null;
   const { widthPx, minHeightPx, mobileMinHeightPx, maxHeightPx, radiusPx } =
     homeBannerDimensionsSchema.safeParse(banner.dimensions).data ?? DEFAULT_HOME_BANNER_DIMENSIONS;
+  const isCustom = banner.variant === "custom";
+  const customHex = isCustom
+    ? (homeBannerCustomColorSchema.safeParse(banner.customColor).data ?? DEFAULT_HOME_BANNER_CUSTOM_COLOR)
+    : undefined;
+  const customContrast = customHex ? getContrastTextColor(customHex) : undefined;
   const style = VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
   const isExternal = /^https?:\/\//i.test(banner.buttonUrl.trim());
   const BannerIcon =
-    banner.variant === "rose" || banner.variant === "amber" ? Megaphone : banner.variant === "emerald" ? MoonStar : Sparkles;
+    banner.variant === "rose" ? Megaphone : banner.variant === "emerald" ? MoonStar : Sparkles;
   const image = banner.image;
   const fontSizes = banner.fontSizes;
   const minimumHeight = maxHeightPx ? Math.min(minHeightPx, maxHeightPx) : minHeightPx;
@@ -125,9 +150,8 @@ export function HomeAnnouncementBanner({
     <div
       dir="rtl"
       data-home-banner
-      className={cn(
-        "@container relative isolate mx-auto grid w-full overflow-hidden border shadow-sm",
-        style.wrapper,
+      className={`${cn(
+        "@container relative isolate mx-auto grid w-full overflow-hidden border bg-white dark:bg-card shadow-sm",
         imageSrc && "shadow-md",
         responsiveHeight && (
           maxHeightPx
@@ -138,12 +162,16 @@ export function HomeAnnouncementBanner({
               )
         ),
         className,
-      )}
+      )} ${style.wrapper}`}
       style={{
         maxWidth: widthPx,
         minHeight: responsiveHeight ? undefined : minimumHeight || undefined,
         maxHeight: maxHeightPx || undefined,
         borderRadius: radiusPx,
+        ...(customHex && {
+          borderColor: `${customHex}55`,
+          backgroundImage: `linear-gradient(to left, ${customHex}18, ${customHex}08 55%, transparent)`,
+        }),
         ...responsiveHeight,
       }}
     >
@@ -153,7 +181,11 @@ export function HomeAnnouncementBanner({
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-linear-to-l from-slate-950/95 via-slate-950/80 to-slate-950/65 @2xl:to-slate-950/30" />
         </>
       ) : (
-        <div aria-hidden="true" className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)} />
+        <div
+          aria-hidden="true"
+          className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)}
+          style={customHex ? { backgroundColor: `${customHex}33` } : undefined}
+        />
       )}
 
       <div className={cn("relative", hasExplicitHeight && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
@@ -169,13 +201,19 @@ export function HomeAnnouncementBanner({
         )}>
           <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
             {!imageSrc && (
-              <div className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}>
+              <div
+                className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}
+                style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 10px 20px -6px ${customHex}55` } : undefined}
+              >
                 <BannerIcon className="size-5 @lg:size-7" aria-hidden="true" />
               </div>
             )}
 
             <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
-              <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}>
+              <span
+                className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}
+                style={customHex ? { backgroundColor: customHex, color: customContrast } : undefined}
+              >
                 <Sparkles className="size-3 shrink-0" aria-hidden="true" />
                 {onEditText ? (
                   <button
@@ -223,7 +261,10 @@ export function HomeAnnouncementBanner({
                 ) : banner.description}
               </p>
               {banner.secondaryNote && (
-                <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")} style={{ fontSize: fontSizes?.secondaryNote }}>
+                <p
+                  className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")}
+                  style={{ fontSize: fontSizes?.secondaryNote, ...(!isCover && customHex ? { color: customHex } : {}) }}
+                >
                   {onEditText ? (
                     <button
                       type="button"
@@ -241,13 +282,39 @@ export function HomeAnnouncementBanner({
 
           <div className="w-full shrink-0 @sm:w-auto @2xl:max-w-60">
             {onEditText ? (
-              <button type="button" className={ctaClass} onClick={() => onEditText("buttonText")}>{ctaContent}</button>
+              <button
+                type="button"
+                className={ctaClass}
+                style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 6px 16px -4px ${customHex}44` } : undefined}
+                onClick={() => onEditText("buttonText")}
+              >
+                {ctaContent}
+              </button>
             ) : preview ? (
-              <span className={ctaClass}>{ctaContent}</span>
+              <span
+                className={ctaClass}
+                style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 6px 16px -4px ${customHex}44` } : undefined}
+              >
+                {ctaContent}
+              </span>
             ) : isExternal ? (
-              <a href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{ctaContent}</a>
+              <a
+                href={banner.buttonUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={ctaClass}
+                style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 6px 16px -4px ${customHex}44` } : undefined}
+              >
+                {ctaContent}
+              </a>
             ) : (
-              <Link href={banner.buttonUrl} className={ctaClass}>{ctaContent}</Link>
+              <Link
+                href={banner.buttonUrl}
+                className={ctaClass}
+                style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 6px 16px -4px ${customHex}44` } : undefined}
+              >
+                {ctaContent}
+              </Link>
             )}
           </div>
         </div>

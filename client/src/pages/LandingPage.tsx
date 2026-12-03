@@ -48,6 +48,7 @@ export function LandingPageContent({
   const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
   const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
   const [isScrolled, setIsScrolled] = useState(false);
+  const headerScrolled = preview ? false : isScrolled;
   const previewViewport = preview?.viewport;
   const bannerRef = useRef<HTMLElement>(null);
 
@@ -77,7 +78,7 @@ export function LandingPageContent({
       {/* ═══════════════ الهيدر ═══════════════ */}
       <header inert={Boolean(preview) || undefined}
         className={`${preview ? "absolute" : "fixed"} top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          isScrolled 
+          headerScrolled 
             ? "bg-background/95 backdrop-blur border-b border-border shadow-sm py-2" 
             : "bg-transparent border-transparent py-3 sm:py-4"
         }`}
@@ -88,21 +89,21 @@ export function LandingPageContent({
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <img 
                 src={
-                  isScrolled
+                  headerScrolled
                     ? (orgSettings?.logoUrl || orgSettings?.secondaryLogoUrl || "/logo.svg")
                     : (orgSettings?.secondaryLogoUrl || orgSettings?.logoUrl || "/logo-white.svg")
                 } 
                 alt="شعار بوابة منارة" 
                 className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 shrink-0 object-contain transition-all duration-300" 
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = isScrolled ? "/logo.svg" : "/logo-white.svg";
+                  (e.target as HTMLImageElement).src = headerScrolled ? "/logo.svg" : "/logo-white.svg";
                 }}
               />
               <div className="min-w-0">
-                <h1 className={`font-bold text-xs sm:text-sm md:text-base leading-tight transition-colors duration-300 truncate max-w-[110px] min-[380px]:max-w-[140px] sm:max-w-[240px] md:max-w-none ${isScrolled ? "text-foreground" : "text-white"}`}>
+                <h1 className={`font-bold text-xs sm:text-sm md:text-base leading-tight transition-colors duration-300 truncate max-w-[110px] min-[380px]:max-w-[140px] sm:max-w-[240px] md:max-w-none ${headerScrolled ? "text-foreground" : "text-white"}`}>
                   {orgSettings?.organizationName || "بوابة منارة"}
                 </h1>
-                <p className={`text-[10px] sm:text-xs transition-colors duration-300 truncate max-w-[110px] min-[380px]:max-w-[140px] sm:max-w-[240px] md:max-w-none ${isScrolled ? "text-muted-foreground" : "text-white/80"}`}>
+                <p className={`text-[10px] sm:text-xs transition-colors duration-300 truncate max-w-[110px] min-[380px]:max-w-[140px] sm:max-w-[240px] md:max-w-none ${headerScrolled ? "text-muted-foreground" : "text-white/80"}`}>
                   {orgSettings?.organizationNameShort || "لإدارة طلبات المساجد"}
                 </p>
               </div>
@@ -115,7 +116,7 @@ export function LandingPageContent({
                   variant="ghost" 
                   size="sm" 
                   className={`h-8 sm:h-9 px-2 sm:px-3 text-[11px] sm:text-sm transition-all duration-300 cursor-pointer ${
-                    isScrolled 
+                    headerScrolled 
                       ? "text-muted-foreground hover:text-foreground" 
                       : "text-white/90 hover:text-white hover:bg-white/10"
                   }`}
@@ -127,22 +128,22 @@ export function LandingPageContent({
                 <Button 
                   size="sm" 
                   className={`h-8 sm:h-9 shadow-sm px-2.5 sm:px-4 text-[11px] sm:text-sm border-0 transition-all duration-300 cursor-pointer ${
-                    isScrolled ? "text-white" : ""
+                    headerScrolled ? "text-white" : ""
                   }`}
                   style={
-                    isScrolled 
+                    headerScrolled 
                       ? { background: `linear-gradient(135deg, ${primaryColor} 0%, ${secondaryColor} 100%)` }
                       : { backgroundColor: "#ffffff", color: primaryColor }
                   }
                   onMouseEnter={(e) => {
-                    if (isScrolled) {
+                    if (headerScrolled) {
                       e.currentTarget.style.filter = "brightness(1.1)";
                     } else {
                       e.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.9)";
                     }
                   }}
                   onMouseLeave={(e) => {
-                    if (isScrolled) {
+                    if (headerScrolled) {
                       e.currentTarget.style.filter = "none";
                     } else {
                       e.currentTarget.style.backgroundColor = "#ffffff";
@@ -218,7 +219,7 @@ export function LandingPageContent({
         </div>
 
         {/* موجة فاصلة */}
-        <div className="absolute bottom-0 left-0 right-0 h-8 md:h-12 bg-background" style={{
+        <div className="absolute -bottom-px left-0 right-0 h-8 md:h-12 bg-background" style={{
           clipPath: "ellipse(55% 100% at 50% 100%)"
         }} />
       </section>

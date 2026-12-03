@@ -143,6 +143,7 @@ import { organizationRouter } from "./routers/organization";
 
 let LandingPage: React.ComponentType;
 let HomeBannerSettings: React.ComponentType;
+let HomeBannerPreview: React.ComponentType<any>;
 let HomeAnnouncementBanner: React.ComponentType<any>;
 let RoleEdit: React.ComponentType;
 let RolePermissions: React.ComponentType;
@@ -152,6 +153,7 @@ beforeAll(async () => {
   vi.stubGlobal("React", React);
   LandingPage = (await import("../client/src/pages/LandingPage")).default;
   HomeBannerSettings = (await import("../client/src/pages/HomeBannerSettings")).default;
+  HomeBannerPreview = (await import("../client/src/components/HomeBannerPreview")).HomeBannerPreview;
   HomeAnnouncementBanner = (await import("../client/src/components/HomeAnnouncementBanner")).HomeAnnouncementBanner;
   RoleEdit = (await import("../client/src/pages/RoleEdit")).default;
   RolePermissions = (await import("../client/src/pages/RolePermissions")).default;
@@ -354,7 +356,7 @@ describe("Home announcement banner, settings, and permissions", () => {
   it("shows only the actions allowed for the current banner state", () => {
     state.permissions = ["settings_home_banner.view", "settings_home_banner.delete"];
     const deleteOnly = renderToStaticMarkup(<HomeBannerSettings />);
-    expect(deleteOnly).toContain("حذف البانر");
+    expect(deleteOnly).not.toContain("حذف البانر");
     expect(deleteOnly).not.toContain("حفظ التعديلات");
 
     state.permissions = ["settings_home_banner.view"];
@@ -449,7 +451,13 @@ describe("Home announcement banner, settings, and permissions", () => {
     const editableSettings = renderToStaticMarkup(<HomeBannerSettings />);
     expect(editableSettings).toContain(">حفظ التعديلات<");
     expect(editableSettings).toContain("نسخ الرابط المباشر");
-    expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(editableSettings).not.toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(editableSettings).not.toContain("قالب: حملة التأهيل الرمضاني");
+    expect(editableSettings).toContain("أزرق بحري");
+    expect(editableSettings).toContain("موف");
+    expect(editableSettings).toContain("لون مخصص");
+    expect(editableSettings).not.toContain("أزرق مخضر");
+    expect(editableSettings).not.toContain("كهرماني");
     expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
     expect(editableSettings).toContain("معاينة حية");
     expect(editableSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
@@ -469,6 +477,7 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(editableSettings).toContain("الأبعاد والخطوط");
     expect(editableSettings).toContain("ظاهر للزوار");
     expect(editableSettings).toContain('aria-label="تكبير العنوان الرئيسي"');
+    expect(editableSettings).not.toContain("حذف البانر");
     expect(editableSettings).not.toContain('type="number"');
     expect(editableSettings).toContain('id="banner-font-title"');
     expect(editableSettings).toContain('value="30"');
@@ -491,6 +500,21 @@ describe("Home announcement banner, settings, and permissions", () => {
     );
     expect(interactiveBanner).toContain("اضغط لتعديل نص الشارة");
     expect(interactiveBanner).toContain("اضغط لتعديل الملاحظة");
+    expect(interactiveBanner).toContain("bg-white dark:bg-card");
+
+    const mobilePreview = renderToStaticMarkup(
+      <HomeBannerPreview banner={DEFAULT_HOME_BANNER} width={390} height={844} />,
+    );
+    expect(mobilePreview).toContain("9:41");
+    expect(mobilePreview).toContain("rounded-[50px]");
+    expect(mobilePreview).toContain("transition-all duration-500");
+
+    const customBanner = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "custom", customColor: "#1d4ed8" }} />,
+    );
+    expect(customBanner).toContain("background-color:#1d4ed8");
+    expect(resolveHomeBanner({ variant: "teal" }).variant).toBe("navy");
+    expect(resolveHomeBanner({ variant: "amber" }).variant).toBe("purple");
   });
 
   it("publishes an uploaded banner image with the layout, focus, and text in the same update", async () => {

@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-export const HOME_BANNER_VARIANTS = ["emerald", "amber", "teal", "rose"] as const;
+export const HOME_BANNER_VARIANTS = ["emerald", "navy", "purple", "rose", "custom"] as const;
 export type HomeBannerVariant = (typeof HOME_BANNER_VARIANTS)[number];
+export const DEFAULT_HOME_BANNER_CUSTOM_COLOR = "#0f766e";
+export const homeBannerCustomColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "أدخل كود لون صالحاً بصيغة #RRGGBB.");
 
 export const HOME_BANNER_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const HOME_BANNER_IMAGE_MAX_MB = 5;
@@ -49,6 +51,7 @@ export function isValidHomeBannerUrl(value: string): boolean {
 export const homeBannerSettingsSchema = z.object({
   enabled: z.boolean(),
   variant: z.enum(HOME_BANNER_VARIANTS),
+  customColor: homeBannerCustomColorSchema.optional(),
   badgeText: z.string().trim().min(1, "أدخل نص الشارة.").max(60, "الحد الأقصى للشارة ٦٠ حرفاً."),
   title: z.string().trim().min(2, "أدخل العنوان الرئيسي للبانر.").max(140, "الحد الأقصى للعنوان ١٤٠ حرفاً."),
   description: z.string().trim().min(4, "أدخل وصف الإعلان أو الخدمة.").max(400, "الحد الأقصى للوصف ٤٠٠ حرف."),
@@ -123,8 +126,9 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   if (!record) return { state: "default", banner: { ...DEFAULT_HOME_BANNER } };
   if (record.deleted === true) return { state: "deleted", banner: { ...DEFAULT_HOME_BANNER, enabled: false } };
 
-  const variant = HOME_BANNER_VARIANTS.includes(record.variant as HomeBannerVariant)
-    ? (record.variant as HomeBannerVariant)
+  const rawVariant = record.variant === "teal" ? "navy" : record.variant === "amber" ? "purple" : record.variant;
+  const variant = HOME_BANNER_VARIANTS.includes(rawVariant as HomeBannerVariant)
+    ? (rawVariant as HomeBannerVariant)
     : DEFAULT_HOME_BANNER.variant;
   const pickString = (key: keyof HomeBannerSettings, fallback: string) => {
     const val = record[key];
@@ -134,10 +138,16 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   const image = homeBannerImageSchema.safeParse(record.image);
   const dimensions = homeBannerDimensionsSchema.safeParse(record.dimensions);
   const fontSizes = homeBannerFontSizesSchema.safeParse(record.fontSizes);
+  const customColor = homeBannerCustomColorSchema.safeParse(record.customColor);
 
   const banner = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
     variant,
+    ...(customColor.success
+      ? { customColor: customColor.data }
+      : variant === "custom"
+        ? { customColor: DEFAULT_HOME_BANNER_CUSTOM_COLOR }
+        : {}),
     badgeText: pickString("badgeText", DEFAULT_HOME_BANNER.badgeText),
     title: pickString("title", DEFAULT_HOME_BANNER.title),
     description: pickString("description", DEFAULT_HOME_BANNER.description),

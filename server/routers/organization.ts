@@ -173,6 +173,7 @@ export const organizationRouter = router({
         const banner = resolveHomeBanner({
           ...settings,
           image,
+          customColor: settings.customColor ?? currentBanner.customColor,
           dimensions: { ...currentBanner.dimensions, ...settings.dimensions },
           fontSizes: settings.fontSizes ?? currentBanner.fontSizes,
         });
