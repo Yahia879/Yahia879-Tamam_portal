@@ -1,16 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import DashboardLayout from "@/components/DashboardLayout";
 import { HomeBannerPreview } from "@/components/HomeBannerPreview";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -40,7 +37,6 @@ import {
   Check,
   Columns2,
   Copy,
-  Eye,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
@@ -75,12 +71,11 @@ const PREVIEW_SIZES = [
   { value: "wide", label: "لابتوب", icon: Monitor, width: 1366, height: 768 },
   { value: "mobile", label: "موبايل", icon: Smartphone, width: 390, height: 844 },
 ] as const;
-const DIMENSION_FIELDS = [
-  { key: "widthPx", label: "العرض الأقصى" },
-  { key: "minHeightPx", label: "الارتفاع الأدنى" },
-  { key: "maxHeightPx", label: "الارتفاع الأقصى" },
-  { key: "radiusPx", label: "نصف قطر الزوايا" },
-] as const;
+const BANNER_WIDTH_PRESETS = [
+  { label: "ضيّق", widthPx: 480 },
+  { label: "متوسط", widthPx: 760 },
+  { label: "عريض", widthPx: DEFAULT_HOME_BANNER_DIMENSIONS.widthPx },
+];
 const DEFAULT_IMAGE: HomeBannerImage = { url: "", alt: "", layout: "side", focus: "center" };
 
 type PendingBannerImage = {
@@ -113,16 +108,18 @@ export default function HomeBannerSettings() {
   const [imageError, setImageError] = useState("");
   const [isSaving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [previewSize, setPreviewSize] = useState<"wide" | "mobile">("wide");
+  const [previewSize, setPreviewSize] = useState<"wide" | "mobile">(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(max-width: 639px)")?.matches ? "mobile" : "wide",
+  );
   const [copiedLink, setCopiedLink] = useState(false);
   const bannerState = settings?.state ?? "default";
   const draft = editedBanner ?? (bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER);
   const dimensions = draft.dimensions ?? DEFAULT_HOME_BANNER_DIMENSIONS;
   const device = previewSize === "wide" ? PREVIEW_SIZES[0] : PREVIEW_SIZES[1];
+  const isAutomaticHeight = dimensions.minHeightPx === 0 && !dimensions.maxHeightPx;
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
   const canSave = Boolean(settings) && canEdit;
-  const canPreview = !isLoading && Boolean(settings) && (bannerState !== "deleted" || canSave);
   const canDeleteBanner = canDelete && Boolean(settings) && bannerState !== "deleted";
 
   useEffect(() => () => {
@@ -204,6 +201,25 @@ export default function HomeBannerSettings() {
     }
   };
 
+  function renderDimensionInput(key: keyof typeof dimensions) {
+    const value = dimensions[key] ?? DEFAULT_HOME_BANNER_DIMENSIONS[key] ?? 0;
+    return (
+      <Input
+        id={`preview-banner-${key}`}
+        type="number"
+        step="any"
+        dir="ltr"
+        className="h-9 rounded-xl text-end tabular-nums"
+        disabled={!canChangeDraft}
+        aria-invalid={!homeBannerDimensionsSchema.shape[key].safeParse(value).success}
+        value={Number.isFinite(value) ? value : ""}
+        onChange={event => editBanner({
+          dimensions: { ...dimensions, [key]: event.currentTarget.valueAsNumber },
+        })}
+      />
+    );
+  }
+
   const handleSave = async () => {
     if (!canChangeDraft || isLoading) return;
     const parsed = homeBannerSettingsSchema.safeParse(draft);
@@ -235,45 +251,31 @@ export default function HomeBannerSettings() {
 
   if (!canView) {
     return (
-      <DashboardLayout tabletNavigation>
-        <div dir="rtl" className="mx-auto max-w-2xl p-6">
+      <main dir="rtl" className="mx-auto max-w-2xl p-6">
           <Card className="border-destructive/30 bg-destructive/5">
             <CardContent className="flex items-center gap-3 p-6 text-destructive">
               <AlertCircle className="size-5 shrink-0" />
               <p className="text-sm font-medium">ليس لديك صلاحية الوصول إلى إعدادات بانر الصفحة الرئيسية.</p>
             </CardContent>
           </Card>
-        </div>
-      </DashboardLayout>
+      </main>
     );
   }
 
   return (
-    <DashboardLayout tabletNavigation>
-      <div dir="rtl" className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <main dir="rtl" className="min-h-dvh bg-muted/30">
+      <header className="sticky top-0 z-10 border-b bg-background">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/settings">
-              <Button variant="outline" size="icon" type="button" className="size-10 rounded-xl cursor-pointer" aria-label="العودة للإعدادات">
+            <Button asChild variant="outline" size="icon" className="shrink-0 rounded-xl">
+              <Link href="/settings" aria-label="العودة للإعدادات">
                 <ArrowRight className="size-5" />
-              </Button>
-            </Link>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-extrabold text-foreground">بانر الصفحة الرئيسية</h1>
-                <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary">
-                  <Megaphone className="ml-1 size-3" />
-                  إعلان ورابط مباشر
-                </Badge>
-              </div>
-              <p className="mt-0.5 text-xs sm:text-sm text-muted-foreground">
-                خصّص صورة الإعلان ونصّه والرابط الذي يفتح عند الضغط على الزر.
-              </p>
-            </div>
+              </Link>
+            </Button>
+            <h1 className="text-base font-bold sm:text-xl">محرر بانر الصفحة الرئيسية</h1>
           </div>
 
-          {(canPreview || canSave || canDeleteBanner) && (
+          {(canSave || canDeleteBanner) && (
             <div className="flex flex-wrap items-center gap-2">
               {canDeleteBanner && (
                 <Button
@@ -286,114 +288,6 @@ export default function HomeBannerSettings() {
                   <Trash2 className="size-4" />
                   حذف البانر
                 </Button>
-              )}
-              {canPreview && (
-                <Dialog>
-                  <DialogTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={!draft.enabled}
-                      className="text-xs font-bold gap-2 h-10 px-4 rounded-xl shadow-2xs hover:bg-muted/80 cursor-pointer"
-                    >
-                      <Eye className="size-4 text-primary" />
-                      <span>معاينة حية</span>
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent
-                    showCloseButton={false}
-                    aria-describedby={undefined}
-                    dir="rtl"
-                    className="fixed inset-0 top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-slate-100 p-0 text-right shadow-none sm:max-w-none dark:bg-zinc-950"
-                  >
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/80 bg-card p-3.5 shadow-xs sm:p-4">
-                      <div className="flex items-center gap-2">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                          <Megaphone className="size-5" aria-hidden="true" />
-                        </span>
-                        <DialogTitle className="text-sm font-bold sm:text-base">معاينة حية للصفحة الرئيسية</DialogTitle>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex rounded-xl border bg-background p-0.5" role="group" aria-label="حجم المعاينة">
-                          {PREVIEW_SIZES.map(({ value, label, icon: Icon }) => (
-                            <Button
-                              key={value}
-                              type="button"
-                              size="sm"
-                              variant={previewSize === value ? "secondary" : "ghost"}
-                              aria-pressed={previewSize === value}
-                              onClick={() => setPreviewSize(value)}
-                              className="gap-1.5 rounded-lg"
-                            >
-                              <Icon aria-hidden="true" className="size-3.5" />
-                              {label}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="shrink-0 border-b border-border/80 bg-card px-3 py-2 sm:px-5 sm:py-3">
-                      <div className="mx-auto max-w-3xl">
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4">
-                          {DIMENSION_FIELDS.map(({ key, label }) => {
-                            const value = dimensions[key] ?? DEFAULT_HOME_BANNER_DIMENSIONS[key] ?? 0;
-                            return (
-                              <div key={key} className="min-w-0 space-y-1">
-                                <Label htmlFor={`banner-${key}`} className="text-xs sm:text-sm">{label}</Label>
-                                <Input
-                                  id={`banner-${key}`}
-                                  type="number"
-                                  step="any"
-                                  dir="ltr"
-                                  className="h-9 rounded-xl text-end tabular-nums"
-                                  disabled={!canChangeDraft}
-                                  aria-invalid={!homeBannerDimensionsSchema.shape[key].safeParse(value).success}
-                                  value={Number.isFinite(value) ? value : ""}
-                                  onChange={event => editBanner({
-                                    dimensions: { ...dimensions, [key]: event.currentTarget.valueAsNumber },
-                                  })}
-                                />
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <p className="mt-2 text-[11px] text-muted-foreground sm:text-xs">
-                          يتقلّص العرض على الشاشات الضيقة. الارتفاع الأدنى ٠ يعني تلقائيًا، والأقصى ٠ يترك الارتفاع مفتوحًا. استدارة ٠ تعني زوايا مربّعة.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
-                      <HomeBannerPreview
-                        banner={{
-                          ...draft,
-                          dimensions: {
-                            widthPx: homeBannerDimensionsSchema.shape.widthPx.safeParse(dimensions.widthPx).data
-                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.widthPx,
-                            minHeightPx: homeBannerDimensionsSchema.shape.minHeightPx.safeParse(dimensions.minHeightPx).data
-                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.minHeightPx,
-                            maxHeightPx: homeBannerDimensionsSchema.shape.maxHeightPx.safeParse(dimensions.maxHeightPx).data,
-                            radiusPx: homeBannerDimensionsSchema.shape.radiusPx.safeParse(dimensions.radiusPx).data
-                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.radiusPx,
-                          },
-                        }}
-                        imageUrl={pendingImage?.previewUrl}
-                        width={device.width}
-                        height={device.height}
-                      />
-                    </div>
-                    <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/80 bg-card p-3.5 shadow-xs sm:p-4">
-                      <p dir="ltr" className="text-xs tabular-nums text-muted-foreground">
-                        {device.width} × {device.height} px
-                      </p>
-                      <DialogClose asChild>
-                        <Button type="button" size="sm" className="rounded-xl px-5 text-xs font-bold shadow-sm">
-                          إغلاق المعاينة
-                        </Button>
-                      </DialogClose>
-                    </div>
-                  </DialogContent>
-                </Dialog>
               )}
               {canSave && (
                 <>
@@ -425,9 +319,11 @@ export default function HomeBannerSettings() {
             </div>
           )}
         </div>
+      </header>
 
+      <div className="p-3 sm:p-5">
         {!canSave && settings && bannerState !== "deleted" && (
-          <Alert className="border-amber-200 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20">
+          <Alert className="mb-4 border-amber-200 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20">
             <AlertCircle className="size-4 text-amber-600" />
             <AlertDescription className="text-xs sm:text-sm">
               تعديل محتوى البانر يتطلب صلاحية «تعديل وتخصيص بانر الصفحة الرئيسية».
@@ -458,334 +354,457 @@ export default function HomeBannerSettings() {
             </CardContent>
           </Card>
         ) : (
-          <>
-            <Card className="border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                    <ImageIcon className="size-[18px]" aria-hidden="true" />
-                  </span>
-                  <div className="space-y-1">
-                    <CardTitle className="text-base font-bold">صورة الإعلان</CardTitle>
-                    <CardDescription className="text-xs">أضف صورة اختيارية واختر كيف تظهر مع النص.</CardDescription>
-                  </div>
+          <div className="mx-auto grid max-w-[100rem] items-start gap-4 lg:grid-cols-[minmax(21rem,26rem)_minmax(0,1fr)] lg:gap-6">
+            <section aria-labelledby="banner-preview-title" className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-sm lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                <h2 id="banner-preview-title" className="text-sm font-bold">معاينة حية</h2>
+                <div className="flex rounded-xl border bg-background p-0.5" role="group" aria-label="حجم المعاينة">
+                  {PREVIEW_SIZES.map(({ value, label, icon: Icon }) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      size="sm"
+                      variant={previewSize === value ? "secondary" : "ghost"}
+                      aria-pressed={previewSize === value}
+                      onClick={() => setPreviewSize(value)}
+                      className="gap-1.5 rounded-lg"
+                    >
+                      <Icon aria-hidden="true" className="size-3.5" />
+                      {label}
+                    </Button>
+                  ))}
                 </div>
-              </CardHeader>
-              <CardContent className="grid gap-5 p-5 lg:grid-cols-2">
-                <div className="min-w-0 space-y-2">
-                  <div
-                    className="relative grid min-h-40 place-items-center overflow-hidden rounded-2xl border border-dashed border-primary/30 bg-muted/30 p-4 text-center focus-within:ring-2 focus-within:ring-primary/50"
-                    onDragOver={event => {
-                      event.preventDefault();
-                      if (!canChangeDraft) return;
-                      event.dataTransfer.dropEffect = "copy";
+              </div>
+              <div className="bg-muted/50 p-3 sm:p-5">
+                <div className="mx-auto" style={{ maxWidth: `calc(max(220px, 100dvh - 13rem) * ${device.width / device.height})` }}>
+                  <HomeBannerPreview
+                    banner={{
+                      ...draft,
+                      dimensions: {
+                        widthPx: homeBannerDimensionsSchema.shape.widthPx.safeParse(dimensions.widthPx).data
+                          ?? DEFAULT_HOME_BANNER_DIMENSIONS.widthPx,
+                        minHeightPx: homeBannerDimensionsSchema.shape.minHeightPx.safeParse(dimensions.minHeightPx).data
+                          ?? DEFAULT_HOME_BANNER_DIMENSIONS.minHeightPx,
+                        maxHeightPx: homeBannerDimensionsSchema.shape.maxHeightPx.safeParse(dimensions.maxHeightPx).data,
+                        radiusPx: homeBannerDimensionsSchema.shape.radiusPx.safeParse(dimensions.radiusPx).data
+                          ?? DEFAULT_HOME_BANNER_DIMENSIONS.radiusPx,
+                      },
                     }}
-                    onDrop={event => {
-                      event.preventDefault();
-                      selectImage(event.dataTransfer.files[0]);
-                    }}
-                  >
-                    {imageSrc && image ? (
-                      <img
-                        key={imageSrc}
-                        src={imageSrc}
-                        alt=""
-                        className="absolute inset-0 size-full object-cover"
-                        style={{ objectPosition: image.focus }}
-                        onError={event => {
-                          event.currentTarget.hidden = true;
-                          if (pendingImage) {
-                            if (!image.url) editBanner({ image: null });
-                            setPendingImage(null);
-                            setImageError("تعذّر عرض الصورة. اختر ملف صورة صالحًا وحاول مرة أخرى.");
-                          }
-                        }}
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        <ImagePlus className="mx-auto size-7 text-primary" aria-hidden="true" />
-                        <p className="text-sm font-medium">{canSave ? "اسحب صورة إلى هنا أو اخترها من جهازك" : "لا توجد صورة مضافة"}</p>
-                        {canSave && (
-                          <p id="banner-image-hint" className="text-xs text-muted-foreground">
-                            <bdi dir="ltr">JPG · PNG · WebP</bdi> حتى {HOME_BANNER_IMAGE_MAX_MB.toLocaleString("ar-SA")} ميغابايت
-                          </p>
-                        )}
+                    imageUrl={pendingImage?.previewUrl}
+                    width={device.width}
+                    height={device.height}
+                    onEditText={canChangeDraft ? key => {
+                      const inputId = key === "buttonText" ? "banner-button-text" : `banner-${key}`;
+                      document.getElementById(inputId)?.focus();
+                    } : undefined}
+                  />
+                </div>
+                <p aria-live="polite" className="mt-2 text-center text-xs text-muted-foreground empty:hidden">
+                  {!draft.enabled
+                    ? "البانر مخفي في الصفحة الرئيسية."
+                    : canChangeDraft
+                      ? "اضغط على العنوان أو الوصف أو زر البانر للانتقال إلى حقل تحريره."
+                      : null}
+                </p>
+              </div>
+            </section>
+
+            <section aria-label="أدوات تحرير البانر" className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-1 [&_input]:scroll-mt-36 [&_textarea]:scroll-mt-36">
+              <Card className="gap-0 overflow-hidden rounded-2xl border-border/60 py-0 shadow-xs">
+                <CardHeader className="border-b border-border/50 px-5 pt-4 [.border-b]:pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">إعدادات المحتوى والرابط</CardTitle>
+                      <CardDescription className="text-xs">
+                        عدّل النص واللون والرابط، أو ابدأ بقالب جاهز.
+                      </CardDescription>
+                    </div>
+                    {canSave && (
+                      <div className="flex flex-wrap gap-2">
+                        {HOME_BANNER_PRESETS.map(preset => (
+                          <Button
+                            key={preset.id}
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!canChangeDraft}
+                            onClick={() => setDraft({ ...preset.data, image, dimensions })}
+                            className="gap-1.5 rounded-xl text-xs cursor-pointer"
+                          >
+                            <Sparkles className="size-3.5 text-primary" />
+                            <span>قالب: {preset.label}</span>
+                          </Button>
+                        ))}
                       </div>
                     )}
-                    {canSave && (
-                      <label
-                        htmlFor="banner-image-file"
-                        className={cn(
-                          "absolute inset-0 cursor-pointer",
-                          !canChangeDraft && "cursor-wait",
-                          imageSrc && "flex items-end justify-start bg-linear-to-t from-black/60 to-transparent p-3",
-                        )}
-                      >
-                        <span className={cn(
-                          "rounded-lg bg-background px-3 py-1.5 text-xs font-semibold text-foreground",
-                          !imageSrc && "sr-only",
-                        )}>{imageSrc ? "استبدال الصورة" : "اختيار صورة الإعلان"}</span>
-                      </label>
-                    )}
-                    {canSave && (
-                      <input
-                        id="banner-image-file"
-                        type="file"
-                        accept={HOME_BANNER_IMAGE_TYPES.join(",")}
-                        aria-describedby={!imageSrc ? "banner-image-hint" : undefined}
-                        className="sr-only"
-                        disabled={!canChangeDraft}
-                        onChange={event => {
-                          selectImage(event.currentTarget.files?.[0]);
-                          event.currentTarget.value = "";
-                        }}
-                      />
-                    )}
                   </div>
-                  {image && canSave && (
+                </CardHeader>
+
+                <CardContent className="space-y-5 p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/50 p-3">
+                    <div className="space-y-0.5">
+                      <Label htmlFor="banner-enabled" className="text-sm font-bold">تفعيل البانر في الصفحة الرئيسية</Label>
+                    </div>
+                    <Switch
+                      id="banner-enabled"
+                      checked={draft.enabled}
+                      disabled={!canChangeDraft}
+                      onCheckedChange={checked => editBanner({ enabled: checked })}
+                      className="cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-2" role="group" aria-labelledby="banner-color-label">
+                    <p id="banner-color-label" className="text-sm font-semibold">لون البانر</p>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {VARIANT_OPTIONS.filter(opt => HOME_BANNER_VARIANTS.includes(opt.value)).map(opt => {
+                        const active = draft.variant === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={!canChangeDraft}
+                            aria-pressed={active}
+                            onClick={() => editBanner({ variant: opt.value })}
+                            className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
+                              active
+                                ? "border-primary bg-primary/10 text-foreground shadow-2xs"
+                                : "border-border/60 bg-background text-muted-foreground hover:border-border"
+                            }`}
+                          >
+                            <span className={`size-3.5 rounded-full shrink-0 ${opt.swatch}`} />
+                            <span className="text-start leading-snug">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <h2 className="border-t pt-4 text-sm font-semibold">نص الإعلان</h2>
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      {pendingImage ? (
-                        <span className="min-w-0 truncate text-xs text-muted-foreground" dir="auto">{pendingImage.file.name}</span>
-                      ) : <span className="text-xs text-muted-foreground">الصورة الحالية</span>}
-                      <Button type="button" variant="ghost" size="sm" disabled={!canChangeDraft} onClick={removeImage} className="gap-1.5 text-destructive">
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                        إزالة الصورة
+                      <Label htmlFor="banner-title">العنوان الرئيسي</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">{draft.title.length} / 140</span>
+                    </div>
+                    <Input
+                      id="banner-title"
+                      disabled={!canChangeDraft}
+                      maxLength={140}
+                      value={draft.title}
+                      onChange={e => editBanner({ title: e.target.value })}
+                      placeholder="مثال: برنامج التأهيل الرمضاني للمساجد — مواسم"
+                      className="h-10 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="banner-description">الوصف</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">{draft.description.length} / 400</span>
+                    </div>
+                    <Textarea
+                      id="banner-description"
+                      disabled={!canChangeDraft}
+                      maxLength={400}
+                      rows={3}
+                      value={draft.description}
+                      onChange={e => editBanner({ description: e.target.value })}
+                      placeholder="اكتب وصفاً موجزاً وواضحاً للخدمة أو الإعلان الطارئ..."
+                      className="rounded-xl"
+                    />
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="banner-badge">نص الشارة العلوية</Label>
+                      <Input
+                        id="banner-badge"
+                        disabled={!canChangeDraft}
+                        maxLength={60}
+                        value={draft.badgeText}
+                        onChange={e => editBanner({ badgeText: e.target.value })}
+                        placeholder="مثال: التأهيل الرمضاني أو عاجل"
+                        className="h-10 rounded-xl"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="banner-button-text">نص الزر</Label>
+                      <Input
+                        id="banner-button-text"
+                        disabled={!canChangeDraft}
+                        maxLength={60}
+                        value={draft.buttonText}
+                        onChange={e => editBanner({ buttonText: e.target.value })}
+                        placeholder="مثال: التأهيل الرمضاني"
+                        className="h-10 rounded-xl"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="banner-note">ملاحظة إضافية أسفل الوصف (اختياري)</Label>
+                    <Input
+                      id="banner-note"
+                      disabled={!canChangeDraft}
+                      maxLength={160}
+                      value={draft.secondaryNote}
+                      onChange={e => editBanner({ secondaryNote: e.target.value })}
+                      placeholder="مثال: متاح التقديم المباشر عبر الرابط المخصص"
+                      className="h-10 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="space-y-2.5 border-t pt-4">
+                    <Label htmlFor="banner-url" className="text-sm font-bold">
+                      الرابط المباشر عند الضغط على الزر
+                    </Label>
+                    <div className="flex flex-col items-start gap-2">
+                      <Input
+                        id="banner-url"
+                        dir="ltr"
+                        disabled={!canChangeDraft}
+                        maxLength={500}
+                        value={draft.buttonUrl}
+                        onChange={e => editBanner({ buttonUrl: e.target.value })}
+                        placeholder="/requester/mawasim"
+                        className="h-10 min-w-0 rounded-xl font-mono text-left"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!directShareUrl}
+                        onClick={handleCopyDirectLink}
+                        size="sm"
+                        className="gap-1.5 rounded-lg"
+                      >
+                        {copiedLink ? <Check className="size-4 text-emerald-600" /> : <Copy className="size-4" />}
+                        <span>{copiedLink ? "تم النسخ" : "نسخ الرابط المباشر"}</span>
                       </Button>
                     </div>
-                  )}
-                  {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
-                </div>
 
-                {image && (
-                  <div className="space-y-2" role="group" aria-label="طريقة عرض الصورة">
-                    <p className="text-sm font-semibold">طريقة العرض</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {IMAGE_LAYOUT_OPTIONS.map(({ value, label, description, icon: Icon }) => (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={image.layout === value}
-                          disabled={!canChangeDraft}
-                          onClick={() => editBanner({ image: { ...image, layout: value } })}
+                    {directShareUrl && (
+                      <p className="text-xs text-muted-foreground break-all">
+                        الرابط الكامل للمشاركة: <span dir="ltr" className="font-mono font-semibold text-foreground">{directShareUrl}</span>
+                      </p>
+                    )}
+
+                    {canSave && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-xs text-muted-foreground">روابط سريعة:</span>
+                        {QUICK_LINKS.map(item => (
+                          <Button
+                            key={item.url}
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={!canChangeDraft}
+                            onClick={() => editBanner({ buttonUrl: item.url })}
+                            className="h-7 rounded-lg px-2.5 text-xs text-primary hover:bg-primary/10 cursor-pointer"
+                          >
+                            {item.label}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 overflow-hidden rounded-2xl border-border/60 py-0 shadow-xs">
+                <CardHeader className="border-b border-border/50 px-5 pt-4 [.border-b]:pb-4">
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <ImageIcon className="size-[18px]" aria-hidden="true" />
+                    </span>
+                    <div className="space-y-1">
+                      <CardTitle className="text-base font-bold">صورة الإعلان</CardTitle>
+                      <CardDescription className="text-xs">أضف صورة اختيارية واختر كيف تظهر مع النص.</CardDescription>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4 p-4">
+                  <div className="min-w-0 space-y-2">
+                    <div
+                      className="relative grid min-h-40 place-items-center overflow-hidden rounded-2xl border border-dashed border-primary/30 bg-muted/30 p-4 text-center focus-within:ring-2 focus-within:ring-primary/50"
+                      onDragOver={event => {
+                        event.preventDefault();
+                        if (!canChangeDraft) return;
+                        event.dataTransfer.dropEffect = "copy";
+                      }}
+                      onDrop={event => {
+                        event.preventDefault();
+                        selectImage(event.dataTransfer.files[0]);
+                      }}
+                    >
+                      {imageSrc && image ? (
+                        <img
+                          key={imageSrc}
+                          src={imageSrc}
+                          alt=""
+                          className="absolute inset-0 size-full object-cover"
+                          style={{ objectPosition: image.focus }}
+                          onError={event => {
+                            event.currentTarget.hidden = true;
+                            if (pendingImage) {
+                              if (!image.url) editBanner({ image: null });
+                              setPendingImage(null);
+                              setImageError("تعذّر عرض الصورة. اختر ملف صورة صالحًا وحاول مرة أخرى.");
+                            }
+                          }}
+                        />
+                      ) : (
+                        <div className="space-y-2">
+                          <ImagePlus className="mx-auto size-7 text-primary" aria-hidden="true" />
+                          <p className="text-sm font-medium">{canSave ? "اسحب صورة إلى هنا أو اخترها من جهازك" : "لا توجد صورة مضافة"}</p>
+                          {canSave && (
+                            <p id="banner-image-hint" className="text-xs text-muted-foreground">
+                              <bdi dir="ltr">JPG · PNG · WebP</bdi> حتى {HOME_BANNER_IMAGE_MAX_MB.toLocaleString("ar-SA")} ميغابايت
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {canSave && (
+                        <label
+                          htmlFor="banner-image-file"
                           className={cn(
-                            "space-y-1.5 rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary",
-                            image.layout === value ? "border-primary bg-primary/10 text-foreground" : "bg-background text-muted-foreground",
+                            "absolute inset-0 cursor-pointer",
+                            !canChangeDraft && "cursor-wait",
+                            imageSrc && "flex items-end justify-start bg-linear-to-t from-black/60 to-transparent p-3",
                           )}
                         >
-                          <Icon className="size-4 text-primary" aria-hidden="true" />
-                          <span className="block text-sm font-semibold">{label}</span>
-                          <span className="block text-xs">{description}</span>
-                        </button>
-                      ))}
+                          <span className={cn(
+                            "rounded-lg bg-background px-3 py-1.5 text-xs font-semibold text-foreground",
+                            !imageSrc && "sr-only",
+                          )}>{imageSrc ? "استبدال الصورة" : "اختيار صورة الإعلان"}</span>
+                        </label>
+                      )}
+                      {canSave && (
+                        <input
+                          id="banner-image-file"
+                          type="file"
+                          accept={HOME_BANNER_IMAGE_TYPES.join(",")}
+                          aria-describedby={!imageSrc ? "banner-image-hint" : undefined}
+                          className="sr-only"
+                          disabled={!canChangeDraft}
+                          onChange={event => {
+                            selectImage(event.currentTarget.files?.[0]);
+                            event.currentTarget.value = "";
+                          }}
+                        />
+                      )}
                     </div>
+                    {image && canSave && (
+                      <div className="flex items-center justify-between gap-2">
+                        {pendingImage ? (
+                          <span className="min-w-0 truncate text-xs text-muted-foreground" dir="auto">{pendingImage.file.name}</span>
+                        ) : <span className="text-xs text-muted-foreground">الصورة الحالية</span>}
+                        <Button type="button" variant="ghost" size="sm" disabled={!canChangeDraft} onClick={removeImage} className="gap-1.5 text-destructive">
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                          إزالة الصورة
+                        </Button>
+                      </div>
+                    )}
+                    {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
                   </div>
-                )}
-              </CardContent>
-            </Card>
 
-            {/* Customization Form */}
-            <Card className="border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <CardTitle className="text-base font-bold">إعدادات المحتوى والرابط</CardTitle>
-                    <CardDescription className="text-xs">
-                      يمكنك تخصيص النصوص واللون والرابط يدوياً أو استخدام أحد القوالب الجاهزة
-                    </CardDescription>
-                  </div>
-                  {canSave && (
-                    <div className="flex flex-wrap gap-2">
-                      {HOME_BANNER_PRESETS.map(preset => (
+                  {image && (
+                    <div className="space-y-2" role="group" aria-label="طريقة عرض الصورة">
+                      <p className="text-sm font-semibold">طريقة العرض</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {IMAGE_LAYOUT_OPTIONS.map(({ value, label, description, icon: Icon }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={image.layout === value}
+                            disabled={!canChangeDraft}
+                            onClick={() => editBanner({ image: { ...image, layout: value } })}
+                            className={cn(
+                              "space-y-1.5 rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary",
+                              image.layout === value ? "border-primary bg-primary/10 text-foreground" : "bg-background text-muted-foreground",
+                            )}
+                          >
+                            <Icon className="size-4 text-primary" aria-hidden="true" />
+                            <span className="block text-sm font-semibold">{label}</span>
+                            <span className="block text-xs">{description}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 overflow-hidden rounded-2xl border-border/60 py-0 shadow-xs">
+                <CardHeader className="border-b border-border/50 px-5 pt-4 [.border-b]:pb-4">
+                  <CardTitle className="text-base font-bold">أبعاد البانر</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4 p-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="preview-banner-widthPx">العرض الأقصى (بكسل)</Label>
+                    <div className="flex flex-wrap gap-1">
+                      {BANNER_WIDTH_PRESETS.map(({ label, widthPx }) => (
                         <Button
-                          key={preset.id}
+                          key={widthPx}
                           type="button"
                           size="sm"
-                          variant="outline"
+                          variant={dimensions.widthPx === widthPx ? "secondary" : "outline"}
+                          aria-pressed={dimensions.widthPx === widthPx}
                           disabled={!canChangeDraft}
-                          onClick={() => setDraft({ ...preset.data, image, dimensions })}
-                          className="gap-1.5 rounded-xl text-xs cursor-pointer"
+                          onClick={() => editBanner({ dimensions: { ...dimensions, widthPx } })}
                         >
-                          <Sparkles className="size-3.5 text-primary" />
-                          <span>قالب: {preset.label}</span>
+                          {label}
                         </Button>
                       ))}
                     </div>
-                  )}
-                </div>
-              </CardHeader>
-
-              <CardContent className="space-y-5 p-5">
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="banner-enabled" className="text-sm font-bold">تفعيل البانر في الصفحة الرئيسية</Label>
-                    <p className="text-xs text-muted-foreground">إظهار البطاقة البارزة لجميع زوار الموقع</p>
+                    {renderDimensionInput("widthPx")}
                   </div>
-                  <Switch
-                    id="banner-enabled"
-                    checked={draft.enabled}
-                    disabled={!canChangeDraft}
-                    onCheckedChange={checked => editBanner({ enabled: checked })}
-                    className="cursor-pointer"
-                  />
-                </div>
-
-                {/* Variant Picker */}
-                <div className="space-y-2">
-                  <Label className="text-sm font-bold">نمط ولون البانر</Label>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    {VARIANT_OPTIONS.filter(opt => HOME_BANNER_VARIANTS.includes(opt.value)).map(opt => {
-                      const active = draft.variant === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          disabled={!canChangeDraft}
-                          aria-pressed={active}
-                          onClick={() => editBanner({ variant: opt.value })}
-                          className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
-                            active
-                              ? "border-primary bg-primary/10 text-foreground shadow-2xs"
-                              : "border-border/60 bg-background text-muted-foreground hover:border-border"
-                          }`}
-                        >
-                          <span className={`size-3.5 rounded-full shrink-0 ${opt.swatch}`} />
-                          <span className="truncate">{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Text Fields */}
-                <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="banner-badge">نص الشارة العلوية</Label>
-                    <Input
-                      id="banner-badge"
-                      disabled={!canChangeDraft}
-                      maxLength={60}
-                      value={draft.badgeText}
-                      onChange={e => editBanner({ badgeText: e.target.value })}
-                      placeholder="مثال: التأهيل الرمضاني أو عاجل"
-                      className="h-10 rounded-xl"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="banner-button-text">نص الزر</Label>
-                    <Input
-                      id="banner-button-text"
-                      disabled={!canChangeDraft}
-                      maxLength={60}
-                      value={draft.buttonText}
-                      onChange={e => editBanner({ buttonText: e.target.value })}
-                      placeholder="مثال: التأهيل الرمضاني"
-                      className="h-10 rounded-xl"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="banner-title">العنوان الرئيسي</Label>
-                    <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">{draft.title.length} / 140</span>
-                  </div>
-                  <Input
-                    id="banner-title"
-                    disabled={!canChangeDraft}
-                    maxLength={140}
-                    value={draft.title}
-                    onChange={e => editBanner({ title: e.target.value })}
-                    placeholder="مثال: برنامج التأهيل الرمضاني للمساجد — مواسم"
-                    className="h-10 rounded-xl"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="banner-description">الوصف</Label>
-                    <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">{draft.description.length} / 400</span>
-                  </div>
-                  <Textarea
-                    id="banner-description"
-                    disabled={!canChangeDraft}
-                    maxLength={400}
-                    rows={3}
-                    value={draft.description}
-                    onChange={e => editBanner({ description: e.target.value })}
-                    placeholder="اكتب وصفاً موجزاً وواضحاً للخدمة أو الإعلان الطارئ..."
-                    className="rounded-xl"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="banner-note">ملاحظة إضافية أسفل الوصف (اختياري)</Label>
-                  <Input
-                    id="banner-note"
-                    disabled={!canChangeDraft}
-                    maxLength={160}
-                    value={draft.secondaryNote}
-                    onChange={e => editBanner({ secondaryNote: e.target.value })}
-                    placeholder="مثال: متاح التقديم المباشر عبر الرابط المخصص"
-                    className="h-10 rounded-xl"
-                  />
-                </div>
-
-                {/* Direct URL + Quick Links + Copy */}
-                <div className="space-y-2.5 rounded-2xl border border-border/60 bg-muted/15 p-4">
-                  <Label htmlFor="banner-url" className="text-sm font-bold">
-                    الرابط المباشر عند الضغط على الزر
-                  </Label>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <Input
-                      id="banner-url"
-                      dir="ltr"
-                      disabled={!canChangeDraft}
-                      maxLength={500}
-                      value={draft.buttonUrl}
-                      onChange={e => editBanner({ buttonUrl: e.target.value })}
-                      placeholder="/requester/mawasim"
-                      className="h-10 rounded-xl font-mono text-left"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleCopyDirectLink}
-                      className="h-10 gap-1.5 rounded-xl shrink-0 cursor-pointer"
-                    >
-                      {copiedLink ? <Check className="size-4 text-emerald-600" /> : <Copy className="size-4" />}
-                      <span>{copiedLink ? "تم النسخ" : "نسخ الرابط المباشر"}</span>
-                    </Button>
-                  </div>
-
-                  {directShareUrl && (
-                    <p className="text-xs text-muted-foreground break-all">
-                      الرابط الكامل للمشاركة: <span dir="ltr" className="font-mono font-semibold text-foreground">{directShareUrl}</span>
-                    </p>
-                  )}
-
-                  {canSave && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span className="text-xs text-muted-foreground">روابط سريعة:</span>
-                      {QUICK_LINKS.map(item => (
-                        <Button
-                          key={item.url}
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={!canChangeDraft}
-                          onClick={() => editBanner({ buttonUrl: item.url })}
-                          className="h-7 rounded-lg px-2.5 text-xs text-primary hover:bg-primary/10 cursor-pointer"
-                        >
-                          {item.label}
-                        </Button>
-                      ))}
+                    <Label htmlFor="preview-banner-minHeightPx">الارتفاع (بكسل)</Label>
+                    <div className="flex gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isAutomaticHeight ? "secondary" : "outline"}
+                        aria-pressed={isAutomaticHeight}
+                        disabled={!canChangeDraft}
+                        onClick={() => editBanner({ dimensions: { ...dimensions, minHeightPx: 0, maxHeightPx: 0 } })}
+                      >
+                        تلقائي
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={!isAutomaticHeight ? "secondary" : "outline"}
+                        aria-pressed={!isAutomaticHeight}
+                        disabled={!canChangeDraft}
+                        onClick={() => {
+                          if (isAutomaticHeight) editBanner({ dimensions: { ...dimensions, minHeightPx: 240 } });
+                          document.getElementById("preview-banner-minHeightPx")?.focus();
+                        }}
+                      >
+                        مخصّص
+                      </Button>
                     </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </>
+                    {renderDimensionInput("minHeightPx")}
+                    <p className="text-xs text-muted-foreground">هذا هو الارتفاع الأدنى. يتمدّد البانر حسب المحتوى.</p>
+                  </div>
+                  <details className="space-y-3 rounded-xl border p-3">
+                    <summary className="cursor-pointer text-sm font-medium">قياسات متقدمة</summary>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="preview-banner-maxHeightPx">الارتفاع الأقصى (بكسل)</Label>
+                      {renderDimensionInput("maxHeightPx")}
+                      <p className="text-xs text-muted-foreground">٠ يترك الارتفاع حسب المحتوى.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="preview-banner-radiusPx">نصف قطر الزوايا (بكسل)</Label>
+                      {renderDimensionInput("radiusPx")}
+                    </div>
+                  </details>
+                </CardContent>
+              </Card>
+            </section>
+          </div>
         )}
 
         <AlertDialog open={deleteOpen && canDeleteBanner} onOpenChange={open => {
@@ -812,6 +831,6 @@ export default function HomeBannerSettings() {
           </AlertDialogContent>
         </AlertDialog>
       </div>
-    </DashboardLayout>
+    </main>
   );
 }

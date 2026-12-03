@@ -9,6 +9,8 @@ import {
   type HomeBannerVariant,
 } from "@shared/homeBanner";
 
+export type HomeBannerTextField = "title" | "description" | "buttonText";
+
 const VARIANT_STYLES: Record<
   HomeBannerVariant,
   {
@@ -63,11 +65,13 @@ export function HomeAnnouncementBanner({
   className,
   preview = false,
   imagePreviewUrl,
+  onEditText,
 }: {
   banner: HomeBannerSettings;
   className?: string;
   preview?: boolean;
   imagePreviewUrl?: string;
+  onEditText?: (field: HomeBannerTextField) => void;
 }) {
   if (!banner.enabled) return null;
   const { widthPx, minHeightPx, maxHeightPx, radiusPx } =
@@ -98,7 +102,7 @@ export function HomeAnnouncementBanner({
     "h-auto min-h-11 w-full @sm:w-fit max-w-full whitespace-normal rounded-xl px-5 py-2.5 text-center font-extrabold shadow-md",
     style.button,
     isCover && "ring-1 ring-white/35 focus-visible:ring-white",
-    !preview && "cursor-pointer",
+    (!preview || onEditText) && "cursor-pointer",
   );
   const ctaContent = (
     <>
@@ -157,13 +161,21 @@ export function HomeAnnouncementBanner({
                 imageSrc && "text-2xl @lg:text-3xl",
                 isCover && "text-white",
               )}>
-                {banner.title}
+                {onEditText ? (
+                  <button type="button" className="cursor-pointer text-start hover:underline" onClick={() => onEditText("title")}>
+                    {banner.title}
+                  </button>
+                ) : banner.title}
               </h2>
               <p className={cn(
                 "text-sm leading-relaxed whitespace-pre-line wrap-anywhere text-muted-foreground",
                 isCover && "text-slate-100 @lg:text-base",
               )}>
-                {banner.description}
+                {onEditText ? (
+                  <button type="button" className="cursor-pointer whitespace-pre-line text-start hover:underline" onClick={() => onEditText("description")}>
+                    {banner.description}
+                  </button>
+                ) : banner.description}
               </p>
               {banner.secondaryNote && (
                 <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")}>
@@ -174,7 +186,9 @@ export function HomeAnnouncementBanner({
           </div>
 
           <div className="w-full shrink-0 @sm:w-auto @2xl:max-w-60">
-            {preview ? (
+            {onEditText ? (
+              <button type="button" className={ctaClass} onClick={() => onEditText("buttonText")}>{ctaContent}</button>
+            ) : preview ? (
               <span className={ctaClass}>{ctaContent}</span>
             ) : isExternal ? (
               <a href={banner.buttonUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{ctaContent}</a>

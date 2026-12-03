@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import {
 import { getUserHomeRoute } from "@/lib/routePermissions";
 import { trpc } from "@/lib/trpc";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
-import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
+import { HomeAnnouncementBanner, type HomeBannerTextField } from "@/components/HomeAnnouncementBanner";
 import { resolveHomeBanner, type HomeBannerSettings } from "@shared/homeBanner";
 
 export default function LandingPage() {
@@ -40,7 +40,7 @@ export default function LandingPage() {
 export function LandingPageContent({
   preview,
 }: {
-  preview?: { banner: HomeBannerSettings; imageUrl?: string; viewport: Window };
+  preview?: { banner: HomeBannerSettings; imageUrl?: string; viewport: Window; onEditText?: (field: HomeBannerTextField) => void };
 }) {
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
   const homeBanner = preview?.banner ?? resolveHomeBanner(orgSettings?.homeBanner);
@@ -49,6 +49,16 @@ export function LandingPageContent({
   const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
   const [isScrolled, setIsScrolled] = useState(false);
   const previewViewport = preview?.viewport;
+  const bannerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!previewViewport || !showHomeBanner) return;
+    const frame = previewViewport.requestAnimationFrame(() => {
+      const banner = bannerRef.current;
+      if (banner) previewViewport.scrollTo(0, banner.getBoundingClientRect().top + previewViewport.scrollY - 80);
+    });
+    return () => previewViewport.cancelAnimationFrame(frame);
+  }, [previewViewport, showHomeBanner]);
 
   useEffect(() => {
     const viewport = previewViewport ?? window;
@@ -59,10 +69,10 @@ export function LandingPageContent({
   }, [previewViewport]);
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-background overflow-x-hidden" dir="rtl" inert={Boolean(preview) || undefined}>
+    <div className="min-h-[100dvh] flex flex-col bg-background overflow-x-hidden" dir="rtl">
 
       {/* ═══════════════ الهيدر ═══════════════ */}
-      <header 
+      <header inert={Boolean(preview) || undefined}
         className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
           isScrolled 
             ? "bg-background/95 backdrop-blur border-b border-border shadow-sm py-2" 
@@ -145,7 +155,7 @@ export function LandingPageContent({
       </header>
 
       {/* ═══════════════ قسم الهيرو ═══════════════ */}
-      <section
+      <section inert={Boolean(preview) || undefined}
         className="relative overflow-hidden"
         style={{ background: 'linear-gradient(135deg, #0d9488 0%, #0f766e 40%, #1e40af 100%)' }}
       >
@@ -211,18 +221,19 @@ export function LandingPageContent({
       </section>
 
       {showHomeBanner && (
-        <aside aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
+        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
           <HomeAnnouncementBanner
             banner={homeBanner}
             className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"
             preview={Boolean(preview)}
             imagePreviewUrl={preview?.imageUrl}
+            onEditText={preview?.onEditText}
           />
         </aside>
       )}
 
       {/* ═══════════════ دعوة للعمل ═══════════════ */}
-      <section className="py-10 sm:py-12 md:py-16 bg-background">
+      <section inert={Boolean(preview) || undefined} className="py-10 sm:py-12 md:py-16 bg-background">
         <div className="container mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 max-w-4xl mx-auto">
             {/* بطاقة المستفيد */}
@@ -275,7 +286,7 @@ export function LandingPageContent({
       </section>
 
       {/* ═══════════════ الفوتر ═══════════════ */}
-      <footer className="border-t border-border bg-card mt-auto">
+      <footer inert={Boolean(preview) || undefined} className="border-t border-border bg-card mt-auto">
         <div className="container mx-auto px-4 sm:px-6 py-6 sm:py-8">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-center sm:text-right">
             <div className="flex items-center gap-2.5 sm:gap-3">

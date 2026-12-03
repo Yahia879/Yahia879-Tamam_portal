@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTheme } from "@/contexts/ThemeContext";
+import type { HomeBannerTextField } from "@/components/HomeAnnouncementBanner";
 import { LandingPageContent } from "@/pages/LandingPage";
 import type { HomeBannerSettings } from "@shared/homeBanner";
 
 const PREVIEW_DOCUMENT = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body></body></html>';
 
-export function HomeBannerPreview({ banner, imageUrl, width, height }: {
+export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText }: {
   banner: HomeBannerSettings;
   imageUrl?: string;
   width: number;
   height: number;
+  onEditText?: (field: HomeBannerTextField) => void;
 }) {
   const { theme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -35,9 +37,12 @@ export function HomeBannerPreview({ banner, imageUrl, width, height }: {
     const { contentDocument, contentWindow } = event.currentTarget;
     if (!contentDocument || !contentWindow) return;
     // Keep the landing page's CSS while giving it an independent viewport.
-    for (const stylesheet of document.head.querySelectorAll("style, link[rel='stylesheet']")) {
+    document.head.querySelectorAll("style, link[rel='stylesheet']").forEach(stylesheet => {
       contentDocument.head.append(contentDocument.importNode(stylesheet, true));
-    }
+    });
+    const scrollbarStyle = contentDocument.createElement("style");
+    scrollbarStyle.textContent = "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }";
+    contentDocument.head.append(scrollbarStyle);
     const root = contentDocument.documentElement;
     root.className = document.documentElement.className;
     root.style.cssText = document.documentElement.style.cssText;
@@ -59,7 +64,7 @@ export function HomeBannerPreview({ banner, imageUrl, width, height }: {
           style={{ width, height, transform: `scale(${scale})` }}
         />
         {frame && createPortal(
-          <LandingPageContent preview={{ banner, imageUrl, viewport: frame.viewport }} />,
+          <LandingPageContent preview={{ banner, imageUrl, viewport: frame.viewport, onEditText }} />,
           frame.body,
         )}
       </div>

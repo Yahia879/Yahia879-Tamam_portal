@@ -438,8 +438,8 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
     expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
     expect(editableSettings).toContain("معاينة حية");
-    expect(editableSettings).toContain('aria-haspopup="dialog" aria-expanded="false"');
-    expect(editableSettings).not.toContain("<iframe");
+    expect(editableSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
+    expect(editableSettings).toContain('id="preview-banner-widthPx"');
     expect(editableSettings).not.toContain('id="banner-widthPx"');
     expect(editableSettings).not.toContain('id="banner-minHeightPx"');
     expect(editableSettings).not.toContain('id="banner-maxHeightPx"');
@@ -456,7 +456,8 @@ describe("Home announcement banner, settings, and permissions", () => {
       banner: { ...DEFAULT_HOME_BANNER, enabled: false },
     };
     const disabledBannerSettings = renderToStaticMarkup(<HomeBannerSettings />);
-    expect(disabledBannerSettings).toMatch(/<button(?=[^>]*data-slot="dialog-trigger")(?=[^>]*disabled="")[^>]*>/);
+    expect(disabledBannerSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
+    expect(disabledBannerSettings).toContain("البانر مخفي في الصفحة الرئيسية.");
   });
 
   it("publishes an uploaded banner image with the layout, focus, and text in the same update", async () => {
