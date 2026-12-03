@@ -164,12 +164,17 @@ export const organizationRouter = router({
       const saved = await db.transaction(async tx => {
         const [existing] = await tx.select(homeBannerColumns).from(organizationSettings)
           .orderBy(organizationSettings.id).limit(1).for("update");
-        let image = settings.image === undefined ? resolveHomeBanner(existing?.homeBanner).image : settings.image;
+        const currentBanner = resolveHomeBanner(existing?.homeBanner);
+        let image = settings.image === undefined ? currentBanner.image : settings.image;
         if (uploadedUrl) {
           if (!image) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت إعدادات الصورة. أعد فتح الصفحة وحاول مرة أخرى." });
           image = { ...image, url: uploadedUrl };
         }
-        const banner = resolveHomeBanner({ ...settings, image });
+        const banner = resolveHomeBanner({
+          ...settings,
+          image,
+          dimensions: { ...currentBanner.dimensions, ...settings.dimensions },
+        });
         if (existing) {
           await tx.update(organizationSettings).set({ homeBanner: banner, updatedBy: ctx.user.id })
             .where(eq(organizationSettings.id, existing.id));

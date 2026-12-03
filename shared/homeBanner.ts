@@ -15,6 +15,19 @@ export const homeBannerImageSchema = z.object({
 });
 export type HomeBannerImage = z.infer<typeof homeBannerImageSchema>;
 
+export const homeBannerDimensionsSchema = z.object({
+  widthPx: z.number().finite().nonnegative(),
+  minHeightPx: z.number().finite().nonnegative(),
+  maxHeightPx: z.number().finite().nonnegative().optional(),
+  radiusPx: z.number().finite().nonnegative(),
+});
+export const DEFAULT_HOME_BANNER_DIMENSIONS: z.infer<typeof homeBannerDimensionsSchema> = {
+  widthPx: 1024,
+  minHeightPx: 0,
+  maxHeightPx: 0,
+  radiusPx: 24,
+};
+
 export function isValidHomeBannerUrl(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
@@ -41,6 +54,7 @@ export const homeBannerSettingsSchema = z.object({
     .refine(isValidHomeBannerUrl, "أدخل رابطاً داخلياً يبدأ بـ / أو رابطاً خارجياً يبدأ بـ https:// أو http://."),
   secondaryNote: z.string().trim().max(160, "الحد الأقصى للملاحظة ١٦٠ حرفاً.").default(""),
   image: homeBannerImageSchema.nullable().optional(),
+  dimensions: homeBannerDimensionsSchema.optional(),
 });
 
 export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
@@ -58,6 +72,7 @@ export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   buttonUrl: "/requester/mawasim",
   secondaryNote: "متاح التقديم المباشر عبر الرابط المخصص لبوابة برنامج مواسم",
   image: null,
+  dimensions: DEFAULT_HOME_BANNER_DIMENSIONS,
 };
 
 export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeBannerSettings }> = [
@@ -110,6 +125,7 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   };
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
   const image = homeBannerImageSchema.safeParse(record.image);
+  const dimensions = homeBannerDimensionsSchema.safeParse(record.dimensions);
 
   const banner = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
@@ -122,6 +138,7 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
     secondaryNote:
       typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
     image: image.success && image.data.url ? image.data : null,
+    dimensions: dimensions.success ? dimensions.data : DEFAULT_HOME_BANNER_DIMENSIONS,
   };
   return { state: "configured", banner };
 }

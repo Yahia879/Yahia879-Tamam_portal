@@ -13,32 +13,11 @@ import { getUserHomeRoute } from "@/lib/routePermissions";
 import { trpc } from "@/lib/trpc";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
 import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
-import { resolveHomeBanner } from "@shared/homeBanner";
+import { resolveHomeBanner, type HomeBannerSettings } from "@shared/homeBanner";
 
 export default function LandingPage() {
   const { isAuthenticated, user, loading } = useAuth();
   const [, setLocation] = useLocation();
-
-  // جلب إعدادات الهوية البصرية وبانر الصفحة الرئيسية
-  const { data: orgSettings } = trpc.organization.getSettings.useQuery();
-  const homeBanner = resolveHomeBanner(orgSettings?.homeBanner);
-  const showHomeBanner = Boolean(orgSettings && homeBanner.enabled);
-  const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
-  const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
-
-  const [isScrolled, setIsScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      if (window.scrollY > 20) {
-        setIsScrolled(true);
-      } else {
-        setIsScrolled(false);
-      }
-    };
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
 
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل عند فتح الموقع
   useEffect(() => {
@@ -55,8 +34,32 @@ export default function LandingPage() {
     );
   }
 
+  return <LandingPageContent />;
+}
+
+export function LandingPageContent({
+  preview,
+}: {
+  preview?: { banner: HomeBannerSettings; imageUrl?: string; viewport: Window };
+}) {
+  const { data: orgSettings } = trpc.organization.getSettings.useQuery();
+  const homeBanner = preview?.banner ?? resolveHomeBanner(orgSettings?.homeBanner);
+  const showHomeBanner = homeBanner.enabled && Boolean(preview || orgSettings);
+  const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
+  const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
+  const [isScrolled, setIsScrolled] = useState(false);
+  const previewViewport = preview?.viewport;
+
+  useEffect(() => {
+    const viewport = previewViewport ?? window;
+    const handleScroll = () => setIsScrolled(viewport.scrollY > 20);
+    handleScroll();
+    viewport.addEventListener("scroll", handleScroll);
+    return () => viewport.removeEventListener("scroll", handleScroll);
+  }, [previewViewport]);
+
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-background overflow-x-hidden" dir="rtl">
+    <div className="min-h-[100dvh] flex flex-col bg-background overflow-x-hidden" dir="rtl" inert={Boolean(preview) || undefined}>
 
       {/* ═══════════════ الهيدر ═══════════════ */}
       <header 
@@ -209,9 +212,12 @@ export default function LandingPage() {
 
       {showHomeBanner && (
         <aside aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
-          <div className="mx-auto max-w-5xl">
-            <HomeAnnouncementBanner banner={homeBanner} className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10" />
-          </div>
+          <HomeAnnouncementBanner
+            banner={homeBanner}
+            className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"
+            preview={Boolean(preview)}
+            imagePreviewUrl={preview?.imageUrl}
+          />
         </aside>
       )}
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import DashboardLayout from "@/components/DashboardLayout";
-import { HomeAnnouncementBanner } from "@/components/HomeAnnouncementBanner";
+import { HomeBannerPreview } from "@/components/HomeBannerPreview";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -10,6 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -19,12 +20,14 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_HOME_BANNER,
+  DEFAULT_HOME_BANNER_DIMENSIONS,
   HOME_BANNER_IMAGE_MAX_BYTES,
   HOME_BANNER_IMAGE_MAX_MB,
   HOME_BANNER_IMAGE_TYPES,
   HOME_BANNER_PERMISSION_IDS,
   HOME_BANNER_PRESETS,
   HOME_BANNER_VARIANTS,
+  homeBannerDimensionsSchema,
   homeBannerSettingsSchema,
   type HomeBannerImage,
   type HomeBannerSettings as HomeBannerConfig,
@@ -69,8 +72,14 @@ const IMAGE_LAYOUT_OPTIONS = [
   { value: "cover", label: "خلف النص", description: "صورة ممتدة والنص فوقها", icon: ImageIcon },
 ] as const;
 const PREVIEW_SIZES = [
-  { value: "wide", label: "كمبيوتر", icon: Monitor },
-  { value: "mobile", label: "جوال", icon: Smartphone },
+  { value: "wide", label: "لابتوب", icon: Monitor, width: 1366, height: 768 },
+  { value: "mobile", label: "موبايل", icon: Smartphone, width: 390, height: 844 },
+] as const;
+const DIMENSION_FIELDS = [
+  { key: "widthPx", label: "العرض الأقصى" },
+  { key: "minHeightPx", label: "الارتفاع الأدنى" },
+  { key: "maxHeightPx", label: "الارتفاع الأقصى" },
+  { key: "radiusPx", label: "نصف قطر الزوايا" },
 ] as const;
 const DEFAULT_IMAGE: HomeBannerImage = { url: "", alt: "", layout: "side", focus: "center" };
 
@@ -108,9 +117,12 @@ export default function HomeBannerSettings() {
   const [copiedLink, setCopiedLink] = useState(false);
   const bannerState = settings?.state ?? "default";
   const draft = editedBanner ?? (bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER);
+  const dimensions = draft.dimensions ?? DEFAULT_HOME_BANNER_DIMENSIONS;
+  const device = previewSize === "wide" ? PREVIEW_SIZES[0] : PREVIEW_SIZES[1];
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
   const canSave = Boolean(settings) && canEdit;
+  const canPreview = !isLoading && Boolean(settings) && (bannerState !== "deleted" || canSave);
   const canDeleteBanner = canDelete && Boolean(settings) && bannerState !== "deleted";
 
   useEffect(() => () => {
@@ -261,7 +273,7 @@ export default function HomeBannerSettings() {
             </div>
           </div>
 
-          {(canSave || canDeleteBanner) && (
+          {(canPreview || canSave || canDeleteBanner) && (
             <div className="flex flex-wrap items-center gap-2">
               {canDeleteBanner && (
                 <Button
@@ -274,6 +286,114 @@ export default function HomeBannerSettings() {
                   <Trash2 className="size-4" />
                   حذف البانر
                 </Button>
+              )}
+              {canPreview && (
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!draft.enabled}
+                      className="text-xs font-bold gap-2 h-10 px-4 rounded-xl shadow-2xs hover:bg-muted/80 cursor-pointer"
+                    >
+                      <Eye className="size-4 text-primary" />
+                      <span>معاينة حية</span>
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent
+                    showCloseButton={false}
+                    aria-describedby={undefined}
+                    dir="rtl"
+                    className="fixed inset-0 top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-slate-100 p-0 text-right shadow-none sm:max-w-none dark:bg-zinc-950"
+                  >
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/80 bg-card p-3.5 shadow-xs sm:p-4">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                          <Megaphone className="size-5" aria-hidden="true" />
+                        </span>
+                        <DialogTitle className="text-sm font-bold sm:text-base">معاينة حية للصفحة الرئيسية</DialogTitle>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex rounded-xl border bg-background p-0.5" role="group" aria-label="حجم المعاينة">
+                          {PREVIEW_SIZES.map(({ value, label, icon: Icon }) => (
+                            <Button
+                              key={value}
+                              type="button"
+                              size="sm"
+                              variant={previewSize === value ? "secondary" : "ghost"}
+                              aria-pressed={previewSize === value}
+                              onClick={() => setPreviewSize(value)}
+                              className="gap-1.5 rounded-lg"
+                            >
+                              <Icon aria-hidden="true" className="size-3.5" />
+                              {label}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 border-b border-border/80 bg-card px-3 py-2 sm:px-5 sm:py-3">
+                      <div className="mx-auto max-w-3xl">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4">
+                          {DIMENSION_FIELDS.map(({ key, label }) => {
+                            const value = dimensions[key] ?? DEFAULT_HOME_BANNER_DIMENSIONS[key] ?? 0;
+                            return (
+                              <div key={key} className="min-w-0 space-y-1">
+                                <Label htmlFor={`banner-${key}`} className="text-xs sm:text-sm">{label}</Label>
+                                <Input
+                                  id={`banner-${key}`}
+                                  type="number"
+                                  step="any"
+                                  dir="ltr"
+                                  className="h-9 rounded-xl text-end tabular-nums"
+                                  disabled={!canChangeDraft}
+                                  aria-invalid={!homeBannerDimensionsSchema.shape[key].safeParse(value).success}
+                                  value={Number.isFinite(value) ? value : ""}
+                                  onChange={event => editBanner({
+                                    dimensions: { ...dimensions, [key]: event.currentTarget.valueAsNumber },
+                                  })}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-2 text-[11px] text-muted-foreground sm:text-xs">
+                          يتقلّص العرض على الشاشات الضيقة. الارتفاع الأدنى ٠ يعني تلقائيًا، والأقصى ٠ يترك الارتفاع مفتوحًا. استدارة ٠ تعني زوايا مربّعة.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
+                      <HomeBannerPreview
+                        banner={{
+                          ...draft,
+                          dimensions: {
+                            widthPx: homeBannerDimensionsSchema.shape.widthPx.safeParse(dimensions.widthPx).data
+                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.widthPx,
+                            minHeightPx: homeBannerDimensionsSchema.shape.minHeightPx.safeParse(dimensions.minHeightPx).data
+                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.minHeightPx,
+                            maxHeightPx: homeBannerDimensionsSchema.shape.maxHeightPx.safeParse(dimensions.maxHeightPx).data,
+                            radiusPx: homeBannerDimensionsSchema.shape.radiusPx.safeParse(dimensions.radiusPx).data
+                              ?? DEFAULT_HOME_BANNER_DIMENSIONS.radiusPx,
+                          },
+                        }}
+                        imageUrl={pendingImage?.previewUrl}
+                        width={device.width}
+                        height={device.height}
+                      />
+                    </div>
+                    <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/80 bg-card p-3.5 shadow-xs sm:p-4">
+                      <p dir="ltr" className="text-xs tabular-nums text-muted-foreground">
+                        {device.width} × {device.height} px
+                      </p>
+                      <DialogClose asChild>
+                        <Button type="button" size="sm" className="rounded-xl px-5 text-xs font-bold shadow-sm">
+                          إغلاق المعاينة
+                        </Button>
+                      </DialogClose>
+                    </div>
+                  </DialogContent>
+                </Dialog>
               )}
               {canSave && (
                 <>
@@ -339,48 +459,6 @@ export default function HomeBannerSettings() {
           </Card>
         ) : (
           <>
-            {/* Live Preview */}
-            <Card className="border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Eye className="size-4 text-primary" />
-                    <CardTitle className="text-base font-bold">معاينة مباشرة للبانر</CardTitle>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!draft.enabled && <Badge variant="secondary">مخفي عن الزوار</Badge>}
-                    <div className="flex rounded-xl border bg-background p-0.5" role="group" aria-label="حجم المعاينة">
-                      {PREVIEW_SIZES.map(({ value, label, icon: Icon }) => (
-                        <Button
-                          key={value}
-                          type="button"
-                          size="sm"
-                          variant={previewSize === value ? "secondary" : "ghost"}
-                          aria-pressed={previewSize === value}
-                          onClick={() => setPreviewSize(value)}
-                          className="gap-1.5 rounded-lg"
-                        >
-                          <Icon aria-hidden="true" className="size-3.5" />
-                          {label}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="p-3 sm:p-5">
-                <div className="rounded-2xl bg-muted/40 p-3 sm:p-5">
-                  <div className={cn("mx-auto min-w-0", previewSize === "mobile" && "max-w-[24rem]")}>
-                    <HomeAnnouncementBanner
-                      banner={{ ...draft, enabled: true }}
-                      imagePreviewUrl={pendingImage?.previewUrl}
-                      preview
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
             <Card className="border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
                 <div className="flex items-start gap-3">
@@ -524,7 +602,7 @@ export default function HomeBannerSettings() {
                           size="sm"
                           variant="outline"
                           disabled={!canChangeDraft}
-                          onClick={() => setDraft({ ...preset.data, image })}
+                          onClick={() => setDraft({ ...preset.data, image, dimensions })}
                           className="gap-1.5 rounded-xl text-xs cursor-pointer"
                         >
                           <Sparkles className="size-3.5 text-primary" />

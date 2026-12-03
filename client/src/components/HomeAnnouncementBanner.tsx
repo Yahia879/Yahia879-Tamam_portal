@@ -2,7 +2,12 @@ import { Link } from "wouter";
 import { ArrowLeft, ExternalLink, Megaphone, MoonStar, Sparkles } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { HomeBannerSettings, HomeBannerVariant } from "@shared/homeBanner";
+import {
+  DEFAULT_HOME_BANNER_DIMENSIONS,
+  homeBannerDimensionsSchema,
+  type HomeBannerSettings,
+  type HomeBannerVariant,
+} from "@shared/homeBanner";
 
 const VARIANT_STYLES: Record<
   HomeBannerVariant,
@@ -65,6 +70,8 @@ export function HomeAnnouncementBanner({
   imagePreviewUrl?: string;
 }) {
   if (!banner.enabled) return null;
+  const { widthPx, minHeightPx, maxHeightPx, radiusPx } =
+    homeBannerDimensionsSchema.safeParse(banner.dimensions).data ?? DEFAULT_HOME_BANNER_DIMENSIONS;
   const style = VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
   const isExternal = /^https?:\/\//i.test(banner.buttonUrl.trim());
   const BannerIcon =
@@ -104,11 +111,17 @@ export function HomeAnnouncementBanner({
     <div
       dir="rtl"
       className={cn(
-        "@container relative isolate overflow-hidden rounded-3xl border shadow-sm",
+        "@container relative isolate mx-auto grid w-full overflow-hidden border shadow-sm",
         style.wrapper,
         imageSrc && "shadow-md",
         className,
       )}
+      style={{
+        maxWidth: widthPx,
+        minHeight: (maxHeightPx ? Math.min(minHeightPx, maxHeightPx) : minHeightPx) || undefined,
+        maxHeight: maxHeightPx || undefined,
+        borderRadius: radiusPx,
+      }}
     >
       {isCover ? (
         <>
@@ -119,11 +132,13 @@ export function HomeAnnouncementBanner({
         <div aria-hidden="true" className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)} />
       )}
 
-      <div className={cn("relative", isSide && "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
+      <div className={cn("relative", maxHeightPx && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
         <div className={cn(
-          "flex min-w-0 flex-col items-start gap-5 p-5 @lg:p-7",
+          "flex min-w-0 flex-1 flex-col items-start gap-5 p-5 @lg:p-7",
+          minHeightPx > 0 && "justify-center",
           !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
-          isCover && "min-h-64 justify-center @lg:p-8 @2xl:min-h-76 @2xl:p-10 @2xl:pe-[24%]",
+          isCover && "justify-center @lg:p-8 @2xl:p-10 @2xl:pe-[24%]",
+          isCover && !minHeightPx && "min-h-64 @2xl:min-h-76",
         )}>
           <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
             {!imageSrc && (
@@ -169,7 +184,10 @@ export function HomeAnnouncementBanner({
           </div>
         </div>
         {isSide && (
-          <div className="relative order-first aspect-2/1 min-h-36 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto @2xl:min-h-64">
+          <div className={cn(
+            "relative order-first aspect-2/1 min-h-36 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto",
+            minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-64",
+          )}>
             {bannerArt}
           </div>
         )}
