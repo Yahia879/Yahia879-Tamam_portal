@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Link } from "wouter";
 import { ArrowLeft, ExternalLink, Megaphone, MoonStar, Sparkles } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
@@ -74,13 +75,19 @@ export function HomeAnnouncementBanner({
   onEditText?: (field: HomeBannerTextField) => void;
 }) {
   if (!banner.enabled) return null;
-  const { widthPx, minHeightPx, maxHeightPx, radiusPx } =
+  const { widthPx, minHeightPx, mobileMinHeightPx, maxHeightPx, radiusPx } =
     homeBannerDimensionsSchema.safeParse(banner.dimensions).data ?? DEFAULT_HOME_BANNER_DIMENSIONS;
   const style = VARIANT_STYLES[banner.variant] ?? VARIANT_STYLES.emerald;
   const isExternal = /^https?:\/\//i.test(banner.buttonUrl.trim());
   const BannerIcon =
     banner.variant === "rose" || banner.variant === "amber" ? Megaphone : banner.variant === "emerald" ? MoonStar : Sparkles;
   const image = banner.image;
+  const fontSizes = banner.fontSizes;
+  const minimumHeight = maxHeightPx ? Math.min(minHeightPx, maxHeightPx) : minHeightPx;
+  const responsiveHeight = mobileMinHeightPx === undefined ? undefined : {
+    "--banner-mobile-height": `${mobileMinHeightPx}px`,
+    "--banner-desktop-height": `${minimumHeight}px`,
+  } as CSSProperties;
   const imageSrc = image ? (imagePreviewUrl ?? image.url) : "";
   const isCover = Boolean(imageSrc) && image?.layout === "cover";
   const isSide = Boolean(imageSrc) && image?.layout === "side";
@@ -106,7 +113,7 @@ export function HomeAnnouncementBanner({
   );
   const ctaContent = (
     <>
-      <span className="min-w-0 wrap-anywhere">{banner.buttonText}</span>
+      <span className="min-w-0 wrap-anywhere" style={{ fontSize: fontSizes?.buttonText }}>{banner.buttonText}</span>
       {isExternal ? <ExternalLink aria-hidden="true" /> : <ArrowLeft aria-hidden="true" />}
     </>
   );
@@ -114,17 +121,20 @@ export function HomeAnnouncementBanner({
   return (
     <div
       dir="rtl"
+      data-home-banner
       className={cn(
         "@container relative isolate mx-auto grid w-full overflow-hidden border shadow-sm",
         style.wrapper,
         imageSrc && "shadow-md",
+        responsiveHeight && "min-h-(--banner-mobile-height) md:min-h-(--banner-desktop-height)",
         className,
       )}
       style={{
         maxWidth: widthPx,
-        minHeight: (maxHeightPx ? Math.min(minHeightPx, maxHeightPx) : minHeightPx) || undefined,
+        minHeight: responsiveHeight ? undefined : minimumHeight || undefined,
         maxHeight: maxHeightPx || undefined,
         borderRadius: radiusPx,
+        ...responsiveHeight,
       }}
     >
       {isCover ? (
@@ -139,10 +149,13 @@ export function HomeAnnouncementBanner({
       <div className={cn("relative", maxHeightPx && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
         <div className={cn(
           "flex min-w-0 flex-1 flex-col items-start gap-5 p-5 @lg:p-7",
-          minHeightPx > 0 && "justify-center",
+          minHeightPx > 0 && (responsiveHeight ? "md:justify-center" : "justify-center"),
+          Boolean(mobileMinHeightPx) && "max-md:justify-center",
           !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
           isCover && "justify-center @lg:p-8 @2xl:p-10 @2xl:pe-[24%]",
-          isCover && !minHeightPx && "min-h-64 @2xl:min-h-76",
+          isCover && (responsiveHeight
+            ? cn(!mobileMinHeightPx && "max-md:min-h-64", !minHeightPx && "md:min-h-64 md:@2xl:min-h-76")
+            : !minHeightPx && "min-h-64 @2xl:min-h-76"),
         )}>
           <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
             {!imageSrc && (
@@ -154,13 +167,13 @@ export function HomeAnnouncementBanner({
             <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
               <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}>
                 <Sparkles className="size-3 shrink-0" aria-hidden="true" />
-                <span className="wrap-anywhere">{banner.badgeText}</span>
+                <span className="wrap-anywhere" style={{ fontSize: fontSizes?.badgeText }}>{banner.badgeText}</span>
               </span>
               <h2 className={cn(
                 "wrap-anywhere text-lg font-extrabold leading-tight text-foreground @lg:text-xl",
                 imageSrc && "text-2xl @lg:text-3xl",
                 isCover && "text-white",
-              )}>
+              )} style={{ fontSize: fontSizes?.title }}>
                 {onEditText ? (
                   <button type="button" className="cursor-pointer text-start hover:underline" onClick={() => onEditText("title")}>
                     {banner.title}
@@ -170,7 +183,7 @@ export function HomeAnnouncementBanner({
               <p className={cn(
                 "text-sm leading-relaxed whitespace-pre-line wrap-anywhere text-muted-foreground",
                 isCover && "text-slate-100 @lg:text-base",
-              )}>
+              )} style={{ fontSize: fontSizes?.description }}>
                 {onEditText ? (
                   <button type="button" className="cursor-pointer whitespace-pre-line text-start hover:underline" onClick={() => onEditText("description")}>
                     {banner.description}
@@ -178,7 +191,7 @@ export function HomeAnnouncementBanner({
                 ) : banner.description}
               </p>
               {banner.secondaryNote && (
-                <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")}>
+                <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")} style={{ fontSize: fontSizes?.secondaryNote }}>
                   {banner.secondaryNote}
                 </p>
               )}

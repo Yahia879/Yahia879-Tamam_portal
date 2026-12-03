@@ -18,6 +18,7 @@ export type HomeBannerImage = z.infer<typeof homeBannerImageSchema>;
 export const homeBannerDimensionsSchema = z.object({
   widthPx: z.number().finite().nonnegative(),
   minHeightPx: z.number().finite().nonnegative(),
+  mobileMinHeightPx: z.number().finite().nonnegative().optional(),
   maxHeightPx: z.number().finite().nonnegative().optional(),
   radiusPx: z.number().finite().nonnegative(),
 });
@@ -27,6 +28,11 @@ export const DEFAULT_HOME_BANNER_DIMENSIONS: z.infer<typeof homeBannerDimensions
   maxHeightPx: 0,
   radiusPx: 24,
 };
+
+export const HOME_BANNER_FONT_FIELDS = ["title", "description", "badgeText", "buttonText", "secondaryNote"] as const;
+export type HomeBannerFontField = (typeof HOME_BANNER_FONT_FIELDS)[number];
+export const homeBannerFontSizeSchema = z.number().int().min(10).max(72);
+const homeBannerFontSizesSchema = z.partialRecord(z.enum(HOME_BANNER_FONT_FIELDS), homeBannerFontSizeSchema);
 
 export function isValidHomeBannerUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -55,6 +61,7 @@ export const homeBannerSettingsSchema = z.object({
   secondaryNote: z.string().trim().max(160, "الحد الأقصى للملاحظة ١٦٠ حرفاً.").default(""),
   image: homeBannerImageSchema.nullable().optional(),
   dimensions: homeBannerDimensionsSchema.optional(),
+  fontSizes: homeBannerFontSizesSchema.optional(),
 });
 
 export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
@@ -126,6 +133,7 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
   const image = homeBannerImageSchema.safeParse(record.image);
   const dimensions = homeBannerDimensionsSchema.safeParse(record.dimensions);
+  const fontSizes = homeBannerFontSizesSchema.safeParse(record.fontSizes);
 
   const banner = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
@@ -139,6 +147,7 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
       typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
     image: image.success && image.data.url ? image.data : null,
     dimensions: dimensions.success ? dimensions.data : DEFAULT_HOME_BANNER_DIMENSIONS,
+    ...(fontSizes.success && { fontSizes: fontSizes.data }),
   };
   return { state: "configured", banner };
 }

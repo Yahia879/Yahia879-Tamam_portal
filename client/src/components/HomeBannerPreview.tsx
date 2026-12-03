@@ -18,6 +18,7 @@ export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText 
   const containerRef = useRef<HTMLDivElement>(null);
   const [availableWidth, setAvailableWidth] = useState<number>();
   const [frame, setFrame] = useState<{ body: HTMLElement; viewport: Window }>();
+  const [bannerSize, setBannerSize] = useState<{ width: number; height: number }>();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -32,6 +33,16 @@ export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText 
   useEffect(() => {
     frame?.body.ownerDocument.documentElement.classList.toggle("dark", theme === "dark");
   }, [frame, theme]);
+
+  useEffect(() => {
+    const element = frame?.body.querySelector<HTMLElement>("[data-home-banner]");
+    if (!element) return;
+    const measure = () => setBannerSize({ width: element.offsetWidth, height: element.offsetHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [frame, banner.enabled]);
 
   function initializeFrame(event: SyntheticEvent<HTMLIFrameElement>) {
     const { contentDocument, contentWindow } = event.currentTarget;
@@ -68,6 +79,13 @@ export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText 
           frame.body,
         )}
       </div>
+      {banner.enabled && bannerSize && (
+        <p className="mt-3 text-center text-xs text-muted-foreground">
+          العرض <bdi className="font-semibold tabular-nums">{bannerSize.width}</bdi> بكسل
+          {" · "}
+          الارتفاع <bdi className="font-semibold tabular-nums">{bannerSize.height}</bdi> بكسل
+        </p>
+      )}
     </div>
   );
 }

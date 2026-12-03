@@ -25,8 +25,10 @@ import {
   HOME_BANNER_PRESETS,
   HOME_BANNER_VARIANTS,
   homeBannerDimensionsSchema,
+  homeBannerFontSizeSchema,
   homeBannerSettingsSchema,
   type HomeBannerImage,
+  type HomeBannerFontField,
   type HomeBannerSettings as HomeBannerConfig,
   type HomeBannerState,
   type HomeBannerVariant,
@@ -71,12 +73,14 @@ const PREVIEW_SIZES = [
   { value: "wide", label: "لابتوب", icon: Monitor, width: 1366, height: 768 },
   { value: "mobile", label: "موبايل", icon: Smartphone, width: 390, height: 844 },
 ] as const;
-const BANNER_WIDTH_PRESETS = [
-  { label: "ضيّق", widthPx: 480 },
-  { label: "متوسط", widthPx: 760 },
-  { label: "عريض", widthPx: DEFAULT_HOME_BANNER_DIMENSIONS.widthPx },
-];
 const DEFAULT_IMAGE: HomeBannerImage = { url: "", alt: "", layout: "side", focus: "center" };
+const FONT_CONTROLS: Array<{ key: HomeBannerFontField; label: string }> = [
+  { key: "title", label: "العنوان الرئيسي" },
+  { key: "description", label: "الوصف" },
+  { key: "badgeText", label: "الشارة العلوية" },
+  { key: "buttonText", label: "نص الزر" },
+  { key: "secondaryNote", label: "الملاحظة الإضافية" },
+];
 
 type PendingBannerImage = {
   file: File;
@@ -116,7 +120,6 @@ export default function HomeBannerSettings() {
   const draft = editedBanner ?? (bannerState === "deleted" ? DEFAULT_HOME_BANNER : settings?.banner ?? DEFAULT_HOME_BANNER);
   const dimensions = draft.dimensions ?? DEFAULT_HOME_BANNER_DIMENSIONS;
   const device = previewSize === "wide" ? PREVIEW_SIZES[0] : PREVIEW_SIZES[1];
-  const isAutomaticHeight = dimensions.minHeightPx === 0 && !dimensions.maxHeightPx;
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
   const canSave = Boolean(settings) && canEdit;
@@ -201,21 +204,33 @@ export default function HomeBannerSettings() {
     }
   };
 
-  function renderDimensionInput(key: keyof typeof dimensions) {
-    const value = dimensions[key] ?? DEFAULT_HOME_BANNER_DIMENSIONS[key] ?? 0;
+  function renderDimensionInput(key: "minHeightPx" | "mobileMinHeightPx" | "radiusPx") {
+    const value = dimensions[key] ?? (key === "mobileMinHeightPx" ? dimensions.minHeightPx : 0);
     return (
       <Input
         id={`preview-banner-${key}`}
         type="number"
-        step="any"
+        min={0}
+        step={1}
         dir="ltr"
         className="h-9 rounded-xl text-end tabular-nums"
         disabled={!canChangeDraft}
         aria-invalid={!homeBannerDimensionsSchema.shape[key].safeParse(value).success}
         value={Number.isFinite(value) ? value : ""}
-        onChange={event => editBanner({
-          dimensions: { ...dimensions, [key]: event.currentTarget.valueAsNumber },
-        })}
+        onChange={event => {
+          const next = event.currentTarget.value === "" ? 0 : event.currentTarget.valueAsNumber;
+          editBanner({
+            dimensions: key === "radiusPx"
+              ? { ...dimensions, radiusPx: next }
+              : {
+                  ...dimensions,
+                  widthPx: DEFAULT_HOME_BANNER_DIMENSIONS.widthPx,
+                  maxHeightPx: 0,
+                  mobileMinHeightPx: dimensions.mobileMinHeightPx ?? dimensions.minHeightPx,
+                  [key]: next,
+                },
+          });
+        }}
       />
     );
   }
@@ -295,7 +310,11 @@ export default function HomeBannerSettings() {
                     type="button"
                     variant="outline"
                     onClick={() => {
-                      setDraft(DEFAULT_HOME_BANNER);
+                      setDraft({
+                        ...DEFAULT_HOME_BANNER,
+                        dimensions: { ...DEFAULT_HOME_BANNER_DIMENSIONS, mobileMinHeightPx: 0 },
+                        fontSizes: {},
+                      });
                       setPendingImage(null);
                       setImageError("");
                     }}
@@ -385,6 +404,7 @@ export default function HomeBannerSettings() {
                           ?? DEFAULT_HOME_BANNER_DIMENSIONS.widthPx,
                         minHeightPx: homeBannerDimensionsSchema.shape.minHeightPx.safeParse(dimensions.minHeightPx).data
                           ?? DEFAULT_HOME_BANNER_DIMENSIONS.minHeightPx,
+                        mobileMinHeightPx: homeBannerDimensionsSchema.shape.mobileMinHeightPx.safeParse(dimensions.mobileMinHeightPx).data,
                         maxHeightPx: homeBannerDimensionsSchema.shape.maxHeightPx.safeParse(dimensions.maxHeightPx).data,
                         radiusPx: homeBannerDimensionsSchema.shape.radiusPx.safeParse(dimensions.radiusPx).data
                           ?? DEFAULT_HOME_BANNER_DIMENSIONS.radiusPx,
@@ -428,7 +448,7 @@ export default function HomeBannerSettings() {
                             size="sm"
                             variant="outline"
                             disabled={!canChangeDraft}
-                            onClick={() => setDraft({ ...preset.data, image, dimensions })}
+                            onClick={() => setDraft({ ...preset.data, image, dimensions, fontSizes: draft.fontSizes })}
                             className="gap-1.5 rounded-xl text-xs cursor-pointer"
                           >
                             <Sparkles className="size-3.5 text-primary" />
@@ -613,6 +633,39 @@ export default function HomeBannerSettings() {
 
               <Card className="gap-0 overflow-hidden rounded-2xl border-border/60 py-0 shadow-xs">
                 <CardHeader className="border-b border-border/50 px-5 pt-4 [.border-b]:pb-4">
+                  <CardTitle className="text-base font-bold">أحجام الخطوط</CardTitle>
+                  <CardDescription className="text-xs">اترك الحقل فارغًا لاستخدام الحجم الافتراضي. الأحجام بالبكسل.</CardDescription>
+                </CardHeader>
+                <CardContent className="divide-y px-5 py-2">
+                  {FONT_CONTROLS.map(({ key, label }) => (
+                    <div key={key} className="flex items-center justify-between gap-3 py-2">
+                      <Label htmlFor={`banner-font-${key}`}>{label}</Label>
+                      <Input
+                        id={`banner-font-${key}`}
+                        type="number"
+                        min={10}
+                        max={72}
+                        dir="ltr"
+                        placeholder="—"
+                        className="h-9 w-24 rounded-xl text-center tabular-nums"
+                        value={draft.fontSizes?.[key] ?? ""}
+                        disabled={!canChangeDraft}
+                        aria-invalid={draft.fontSizes?.[key] !== undefined && !homeBannerFontSizeSchema.safeParse(draft.fontSizes[key]).success}
+                        onChange={event => {
+                          const fontSizes = { ...draft.fontSizes };
+                          const field = event.currentTarget;
+                          if (field.value === "") delete fontSizes[key];
+                          else fontSizes[key] = field.valueAsNumber;
+                          editBanner({ fontSizes });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 overflow-hidden rounded-2xl border-border/60 py-0 shadow-xs">
+                <CardHeader className="border-b border-border/50 px-5 pt-4 [.border-b]:pb-4">
                   <div className="flex items-start gap-3">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                       <ImageIcon className="size-[18px]" aria-hidden="true" />
@@ -740,67 +793,22 @@ export default function HomeBannerSettings() {
                   <CardTitle className="text-base font-bold">أبعاد البانر</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4 p-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="preview-banner-widthPx">العرض الأقصى (بكسل)</Label>
-                    <div className="flex flex-wrap gap-1">
-                      {BANNER_WIDTH_PRESETS.map(({ label, widthPx }) => (
-                        <Button
-                          key={widthPx}
-                          type="button"
-                          size="sm"
-                          variant={dimensions.widthPx === widthPx ? "secondary" : "outline"}
-                          aria-pressed={dimensions.widthPx === widthPx}
-                          disabled={!canChangeDraft}
-                          onClick={() => editBanner({ dimensions: { ...dimensions, widthPx } })}
-                        >
-                          {label}
-                        </Button>
-                      ))}
+                  <p className="text-xs text-muted-foreground">العرض يتكيّف مع الشاشة. اترك الارتفاع صفرًا ليضبطه المحتوى تلقائيًا.</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="preview-banner-minHeightPx"><Monitor className="size-4" /> ارتفاع اللابتوب</Label>
+                      {renderDimensionInput("minHeightPx")}
                     </div>
-                    {renderDimensionInput("widthPx")}
+                    <div className="space-y-2">
+                      <Label htmlFor="preview-banner-mobileMinHeightPx"><Smartphone className="size-4" /> ارتفاع الجوال</Label>
+                      {renderDimensionInput("mobileMinHeightPx")}
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="preview-banner-minHeightPx">الارتفاع (بكسل)</Label>
-                    <div className="flex gap-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={isAutomaticHeight ? "secondary" : "outline"}
-                        aria-pressed={isAutomaticHeight}
-                        disabled={!canChangeDraft}
-                        onClick={() => editBanner({ dimensions: { ...dimensions, minHeightPx: 0, maxHeightPx: 0 } })}
-                      >
-                        تلقائي
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={!isAutomaticHeight ? "secondary" : "outline"}
-                        aria-pressed={!isAutomaticHeight}
-                        disabled={!canChangeDraft}
-                        onClick={() => {
-                          if (isAutomaticHeight) editBanner({ dimensions: { ...dimensions, minHeightPx: 240 } });
-                          document.getElementById("preview-banner-minHeightPx")?.focus();
-                        }}
-                      >
-                        مخصّص
-                      </Button>
-                    </div>
-                    {renderDimensionInput("minHeightPx")}
-                    <p className="text-xs text-muted-foreground">هذا هو الارتفاع الأدنى. يتمدّد البانر حسب المحتوى.</p>
+                  <p className="text-xs text-muted-foreground">قد يزيد الارتفاع عن القيمة المختارة ليظل المحتوى ظاهرًا.</p>
+                  <div className="space-y-2 border-t pt-4">
+                    <Label htmlFor="preview-banner-radiusPx">استدارة الزوايا (بكسل)</Label>
+                    {renderDimensionInput("radiusPx")}
                   </div>
-                  <details className="space-y-3 rounded-xl border p-3">
-                    <summary className="cursor-pointer text-sm font-medium">قياسات متقدمة</summary>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="preview-banner-maxHeightPx">الارتفاع الأقصى (بكسل)</Label>
-                      {renderDimensionInput("maxHeightPx")}
-                      <p className="text-xs text-muted-foreground">٠ يترك الارتفاع حسب المحتوى.</p>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="preview-banner-radiusPx">نصف قطر الزوايا (بكسل)</Label>
-                      {renderDimensionInput("radiusPx")}
-                    </div>
-                  </details>
                 </CardContent>
               </Card>
             </section>

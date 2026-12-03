@@ -335,6 +335,18 @@ describe("Home announcement banner, settings, and permissions", () => {
     state.data["organization.getSettings"] = { homeBanner: saved };
     const landing = renderToStaticMarkup(<LandingPage />);
     expect(landing).toContain("max-width:1500.5px;min-height:900px;max-height:1000px;border-radius:120px");
+
+    state.user = { id: 1, name: "موظف", role: "projects_office", status: "active" };
+    const responsiveDimensions = { ...dimensions, minHeightPx: 360, mobileMinHeightPx: 280, maxHeightPx: 0 };
+    const fontSizes = { title: 32, description: 16, badgeText: 12, buttonText: 18, secondaryNote: 14 };
+    const updated = await caller.updateHomeBanner({ ...DEFAULT_HOME_BANNER, dimensions: responsiveDimensions, fontSizes });
+    expect(updated.dimensions).toEqual(responsiveDimensions);
+    expect(updated.fontSizes).toEqual(fontSizes);
+    const responsiveBanner = renderToStaticMarkup(<HomeAnnouncementBanner banner={updated} />);
+    expect(responsiveBanner).toContain("--banner-mobile-height:280px;--banner-desktop-height:360px");
+    for (const size of Object.values(fontSizes)) {
+      expect(responsiveBanner).toContain(`font-size:${size}px`);
+    }
   });
 
   it("shows only the actions allowed for the current banner state", () => {
@@ -439,7 +451,11 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
     expect(editableSettings).toContain("معاينة حية");
     expect(editableSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
-    expect(editableSettings).toContain('id="preview-banner-widthPx"');
+    expect(editableSettings).not.toContain('id="preview-banner-widthPx"');
+    expect(editableSettings).not.toContain('id="preview-banner-maxHeightPx"');
+    expect(editableSettings).toContain('id="preview-banner-minHeightPx"');
+    expect(editableSettings).toContain('id="preview-banner-mobileMinHeightPx"');
+    expect(editableSettings).toContain('id="banner-font-title"');
     expect(editableSettings).not.toContain('id="banner-widthPx"');
     expect(editableSettings).not.toContain('id="banner-minHeightPx"');
     expect(editableSettings).not.toContain('id="banner-maxHeightPx"');

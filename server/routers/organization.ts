@@ -174,6 +174,7 @@ export const organizationRouter = router({
           ...settings,
           image,
           dimensions: { ...currentBanner.dimensions, ...settings.dimensions },
+          fontSizes: settings.fontSizes ?? currentBanner.fontSizes,
         });
         if (existing) {
           await tx.update(organizationSettings).set({ homeBanner: banner, updatedBy: ctx.user.id })
