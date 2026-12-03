@@ -100,6 +100,31 @@ beforeEach(() => {
   };
 });
 
+it("renders capacity cards with each tracked service's icon and booking percentage", () => {
+  state.data["mawasim.staff"] = {
+    ...sampleStaffData(),
+    capacity: [
+      { service: "water", limit: 100, requested: 40, approved: 25, reserved: 25, available: 75 },
+      { service: "audio", limit: 10, requested: 1, approved: 0, reserved: 0, available: 10 },
+      { service: "fragrance", limit: 0, requested: 0, approved: 0, reserved: 0, available: 0 },
+    ],
+  };
+
+  const html = renderToStaticMarkup(<MawasimStaff />);
+
+  expect(html).toContain("<dt>السعة</dt>");
+  expect(html).toContain("<dt>المطلوب القائم</dt>");
+  expect(html).toContain("<dt>المعتمد</dt>");
+  expect(html).toContain("<dt>المتبقي</dt>");
+  expect(html).toContain("lucide-droplets");
+  expect(html).toContain("lucide-volume2");
+  expect(html).toContain('aria-label="الاستهلاك - سقيا الماء"');
+  expect(html).toContain("width:25%");
+  expect(html).toContain('aria-valuenow="25"');
+  expect(html).toContain('aria-label="الاستهلاك - ضبط الصوتيات"');
+  expect(html).not.toContain('aria-label="الاستهلاك - تعطير المسجد"');
+});
+
 describe.each(["super_admin", "system_admin", "projects_office", "custom_role_test"])(
   "Mawasim UI permission boundaries for %s",
   role => {

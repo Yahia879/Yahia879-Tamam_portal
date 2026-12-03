@@ -182,6 +182,7 @@ const SERVICE_VISUALS: Record<
   {
     icon: typeof Sparkles;
     iconBg: string;
+    capacityCardBg: string;
     activeBorder: string;
     activeBg: string;
     badgeBg: string;
@@ -191,6 +192,7 @@ const SERVICE_VISUALS: Record<
   carpet: {
     icon: Sparkles,
     iconBg: "bg-teal-500/12 text-teal-700 dark:text-teal-300",
+    capacityCardBg: "bg-teal-700",
     activeBorder: "border-teal-500/40 dark:border-teal-500/50",
     activeBg: "bg-teal-50/40 dark:bg-teal-950/20",
     badgeBg: "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20",
@@ -199,6 +201,7 @@ const SERVICE_VISUALS: Record<
   water: {
     icon: Droplets,
     iconBg: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    capacityCardBg: "bg-sky-700",
     activeBorder: "border-sky-500/40 dark:border-sky-500/50",
     activeBg: "bg-sky-50/40 dark:bg-sky-950/20",
     badgeBg: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
@@ -207,6 +210,7 @@ const SERVICE_VISUALS: Record<
   maintenance: {
     icon: Wrench,
     iconBg: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+    capacityCardBg: "bg-amber-700",
     activeBorder: "border-amber-500/40 dark:border-amber-500/50",
     activeBg: "bg-amber-50/40 dark:bg-amber-950/20",
     badgeBg: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20",
@@ -215,6 +219,7 @@ const SERVICE_VISUALS: Record<
   audio: {
     icon: Volume2,
     iconBg: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+    capacityCardBg: "bg-indigo-700",
     activeBorder: "border-indigo-500/40 dark:border-indigo-500/50",
     activeBg: "bg-indigo-50/40 dark:bg-indigo-950/20",
     badgeBg: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20",
@@ -223,6 +228,7 @@ const SERVICE_VISUALS: Record<
   fragrance: {
     icon: Wind,
     iconBg: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+    capacityCardBg: "bg-emerald-700",
     activeBorder: "border-emerald-500/40 dark:border-emerald-500/50",
     activeBg: "bg-emerald-50/40 dark:bg-emerald-950/20",
     badgeBg: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20",
@@ -640,7 +646,7 @@ export default function MawasimStaff() {
               />
             )}
 
-            {/* KPI Overview Cards + Capacity Table */}
+            {/* KPI Overview */}
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
               <StatCard
                 label="المساجد المسجّلة"
@@ -671,7 +677,7 @@ export default function MawasimStaff() {
               />
             </div>
 
-            {/* Capacity & Tracking Table */}
+            {/* Capacity & Tracking */}
             <Card className="overflow-hidden border-border/60 shadow-xs">
               <CardHeader className="border-b border-border/50 bg-muted/25 px-5 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -702,72 +708,67 @@ export default function MawasimStaff() {
                     );
                   }
                   return (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[44rem] text-start text-sm">
-                        <thead>
-                          <tr className="border-b bg-muted/30 text-xs font-semibold text-muted-foreground">
-                            <th scope="col" className="px-5 py-3 text-start">الخدمة</th>
-                            <th scope="col" className="px-3 py-3 text-start">السعة</th>
-                            <th scope="col" className="px-3 py-3 text-start">المطلوب القائم</th>
-                            <th scope="col" className="px-3 py-3 text-start">المعتمد</th>
-                            <th scope="col" className="px-3 py-3 text-start">المتبقي</th>
-                            <th scope="col" className="w-40 px-5 py-3 text-start">الاستهلاك</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/50">
-                          {rows.map(row => {
-                            const meta = seasonalServices[row.service];
-                            const visual = SERVICE_VISUALS[row.service];
-                            const Icon = visual.icon;
-                            const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
-                            const remainingTone =
-                              row.available === 0
-                                ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800"
-                                : pct >= 80
-                                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                                  : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3 px-4 pb-4 sm:gap-4 sm:px-5 sm:pb-5">
+                      {rows.map(row => {
+                        const meta = seasonalServices[row.service];
+                        const visual = SERVICE_VISUALS[row.service];
+                        const Icon = visual.icon;
+                        const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
+                        const remainingTone =
+                          row.available === 0
+                            ? "border-rose-200"
+                            : pct >= 80
+                              ? "border-amber-200"
+                              : "border-emerald-200";
 
-                            return (
-                              <tr key={row.service} className="transition-colors hover:bg-muted/25">
-                                <th scope="row" className="px-5 py-3.5 text-start font-semibold">
-                                  <div className="flex items-center gap-2.5">
-                                    <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", visual.iconBg)}>
-                                      <Icon className="size-4" />
-                                    </span>
-                                    <div>
-                                      <span className="block text-foreground">{meta.label}</span>
-                                      <span className="text-[11px] font-normal text-muted-foreground">الوحدة: {meta.unit}</span>
-                                    </div>
-                                  </div>
-                                </th>
-                                <td className="px-3 py-3.5 font-semibold tabular-nums text-foreground">
-                                  {displayQuantity(row.service, row.limit)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums text-muted-foreground">
-                                  {displayQuantity(row.service, row.requested)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums text-sky-700 dark:text-sky-400 font-medium">
-                                  {displayQuantity(row.service, row.approved)}
-                                </td>
-                                <td className="px-3 py-3.5 tabular-nums">
-                                  <Badge variant="outline" className={cn("rounded-lg font-bold", remainingTone)}>
+                        return (
+                          <Card key={row.service} className={cn("gap-4 border-transparent p-4 text-white shadow-xs", visual.capacityCardBg)}>
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/15">
+                                <Icon className="size-4" />
+                              </span>
+                              <div>
+                                <CardTitle className="text-sm leading-snug">{meta.label}</CardTitle>
+                                <CardDescription className="text-[11px] text-white">الوحدة: {meta.unit}</CardDescription>
+                              </div>
+                            </div>
+                            <dl className="grid grid-cols-2 gap-3 rounded-lg bg-black/10 p-3 text-xs tabular-nums [&_dd]:mt-1 [&_dd]:text-sm [&_dd]:font-semibold">
+                              <div>
+                                <dt>السعة</dt>
+                                <dd>{displayQuantity(row.service, row.limit)}</dd>
+                              </div>
+                              <div>
+                                <dt>المطلوب القائم</dt>
+                                <dd>{displayQuantity(row.service, row.requested)}</dd>
+                              </div>
+                              <div>
+                                <dt>المعتمد</dt>
+                                <dd>{displayQuantity(row.service, row.approved)}</dd>
+                              </div>
+                              <div>
+                                <dt>المتبقي</dt>
+                                <dd>
+                                  <Badge variant="outline" className={cn("rounded-lg bg-black/10 font-bold text-white", remainingTone)}>
                                     {displayQuantity(row.service, row.available)}
                                   </Badge>
-                                </td>
-                                <td className="px-5 py-3.5">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                                      <span>محجوز</span>
-                                      <span className="font-semibold tabular-nums text-foreground">{pct}%</span>
-                                    </div>
-                                    <Progress value={pct} className="h-1.5" />
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                                </dd>
+                              </div>
+                            </dl>
+                            <div className="mt-auto space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span>الاستهلاك</span>
+                                <span className="font-semibold tabular-nums">{pct}% محجوز</span>
+                              </div>
+                              <Progress
+                                value={pct}
+                                aria-valuenow={pct}
+                                aria-label={`الاستهلاك - ${meta.label}`}
+                                className="h-1.5 bg-white/25 dark:bg-white/25 [&_[data-slot=progress-indicator]]:bg-white"
+                              />
+                            </div>
+                          </Card>
+                        );
+                      })}
                     </div>
                   );
                 })()}
