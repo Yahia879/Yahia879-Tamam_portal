@@ -312,11 +312,13 @@ export default function DisbursementOrderPrint() {
   rawAttachments.forEach((a: any) => {
     if (a && a.name !== "custom_supplier_info" && a.name !== "linked_request_info" && a.name !== "general_account_coverage" && a.type !== "metadata") {
       const urlStr = (a.url || a.link || "").trim();
-      if (urlStr && (urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/") || urlStr.includes("."))) {
-        const fullUrl = (urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/")) ? urlStr : `https://${urlStr}`;
-        if (!documentationLinks.some(item => item.url === fullUrl)) {
+      const isExplicitLink = a.type === "link";
+      if (urlStr && (isExplicitLink || urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/") || urlStr.includes("."))) {
+        const fullUrl = /^(https?:\/\/|\/)/i.test(urlStr) ? urlStr : `https://${urlStr}`;
+        const linkName = (a.name || "").trim() || "مستند / رابط خارجي";
+        if (!documentationLinks.some(item => item.url === fullUrl && item.name === linkName)) {
           documentationLinks.push({
-            name: a.name || "مستند / رابط خارجي",
+            name: linkName,
             url: fullUrl,
             type: a.type || "link"
           });

@@ -1925,6 +1925,27 @@ export default function NewLinkedDisbursementRequest() {
   };
 
   const executeDisbursementSubmit = (useGeneralAccount: boolean) => {
+    const linkAttachments = showAttachmentFields
+      ? (() => {
+          const seenKeys = new Set<string>();
+          const items: Array<{ name: string; url: string; type: string }> = [];
+          externalLinks.forEach((entry, idx) => {
+            const trimmedUrl = entry.url.trim();
+            if (!trimmedUrl) return;
+            const resolvedName = entry.name.trim() || (externalLinks.length > 1 ? `رابط خارجي ${idx + 1}` : "رابط خارجي");
+            const dedupeKey = `${resolvedName}\0${trimmedUrl}`;
+            if (seenKeys.has(dedupeKey)) return;
+            seenKeys.add(dedupeKey);
+            items.push({
+              name: resolvedName,
+              url: trimmedUrl,
+              type: "link",
+            });
+          });
+          return items;
+        })()
+      : [];
+
     if (isFundProjectSurplus) {
       if (isFundSurplusExceeded) {
         toast.error(`المبلغ مع الأجور الإدارية يتجاوز ${fundBalanceLabel} (${selectedFundSurplus.toFixed(2)} ريال)`);
@@ -1947,6 +1968,7 @@ export default function NewLinkedDisbursementRequest() {
         beneficiaryBank: supplier?.bank || formData.bankName || undefined,
         beneficiaryIban: supplier?.iban || formData.iban || undefined,
         source: { restrictionType: "project", restrictedProjectId: formData.projectId },
+        attachments: linkAttachments.length > 0 ? linkAttachments : undefined,
       });
       return;
     }
@@ -2015,24 +2037,6 @@ export default function NewLinkedDisbursementRequest() {
           }),
           type: "metadata"
         }]
-      : [];
-
-    const linkAttachments = showAttachmentFields
-      ? (() => {
-          const seenUrls = new Set<string>();
-          const items: Array<{ name: string; url: string; type: string }> = [];
-          externalLinks.forEach((entry, idx) => {
-            const trimmedUrl = entry.url.trim();
-            if (!trimmedUrl || seenUrls.has(trimmedUrl)) return;
-            seenUrls.add(trimmedUrl);
-            items.push({
-              name: entry.name.trim() || (externalLinks.length > 1 ? `رابط خارجي ${idx + 1}` : "رابط خارجي"),
-              url: trimmedUrl,
-              type: "link",
-            });
-          });
-          return items;
-        })()
       : [];
 
     const baseAttachments = isCustom 
