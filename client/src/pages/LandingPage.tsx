@@ -219,7 +219,7 @@ export function LandingPageContent({
         </div>
 
         {/* موجة فاصلة */}
-        <div className="absolute -bottom-px left-0 right-0 h-8 md:h-12 bg-background" style={{
+        <div className="absolute bottom-0 left-0 right-0 h-8 md:h-12 bg-background" style={{
           clipPath: "ellipse(55% 100% at 50% 100%)"
         }} />
       </section>

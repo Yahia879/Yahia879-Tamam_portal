@@ -507,6 +507,7 @@ describe("Home announcement banner, settings, and permissions", () => {
     );
     expect(mobilePreview).toContain("9:41");
     expect(mobilePreview).toContain("rounded-[50px]");
+    expect(mobilePreview).toContain("inset(0 round 40px)");
     expect(mobilePreview).toContain("transition-all duration-500");
 
     const customBanner = renderToStaticMarkup(
