@@ -125,6 +125,26 @@ it("renders capacity cards with each tracked service's icon and booking percenta
   expect(html).not.toContain('aria-label="الاستهلاك - تعطير المسجد"');
 });
 
+it.each([false, true])("shows the exhausted service and the season status (all exhausted: %s)", allExhausted => {
+  const data = sampleStaffData();
+  data.season!.settings.services.water.enabled = true;
+  data.season!.settings.services.audio.enabled = true;
+  const audioReserved = allExhausted ? 1 : 0;
+  state.data["mawasim.staff"] = {
+    ...data,
+    capacity: [
+      { service: "water", limit: 100, requested: 100, approved: 100, reserved: 100, available: 0 },
+      { service: "audio", limit: 1, requested: 1, approved: audioReserved, reserved: audioReserved, available: 1 - audioReserved },
+    ],
+  };
+
+  const html = renderToStaticMarkup(<MawasimStaff />);
+
+  expect(html).toContain("السعة والمتابعة");
+  expect(html.match(/نفدت الكمية/g)).toHaveLength(allExhausted ? 2 : 1);
+  expect(html).toContain(allExhausted ? "نفدت كل كميات الموسم" : "التسجيل مفتوح");
+});
+
 describe.each(["super_admin", "system_admin", "projects_office", "custom_role_test"])(
   "Mawasim UI permission boundaries for %s",
   role => {

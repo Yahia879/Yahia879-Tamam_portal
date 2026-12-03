@@ -187,6 +187,15 @@ export function summarizeSeasonalCapacity(
   });
 }
 
+export function isSeasonalCapacityExhausted(
+  settings: SeasonalRequestLimits,
+  capacity: { service: SeasonalService; available: number }[],
+) {
+  const enabledServices = seasonalServiceIds.filter(service => settings.services[service].enabled);
+  return enabledServices.length > 0 &&
+    enabledServices.every(service => capacity.some(row => row.service === service && row.available === 0));
+}
+
 export function isActiveSeasonalRequestStatus(status: string): boolean {
   return status !== "completed" && status !== "rejected";
 }

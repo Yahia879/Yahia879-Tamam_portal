@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
@@ -26,6 +26,7 @@ import {
   formatSeasonalRequesterType,
   getSeasonalCity,
   getSeasonalGovernorate,
+  isSeasonalCapacityExhausted,
   normalizeSeasonalReviewStatus,
   seasonalCapacity,
   seasonalMosqueLimit,
@@ -256,6 +257,9 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
 };
 
 export default function MawasimStaff() {
+  const [, navigate] = useLocation();
+  const linkedSeasonId = Number(new URLSearchParams(useSearch()).get("seasonId"));
+  const seasonId = Number.isSafeInteger(linkedSeasonId) && linkedSeasonId > 0 ? linkedSeasonId : undefined;
   const hasViewPerm = usePermission("mawasim.view");
   const hasViewAssignedPerm = usePermission("mawasim.view_assigned");
   const hasCreatePerm = usePermission("mawasim.create");
@@ -269,7 +273,6 @@ export default function MawasimStaff() {
   const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canApproveRequests = hasApproveRequestsPerm;
   const canDeleteRequests = hasDeleteRequestsPerm;
-  const [seasonId, setSeasonId] = useState<number>();
   const [edit, setEdit] = useState<"new" | "saved">();
   const [expanded, setExpanded] = useState<number>();
   const [statusFilter, setStatusFilter] = useState<"all" | RequestStatus>("all");
@@ -313,6 +316,7 @@ export default function MawasimStaff() {
   );
   const data = dashboard.data;
   const season = data?.season;
+  const capacityExhausted = data?.season && isSeasonalCapacityExhausted(data.season.settings, data.capacity);
   const refresh = () => { void dashboard.refetch(); };
 
   const governorateOptions = useMemo(() => {
@@ -510,7 +514,7 @@ export default function MawasimStaff() {
             employees={data?.employees ?? []}
             onCancel={() => setEdit(undefined)}
             onSave={id => {
-              setSeasonId(id);
+              navigate(`/mawasim?seasonId=${id}`);
               setEdit(undefined);
               refresh();
             }}
@@ -559,7 +563,7 @@ export default function MawasimStaff() {
                       <Select
                         value={String(season.id)}
                         onValueChange={val => {
-                          setSeasonId(Number(val));
+                          navigate(`/mawasim?seasonId=${val}`);
                           setEdit(undefined);
                           setExpanded(undefined);
                           setStatusFilter("all");
@@ -584,18 +588,20 @@ export default function MawasimStaff() {
                       variant="outline"
                       className={cn(
                         "h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold",
-                        season.isOpen
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                          : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
+                        capacityExhausted
+                          ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                          : season.isOpen
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
                       )}
                     >
                       <span
                         className={cn(
                           "size-2 rounded-full",
-                          season.isOpen ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                          capacityExhausted ? "bg-rose-500" : season.isOpen ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
                         )}
                       />
-                      {season.isOpen ? "التسجيل مفتوح" : "التسجيل مغلق"}
+                      {capacityExhausted ? "نفدت كل كميات الموسم" : season.isOpen ? "التسجيل مفتوح" : "التسجيل مغلق"}
                     </Badge>
 
                     <Badge variant="outline" className="h-8 gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground">
@@ -714,6 +720,7 @@ export default function MawasimStaff() {
                         const visual = SERVICE_VISUALS[row.service];
                         const Icon = visual.icon;
                         const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
+                        const serviceExhausted = season.settings.services[row.service].enabled && row.available === 0;
                         const remainingTone =
                           row.available === 0
                             ? "border-rose-200"
@@ -757,7 +764,9 @@ export default function MawasimStaff() {
                             <div className="mt-auto space-y-1.5">
                               <div className="flex items-center justify-between text-xs">
                                 <span>الاستهلاك</span>
-                                <span className="font-semibold tabular-nums">{pct}% محجوز</span>
+                                <span className="font-semibold tabular-nums">
+                                  {serviceExhausted ? "نفدت الكمية" : `${pct}% محجوز`}
+                                </span>
                               </div>
                               <Progress
                                 value={pct}

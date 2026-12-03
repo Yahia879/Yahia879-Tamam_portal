@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, getTableColumns, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { z } from "zod";
 import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
@@ -7,6 +7,7 @@ import { employees, mosques, roles, userRoleAssignments, users } from "../../dri
 import {
   carpetArea, evaluateMawasimExceptionState, filterAndSortSeasonalRequests,
   getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates, isActiveSeasonalRequestStatus,
+  isSeasonalCapacityExhausted,
   MAWASIM_PERMISSION_IDS, mayApplyForSeason, seasonalExtraServicesSchema, seasonalMosqueLimit,
   seasonalMosqueSnapshotSchema, seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, summarizeSeasonalByGovernorateCity, summarizeSeasonalCapacity,
@@ -29,7 +30,7 @@ const staffQueryInput = z.object({
   sortBy: z.enum(["newest", "governorate_asc", "governorate_desc", "city_asc", "city_desc"]).optional(),
   page: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(100).optional(),
-}).optional();
+});
 const requestInput = z.object({ seasonId: id, requestId: id });
 const approvedMosque = eq(mosques.approvalStatus, "approved");
 const mosqueFields = {
@@ -422,6 +423,36 @@ function usage(db: Db | Tx, seasonId: number) {
   return db.select(usageFields).from(mawasimRequests).where(eq(mawasimRequests.seasonId, seasonId));
 }
 
+async function findExhaustedSeasonIds(db: Db, seasons: Awaited<ReturnType<typeof listSeasonsWithManager>>) {
+  const configuredSeasons = seasons.filter(season =>
+    seasonalServiceIds.some(service => season.settings.services[service].enabled),
+  );
+  if (!configuredSeasons.length) return new Set<number>();
+
+  const reservations = await db.select({ seasonId: mawasimRequests.seasonId, ...usageFields })
+    .from(mawasimRequests)
+    .where(and(
+      inArray(mawasimRequests.seasonId, configuredSeasons.map(season => season.id)),
+      ne(mawasimRequests.status, "rejected"),
+      or(isNotNull(mawasimRequests.approved), eq(mawasimRequests.status, "completed")),
+    ));
+  const reservationsBySeason = new Map<number, typeof reservations>();
+  for (const row of reservations) {
+    const seasonReservations = reservationsBySeason.get(row.seasonId);
+    if (seasonReservations) seasonReservations.push(row);
+    else reservationsBySeason.set(row.seasonId, [row]);
+  }
+
+  const exhaustedSeasonIds = new Set<number>();
+  for (const season of configuredSeasons) {
+    const capacity = summarizeSeasonalCapacity(season.settings, reservationsBySeason.get(season.id) ?? []);
+    if (isSeasonalCapacityExhausted(season.settings, capacity)) {
+      exhaustedSeasonIds.add(season.id);
+    }
+  }
+  return exhaustedSeasonIds;
+}
+
 const photo = z.string().max(4_194_330).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)
   .refine(value => {
     const [prefix, encoded] = value.split(",");
@@ -531,14 +562,24 @@ export const mawasimRouter = router({
     };
   }),
 
-  staff: mawasimCreateOrViewProcedure.input(staffQueryInput).query(async ({ input, ctx }) => {
+  staff: mawasimCreateOrViewProcedure.input(staffQueryInput.extend({
+    hideExhaustedSeasons: z.boolean().optional(),
+  }).optional()).query(async ({ input, ctx }) => {
     const db = await database();
     const [allSeasons, companyEmployees] = await Promise.all([
       listSeasonsWithManager(db),
       listCompanyEmployees(db),
     ]);
-    const seasons = await filterAccessibleSeasons(ctx.user, allSeasons);
-    const season = input?.seasonId ? seasons.find(item => item.id === input.seasonId) : seasons[0];
+    const accessibleSeasons = await filterAccessibleSeasons(ctx.user, allSeasons);
+    const exhaustedSeasonIds = input?.hideExhaustedSeasons
+      ? await findExhaustedSeasonIds(db, accessibleSeasons)
+      : undefined;
+    const seasons = exhaustedSeasonIds
+      ? accessibleSeasons.filter(season => !exhaustedSeasonIds.has(season.id))
+      : accessibleSeasons;
+    const season = input?.seasonId && !exhaustedSeasonIds?.has(input.seasonId)
+      ? seasons.find(item => item.id === input.seasonId)
+      : seasons[0];
     const page = input?.page ?? 1;
     const limit = input?.limit ?? 10;
     const emptyExtraExpenses = summarizeSeasonalExtraExpenses([]);
@@ -635,7 +676,7 @@ export const mawasimRouter = router({
     };
   }),
 
-  exportRequests: mawasimCreateOrViewProcedure.input(staffQueryInput).query(async ({ input, ctx }) => {
+  exportRequests: mawasimCreateOrViewProcedure.input(staffQueryInput.optional()).query(async ({ input, ctx }) => {
     if (!(await userCanViewRequests(ctx.user))) denied();
     const db = await database();
     const allSeasons = await listSeasonsWithManager(db);

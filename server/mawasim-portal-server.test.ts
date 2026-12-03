@@ -662,6 +662,40 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     });
   });
 
+  it("hides exhausted seasons only for registration and keeps them selectable on the staff dashboard", async () => {
+    state.grantedPermissions = ["mawasim.view"];
+    const api = callerFor({ role: "super_admin", requesterType: null });
+    const [base] = state.seasons;
+    state.seasons = [
+      { ...base, id: 12, title: "موسم ممتلئ" },
+      { ...base, id: 11, title: "موسم فيه خدمة متاحة" },
+      { ...base, id: 10, title: "موسم فيه طلب قيد المراجعة" },
+      { ...base, id: 9, title: "مسودة موسم", isOpen: false, settings: defaultSeasonalSettings() },
+    ];
+    const water = { water: 500 };
+    const all = { water: 500, carpet: 100_000 };
+    state.usageRows = [
+      { seasonId: 12, status: "approved", requested: all, approved: all, execution: null },
+      { seasonId: 11, status: "approved", requested: water, approved: water, execution: null },
+      { seasonId: 10, status: "submitted", requested: all, approved: null, execution: null },
+    ];
+
+    const dashboard = await api.staff();
+    expect(dashboard.seasons.map(season => season.id)).toEqual([12, 11, 10, 9]);
+    expect((await api.staff({ seasonId: 12 })).season?.id).toBe(12);
+
+    const registration = await api.staff({ hideExhaustedSeasons: true });
+    expect(registration.seasons.map(season => season.id)).toEqual([11, 10, 9]);
+    expect(registration.season?.id).toBe(11);
+
+    const exhaustedLink = await api.staff({ seasonId: 12, hideExhaustedSeasons: true });
+    expect(exhaustedLink.season?.id).toBe(11);
+
+    state.seasons = [state.seasons[0]];
+    const empty = await api.staff({ seasonId: 12, hideExhaustedSeasons: true });
+    expect(empty).toMatchObject({ seasons: [], season: null, requests: [] });
+  });
+
   it("restricts mawasim.view_assigned to seasons assigned to the user as manager", async () => {
     state.allRequests = [];
     state.candidateUsers = [];
