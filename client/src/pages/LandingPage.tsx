@@ -55,17 +55,20 @@ export function LandingPageContent({
     if (!previewViewport || !showHomeBanner) return;
     const frame = previewViewport.requestAnimationFrame(() => {
       const banner = bannerRef.current;
-      if (banner) previewViewport.scrollTo(0, banner.getBoundingClientRect().top + previewViewport.scrollY - 80);
+      if (banner) previewViewport.scrollTo(0, Math.max(0, banner.getBoundingClientRect().top + previewViewport.scrollY - 28));
     });
     return () => previewViewport.cancelAnimationFrame(frame);
   }, [previewViewport, showHomeBanner]);
 
   useEffect(() => {
-    const viewport = previewViewport ?? window;
-    const handleScroll = () => setIsScrolled(viewport.scrollY > 20);
+    if (previewViewport) {
+      setIsScrolled(false);
+      return;
+    }
+    const handleScroll = () => setIsScrolled(window.scrollY > 20);
     handleScroll();
-    viewport.addEventListener("scroll", handleScroll);
-    return () => viewport.removeEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll);
+    return () => window.removeEventListener("scroll", handleScroll);
   }, [previewViewport]);
 
   return (
@@ -73,7 +76,7 @@ export function LandingPageContent({
 
       {/* ═══════════════ الهيدر ═══════════════ */}
       <header inert={Boolean(preview) || undefined}
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        className={`${preview ? "absolute" : "fixed"} top-0 left-0 right-0 z-50 transition-all duration-300 ${
           isScrolled 
             ? "bg-background/95 backdrop-blur border-b border-border shadow-sm py-2" 
             : "bg-transparent border-transparent py-3 sm:py-4"

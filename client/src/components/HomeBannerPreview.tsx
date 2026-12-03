@@ -36,13 +36,21 @@ export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText 
 
   useEffect(() => {
     const element = frame?.body.querySelector<HTMLElement>("[data-home-banner]");
-    if (!element) return;
+    if (!element || !frame) return;
     const measure = () => setBannerSize({ width: element.offsetWidth, height: element.offsetHeight });
+    const centerBanner = () => {
+      const top = element.getBoundingClientRect().top + frame.viewport.scrollY - 28;
+      frame.viewport.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+    };
     measure();
+    const raf = frame.viewport.requestAnimationFrame(centerBanner);
     const observer = new ResizeObserver(measure);
     observer.observe(element, { box: "border-box" });
-    return () => observer.disconnect();
-  }, [frame, banner.enabled]);
+    return () => {
+      frame.viewport.cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, [frame, banner.enabled, width, height, banner.image?.layout]);
 
   function initializeFrame(event: SyntheticEvent<HTMLIFrameElement>) {
     const { contentDocument, contentWindow } = event.currentTarget;
@@ -80,11 +88,13 @@ export function HomeBannerPreview({ banner, imageUrl, width, height, onEditText 
         )}
       </div>
       {banner.enabled && bannerSize && (
-        <p className="mt-3 text-center text-xs text-muted-foreground">
-          العرض <bdi className="font-semibold tabular-nums">{bannerSize.width}</bdi> بكسل
-          {" · "}
-          الارتفاع <bdi className="font-semibold tabular-nums">{bannerSize.height}</bdi> بكسل
-        </p>
+        <div className="mt-3 flex items-center justify-center">
+          <span className="inline-flex items-center gap-2 rounded-full border bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-2xs">
+            <span>العرض <bdi className="font-semibold text-foreground tabular-nums">{bannerSize.width}</bdi> بكسل</span>
+            <span aria-hidden="true" className="text-border">·</span>
+            <span>الارتفاع <bdi className="font-semibold text-foreground tabular-nums">{bannerSize.height}</bdi> بكسل</span>
+          </span>
+        </div>
       )}
     </div>
   );

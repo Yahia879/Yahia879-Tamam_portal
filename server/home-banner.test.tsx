@@ -344,6 +344,8 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(updated.fontSizes).toEqual(fontSizes);
     const responsiveBanner = renderToStaticMarkup(<HomeAnnouncementBanner banner={updated} />);
     expect(responsiveBanner).toContain("--banner-mobile-height:280px;--banner-desktop-height:360px");
+    expect(responsiveBanner).toContain("max-md:h-(--banner-mobile-height)");
+    expect(responsiveBanner).toContain("md:h-(--banner-desktop-height)");
     for (const size of Object.values(fontSizes)) {
       expect(responsiveBanner).toContain(`font-size:${size}px`);
     }
@@ -462,6 +464,14 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(editableSettings).not.toContain('id="banner-radiusPx"');
     expect(editableSettings).toContain('aria-label="طريقة عرض الصورة"');
     expect(editableSettings).toContain("تفعيل البانر في الصفحة الرئيسية");
+    expect(editableSettings).toContain("المحتوى والرابط");
+    expect(editableSettings).toContain("المظهر والصورة");
+    expect(editableSettings).toContain("الأبعاد والخطوط");
+    expect(editableSettings).toContain("ظاهر للزوار");
+    expect(editableSettings).toContain('aria-label="تكبير العنوان الرئيسي"');
+    expect(editableSettings).not.toContain('type="number"');
+    expect(editableSettings).toContain('id="banner-font-title"');
+    expect(editableSettings).toContain('value="30"');
     expect(editableSettings).not.toContain("وصف الصورة لقارئات الشاشة");
     expect(editableSettings).not.toContain("موضع التركيز عند قصّ الصورة");
     expect(editableSettings).not.toContain("إظهاره في لوحة طالب الخدمة");
@@ -474,6 +484,13 @@ describe("Home announcement banner, settings, and permissions", () => {
     const disabledBannerSettings = renderToStaticMarkup(<HomeBannerSettings />);
     expect(disabledBannerSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
     expect(disabledBannerSettings).toContain("البانر مخفي في الصفحة الرئيسية.");
+    expect(disabledBannerSettings).toContain("إظهار البانر");
+
+    const interactiveBanner = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={DEFAULT_HOME_BANNER} preview onEditText={vi.fn()} />,
+    );
+    expect(interactiveBanner).toContain("اضغط لتعديل نص الشارة");
+    expect(interactiveBanner).toContain("اضغط لتعديل الملاحظة");
   });
 
   it("publishes an uploaded banner image with the layout, focus, and text in the same update", async () => {

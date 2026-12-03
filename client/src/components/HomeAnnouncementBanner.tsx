@@ -10,7 +10,7 @@ import {
   type HomeBannerVariant,
 } from "@shared/homeBanner";
 
-export type HomeBannerTextField = "title" | "description" | "buttonText";
+export type HomeBannerTextField = "badgeText" | "title" | "description" | "secondaryNote" | "buttonText";
 
 const VARIANT_STYLES: Record<
   HomeBannerVariant,
@@ -84,6 +84,9 @@ export function HomeAnnouncementBanner({
   const image = banner.image;
   const fontSizes = banner.fontSizes;
   const minimumHeight = maxHeightPx ? Math.min(minHeightPx, maxHeightPx) : minHeightPx;
+  const hasResponsiveMobileHeight = mobileMinHeightPx !== undefined && mobileMinHeightPx > 0;
+  const hasResponsiveDesktopHeight = mobileMinHeightPx !== undefined && minimumHeight > 0;
+  const hasExplicitHeight = Boolean(maxHeightPx || hasResponsiveMobileHeight || hasResponsiveDesktopHeight);
   const responsiveHeight = mobileMinHeightPx === undefined ? undefined : {
     "--banner-mobile-height": `${mobileMinHeightPx}px`,
     "--banner-desktop-height": `${minimumHeight}px`,
@@ -126,7 +129,14 @@ export function HomeAnnouncementBanner({
         "@container relative isolate mx-auto grid w-full overflow-hidden border shadow-sm",
         style.wrapper,
         imageSrc && "shadow-md",
-        responsiveHeight && "min-h-(--banner-mobile-height) md:min-h-(--banner-desktop-height)",
+        responsiveHeight && (
+          maxHeightPx
+            ? "min-h-(--banner-mobile-height) md:min-h-(--banner-desktop-height)"
+            : cn(
+                hasResponsiveMobileHeight ? "max-md:h-(--banner-mobile-height)" : "max-md:h-auto",
+                hasResponsiveDesktopHeight ? "md:h-(--banner-desktop-height)" : "md:h-auto",
+              )
+        ),
         className,
       )}
       style={{
@@ -146,7 +156,7 @@ export function HomeAnnouncementBanner({
         <div aria-hidden="true" className={cn("pointer-events-none absolute -end-10 -top-10 size-48 rounded-full blur-3xl", style.glow)} />
       )}
 
-      <div className={cn("relative", maxHeightPx && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
+      <div className={cn("relative", hasExplicitHeight && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
         <div className={cn(
           "flex min-w-0 flex-1 flex-col items-start gap-5 p-5 @lg:p-7",
           minHeightPx > 0 && (responsiveHeight ? "md:justify-center" : "justify-center"),
@@ -167,7 +177,19 @@ export function HomeAnnouncementBanner({
             <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
               <span className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}>
                 <Sparkles className="size-3 shrink-0" aria-hidden="true" />
-                <span className="wrap-anywhere" style={{ fontSize: fontSizes?.badgeText }}>{banner.badgeText}</span>
+                {onEditText ? (
+                  <button
+                    type="button"
+                    title="اضغط لتعديل نص الشارة"
+                    className="cursor-pointer rounded wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-white"
+                    style={{ fontSize: fontSizes?.badgeText }}
+                    onClick={() => onEditText("badgeText")}
+                  >
+                    {banner.badgeText}
+                  </button>
+                ) : (
+                  <span className="wrap-anywhere" style={{ fontSize: fontSizes?.badgeText }}>{banner.badgeText}</span>
+                )}
               </span>
               <h2 className={cn(
                 "wrap-anywhere text-lg font-extrabold leading-tight text-foreground @lg:text-xl",
@@ -175,7 +197,12 @@ export function HomeAnnouncementBanner({
                 isCover && "text-white",
               )} style={{ fontSize: fontSizes?.title }}>
                 {onEditText ? (
-                  <button type="button" className="cursor-pointer text-start hover:underline" onClick={() => onEditText("title")}>
+                  <button
+                    type="button"
+                    title="اضغط لتعديل العنوان"
+                    className="cursor-pointer rounded-md text-start transition hover:outline-1 hover:outline-dashed hover:outline-current/40 focus-visible:outline-2 focus-visible:outline-primary"
+                    onClick={() => onEditText("title")}
+                  >
                     {banner.title}
                   </button>
                 ) : banner.title}
@@ -185,14 +212,28 @@ export function HomeAnnouncementBanner({
                 isCover && "text-slate-100 @lg:text-base",
               )} style={{ fontSize: fontSizes?.description }}>
                 {onEditText ? (
-                  <button type="button" className="cursor-pointer whitespace-pre-line text-start hover:underline" onClick={() => onEditText("description")}>
+                  <button
+                    type="button"
+                    title="اضغط لتعديل الوصف"
+                    className="cursor-pointer rounded-md whitespace-pre-line text-start transition hover:outline-1 hover:outline-dashed hover:outline-current/40 focus-visible:outline-2 focus-visible:outline-primary"
+                    onClick={() => onEditText("description")}
+                  >
                     {banner.description}
                   </button>
                 ) : banner.description}
               </p>
               {banner.secondaryNote && (
                 <p className={cn("text-xs font-semibold leading-relaxed wrap-anywhere", style.note, isCover && "text-slate-200 dark:text-slate-200")} style={{ fontSize: fontSizes?.secondaryNote }}>
-                  {banner.secondaryNote}
+                  {onEditText ? (
+                    <button
+                      type="button"
+                      title="اضغط لتعديل الملاحظة"
+                      className="cursor-pointer rounded text-start hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                      onClick={() => onEditText("secondaryNote")}
+                    >
+                      {banner.secondaryNote}
+                    </button>
+                  ) : banner.secondaryNote}
                 </p>
               )}
             </div>
@@ -212,7 +253,8 @@ export function HomeAnnouncementBanner({
         </div>
         {isSide && (
           <div className={cn(
-            "relative order-first aspect-2/1 min-h-36 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto",
+            "relative order-first aspect-2/1 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto",
+            hasResponsiveMobileHeight ? "max-md:min-h-0" : "min-h-36",
             minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-64",
           )}>
             {bannerArt}
