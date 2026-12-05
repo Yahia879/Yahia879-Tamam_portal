@@ -56,6 +56,10 @@ type PrimaryRole = "imam" | "muezzin" | "donor" | "other" | "";
 type DonorType = "land" | "in_kind" | "financial" | "other" | "";
 
 function formatErrorMessage(message: string): string {
+  if (!message) return "حدث خطأ أثناء التسجيل، يرجى المحاولة مرة أخرى";
+  if (/Failed query:|insert into\s+`?users`?|ER_DUP_ENTRY|Duplicate entry/i.test(message)) {
+    return "تعذر إنشاء الحساب؛ قد يكون البريد الإلكتروني مستخدماً مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر أو المحاولة لاحقاً";
+  }
   try {
     if (message.startsWith('[') && message.endsWith(']')) {
       const parsed = JSON.parse(message);
@@ -206,9 +210,6 @@ export default function Register() {
       toast.success("شكراً لكم، تم استلام بياناتكم بنجاح، وسيقوم فريق الجمعية بالتواصل معكم عند الحاجة لاستكمال المعلومات أو متابعة الطلب.");
       setIsSuccess(true);
     },
-    onError: (error) => {
-      toast.error(formatErrorMessage(error.message) || "حدث خطأ في التسجيل");
-    },
   });
 
   // طفرة إرسال طلب التبرع أو الاستفسار العام (دون حساب)
@@ -310,8 +311,11 @@ export default function Register() {
         });
 
         if (!availability.available) {
-          if (availability.reason === "email") toast.error("البريد الإلكتروني مسجل مسبقاً");
-          else if (availability.reason === "phone") toast.error("رقم الجوال مسجل مسبقاً");
+          if (availability.reason === "email") {
+            toast.error(availability.message || "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر");
+          } else if (availability.reason === "phone") {
+            toast.error(availability.message || "رقم الجوال مسجل مسبقاً");
+          }
           setIsSubmitting(false);
           return;
         }
@@ -331,7 +335,7 @@ export default function Register() {
           proofDocument: proofUrl,
         });
       } catch (err: any) {
-        toast.error(err.message || "حدث خطأ أثناء إنشاء الحساب");
+        toast.error(formatErrorMessage(err?.message || "") || "حدث خطأ أثناء إنشاء الحساب");
       } finally {
         setIsSubmitting(false);
       }
