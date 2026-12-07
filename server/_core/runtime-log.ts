@@ -1,41 +1,37 @@
-import { mkdir, appendFile, rename, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
+import { persistRuntimeEntries, requestRuntimeLogReplay } from "./audit-database";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { RequestHandler } from "express";
 import {
   createRuntimeLogEntry, runtimeErrorCode,
-  type LogDetails, type LogKind, type RuntimeLogEntry,
+  type LogDetails, type LogKind, type LogSource, type RuntimeLogEntry,
 } from "../../shared/runtime-log";
+
+export { runtimeLogDirectory } from "./audit-files";
 
 const queueLimit = 512;
 const batchDelayMs = 25;
 const fileLimitBytes = 4 * 1024 * 1024;
 
-export function createServerRuntimeLogger(directory: string, maxFileBytes = fileLimitBytes) {
+export function createServerRuntimeLogger(
+  directory: string,
+  maxFileBytes = fileLimitBytes,
+  persist?: (entries: RuntimeLogEntry[]) => Promise<void>,
+) {
   const pending: Record<LogKind, RuntimeLogEntry[]> = { action: [], exception: [] };
   let writing = false;
-
-  async function append(kind: LogKind, entries: RuntimeLogEntry[]) {
-    if (!entries.length) return;
-    const file = join(directory, kind + ".jsonl");
-    const content = entries.map(entry => JSON.stringify(entry)).join("\n") + "\n";
-    try {
-      const size = (await stat(file)).size;
-      if (size + Buffer.byteLength(content) > maxFileBytes) {
-        await rename(file, file + ".previous");
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    await appendFile(file, content, { encoding: "utf8", mode: 0o600 });
-  }
 
   async function writeBatch() {
     const actions = pending.action.splice(0);
     const exceptions = pending.exception.splice(0);
     try {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      await Promise.allSettled([append("action", actions), append("exception", exceptions)]);
+      await Promise.allSettled([
+        appendAuditFile(directory, "action", actions, maxFileBytes),
+        appendAuditFile(directory, "exception", exceptions, maxFileBytes),
+        persist?.([...actions, ...exceptions]),
+      ]);
     } catch {
       // Failure to write diagnostics must not affect requests.
     } finally {
@@ -47,22 +43,30 @@ export function createServerRuntimeLogger(directory: string, maxFileBytes = file
     }
   }
 
-  return (kind: LogKind, details: LogDetails) => {
-    if (pending[kind].length === queueLimit) return;
-    pending[kind].push(createRuntimeLogEntry("backend", kind, details));
-    if (writing) return;
-    writing = true;
-    setTimeout(() => void writeBatch(), batchDelayMs);
+  return (kind: LogKind, details: LogDetails, source: LogSource = "backend", timestamp?: number) => {
+    if (pending[kind].length === queueLimit) return false;
+    const entry = createRuntimeLogEntry(source, kind, details);
+    if (timestamp !== undefined) entry.timestamp = timestamp;
+    if (persist) entry.eventKey ??= randomUUID();
+    pending[kind].push(entry);
+    if (!writing) {
+      writing = true;
+      setTimeout(() => void writeBatch(), batchDelayMs);
+    }
+    return true;
   };
 }
 
-export function runtimeLogDirectory() {
-  return resolve(process.env.MANARA_RUNTIME_LOG_DIR || "logs/runtime");
-}
-
-export const recordServerLog = createServerRuntimeLogger(runtimeLogDirectory());
+export const recordServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined, async entries => {
+  try {
+    await persistRuntimeEntries(entries);
+  } catch {
+    requestRuntimeLogReplay();
+  }
+});
 
 export const logHttpActivity: RequestHandler = (req, res, next) => {
+  if (req.path.replace(/\/$/, "") === "/runtime-logs/events") return next();
   const started = performance.now();
   res.once("finish", () => {
     // tRPC writes per procedure, including calls that share an HTTP batch.
@@ -97,6 +101,7 @@ export function installProcessExceptionLog() {
         operation: origin,
         code: runtimeErrorCode(error),
         fatal: true,
+        eventKey: randomUUID(),
       });
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeFileSync(join(directory, "fatal-exception.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });

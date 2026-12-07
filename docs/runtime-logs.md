@@ -1,15 +1,19 @@
-# Manara runtime logs
+# Manara runtime audit
 
-Open **الإعدادات → سجل النظام** (`/runtime-logs`) in the Manara web dashboard as a super admin or system admin. Select the source and either actions or exceptions. Search uses the operation, status, error code or account ID. The date filter applies a rolling period, and dates in the table use Saudi Arabia time. Use **تصدير الصفحة** to download the displayed page as JSON.
+Web and mobile submit action and exception batches to their configured Manara backend. The backend records these alongside its own events. Normal requests do not wait for the diagnostic file or database writes.
 
-| Source | What the page reads |
-| --- | --- |
-| Server | The current and previous action or exception JSONL files under `logs/runtime/`, including the last fatal Node error under exceptions |
-| This browser | The action and exception stores in `manara-runtime-log` IndexedDB on this origin |
-| Mobile | An on-demand clipboard export from **حسابي → نسخ سجل التشخيص** in the mobile app. Paste it into **استيراد سجل الموبايل** in the web dashboard to view it locally in that tab. |
+| Record type | MySQL or MariaDB | Server file under `logs/runtime/` |
+| --- | --- | --- |
+| Actions | `sys_action_logs` | `action.jsonl` |
+| Exceptions | `sys_exception_logs` | `exception.jsonl` |
+| Change history | `sys_change_history` | `changes.jsonl` |
 
-The logger records operations and diagnostic metadata such as timestamps, status and duration. Server tRPC records include an authenticated account ID when available. Credentials, input and response bodies, cookies, query strings and raw error messages and stacks are excluded. The existing business audit is available for detailed history.
+## Setup and verification
 
-The browser and mobile each retain the last 256 entries per kind. The server retains the current and one previous file per kind, with a 4 MiB rotation limit. Use an absolute `MANARA_RUNTIME_LOG_DIR` to put the files on a persistent volume. Give each independent server process its own log directory. Server-side file reads run only when the protected dashboard API is requested.
+Apply the application schema first, then run `pnpm db:runtime-audit` with the deployment's `DATABASE_URL`. The command provisions the audit tables and installs the history triggers for existing Manara tables with primary keys. The configured database account needs table creation and trigger privileges during setup. The server also attempts setup in the background at startup, after the application's schema checks. Re-run the setup after applying a schema migration to install or update coverage for changed tables.
 
-Log writes are asynchronous during normal operation. Storage failures, overload or immediate process termination can drop pending entries. Browser and mobile logs do not transmit automatically.
+Open **الإعدادات → سجل النظام** (`/runtime-logs`) as a super admin or system admin. The action, exception and change history tabs support source filtering, date filtering, search, pagination, details and JSON export. The history tab also filters by create, update or delete and shows before and after values and the actor when available. Mobile and web arrive automatically. The mobile clipboard option remains available for inspecting local diagnostics from an older build or an offline device.
+
+History captures direct inserts, real updates and deletes in the committed database transaction. Failed or rolled-back writes leave no history. Logging uses the table's primary key, and business writes from web and mobile include the authenticated actor and procedure when available. Duplicate audit tables, credential stores and counters are excluded. Unchanged values and updates limited to technical sign-in or timestamp fields do not create history. MySQL foreign-key cascades and TRUNCATE do not invoke row triggers, so those indirect or administrative operations are outside this history. Audit snapshots redact confidential fields, documents and unstructured text. Runtime logs omit request bodies, response bodies, credentials, cookies, query strings and raw error messages and stacks.
+
+The central dashboard reads the indexed database tables on demand. Action and exception writes use a separate pool and are buffered. History triggers add a local database write to changed rows without querying the before and after state over the network. The database record and the history row commit together, and a background worker mirrors history to disk. Retained diagnostic files are replayed into the database on startup and after a temporary database write failure. Set an absolute `MANARA_RUNTIME_LOG_DIR` on persistent storage to retain the rotated files.

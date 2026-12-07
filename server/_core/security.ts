@@ -131,7 +131,7 @@ export async function securityMiddleware(req: Request, res: Response, next: Next
       if (isAllowed) {
         res.setHeader("Access-Control-Allow-Origin", origin);
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Manara-Client");
         res.setHeader("Access-Control-Allow-Credentials", "true");
       } else {
         // Log blocked cross-origin request

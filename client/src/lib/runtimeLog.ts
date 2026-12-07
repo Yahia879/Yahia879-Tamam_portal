@@ -1,5 +1,6 @@
 import { TRPCClientError, type TRPCLink } from "@trpc/client";
 import { observable } from "@trpc/server/observable";
+import { flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
 import type { AppRouter } from "../../../server/routers";
 import {
   createRuntimeLogEntry, runtimeErrorCode,
@@ -27,16 +28,6 @@ function openLogDatabase() {
     throw error;
   });
   return database;
-}
-
-export async function readBrowserRuntimeLogs(kind: LogKind): Promise<unknown[]> {
-  await flush();
-  const db = await openLogDatabase();
-  return new Promise((resolve, reject) => {
-    const request = db.transaction(kind).objectStore(kind).getAll();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
 }
 
 function scheduleWrite() {
@@ -80,8 +71,10 @@ async function flush() {
 
 export function recordWebLog(kind: LogKind, details: LogDetails) {
   if (pending[kind].length === limit) return;
-  pending[kind].push(createRuntimeLogEntry("web", kind, details));
+  const entry = createRuntimeLogEntry("web", kind, { ...details, eventKey: newWebLogKey() });
+  pending[kind].push(entry);
   scheduleWrite();
+  queueWebCentralLog(entry);
 }
 
 export function installWebRuntimeLog() {
@@ -98,8 +91,12 @@ export function installWebRuntimeLog() {
     recordWebLog("exception", { operation: "unhandledrejection", code: runtimeErrorCode(event.reason) });
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flush();
+    if (document.visibilityState === "hidden") {
+      void flush();
+      void flushWebCentralLogs();
+    }
   });
+  window.addEventListener("online", () => void flushWebCentralLogs());
   recordWebLog("action", { operation: "app.open" });
 }
 

@@ -56,6 +56,8 @@ import axios from "axios";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
 import { installProcessExceptionLog, logHttpActivity, recordServerLog } from "./runtime-log";
 import { runtimeErrorCode } from "../../shared/runtime-log";
+import { ingestRuntimeLogs } from "./audit-ingest";
+import { startRuntimeAudit } from "./audit-background";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -84,6 +86,8 @@ async function startServer() {
 
   // Apply security headers & CORS policy validation globally
   app.use(securityMiddleware);
+
+  app.post("/api/runtime-logs/events", express.json({ limit: "24kb" }), ingestRuntimeLogs);
 
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
@@ -173,6 +177,7 @@ async function startServer() {
             code: error.code,
             status,
             userId: ctx?.user?.id,
+            userRole: ctx?.user?.role,
           });
         }
         console.error(`[tRPC ${type || "request"} error on '${path}']:`, error);
@@ -220,6 +225,7 @@ async function startServer() {
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
     startCompletedProjectSurplusSettlement();
+    startRuntimeAudit();
   });
 }
 

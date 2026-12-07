@@ -102,6 +102,7 @@ const trpcClient = trpc.createClient({
     runtimeLogLink,
     httpBatchLink({
       url: "/api/trpc",
+      headers: { "X-Manara-Client": "web" },
       transformer: superjson,
       async fetch(input, init) {
         const response = await globalThis.fetch(input, {

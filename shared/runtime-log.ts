@@ -4,6 +4,8 @@ export type LogDetails = {
   durationMs?: number;
   code?: string;
   userId?: number;
+  userRole?: string;
+  eventKey?: string;
   line?: number;
   column?: number;
   fatal?: boolean;
@@ -34,11 +36,11 @@ export function runtimeErrorCode(error: unknown): string {
 export function createRuntimeLogEntry(
   source: LogSource,
   kind: LogKind,
-  { operation, status, durationMs, code, userId, line, column, fatal }: LogDetails,
+  { operation, status, durationMs, code, userId, userRole, eventKey, line, column, fatal }: LogDetails,
 ): RuntimeLogEntry {
   return {
     source, kind, timestamp: Date.now(), operation, status,
     durationMs: durationMs === undefined ? undefined : Math.round(durationMs * 100) / 100,
-    code, userId, line, column, fatal,
+    code, userId, userRole, eventKey, line, column, fatal,
   };
 }

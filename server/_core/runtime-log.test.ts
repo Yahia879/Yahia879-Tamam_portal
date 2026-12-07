@@ -43,6 +43,22 @@ it("persists actions and exceptions separately using only the diagnostic fields"
   });
 });
 
+it("keeps central file copies for every source when database persistence fails", async () => {
+  const persist = vi.fn().mockRejectedValue(new Error("database temporarily unavailable"));
+  const record = createServerRuntimeLogger(directory, undefined, persist);
+  record("action", { operation: "route./", eventKey: "web-fixture-event" }, "web", 100);
+  record("exception", { operation: "native.error", eventKey: "mobile-fixture-event" }, "mobile", 200);
+
+  await vi.waitFor(async () => {
+    expect(persist).toHaveBeenCalledWith([
+      expect.objectContaining({ source: "web", eventKey: "web-fixture-event", timestamp: 100 }),
+      expect.objectContaining({ source: "mobile", eventKey: "mobile-fixture-event", timestamp: 200 }),
+    ]);
+    expect(await readEntries("action.jsonl")).toMatchObject([{ source: "web", timestamp: 100 }]);
+    expect(await readEntries("exception.jsonl")).toMatchObject([{ source: "mobile", timestamp: 200 }]);
+  });
+});
+
 it("retains one previous file when the current action log reaches its size limit", async () => {
   const record = createServerRuntimeLogger(directory, 160);
   for (const [index, operation] of ["first", "second", "third"].entries()) {

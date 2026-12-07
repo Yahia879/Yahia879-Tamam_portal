@@ -72,4 +72,9 @@ it("requires a signed-in administrator to read backend runtime logs", async () =
   await expect(caller("project_manager").list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
   await expect(caller("system_admin").list(all)).resolves.toMatchObject({ total: 0 });
   await expect(caller("super_admin").list(all)).resolves.toMatchObject({ total: 0 });
+
+  const history = { action: "all", table: "", period: "all", search: "", page: 1 } as const;
+  await expect(caller().history(history)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  await expect(caller("project_manager").history(history)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(caller("super_admin").history(history)).resolves.toMatchObject({ total: 0 });
 });

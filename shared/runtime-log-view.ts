@@ -2,12 +2,18 @@ import { z } from "zod";
 import type { RuntimeLogEntry } from "./runtime-log";
 
 export const runtimeLogPageSize = 25;
-export const runtimeLogListInput = z.object({
-  kind: z.enum(["action", "exception"]),
+const listInput = z.object({
+  source: z.enum(["all", "backend", "web", "mobile"]).default("all"),
   page: z.number().int().min(1).max(10_000),
   search: z.string().trim().max(120),
   period: z.enum(["all", "day", "week", "month"]),
 });
+export const runtimeLogListInput = listInput.extend({ kind: z.enum(["action", "exception"]) });
+export const runtimeHistoryListInput = listInput.extend({
+  action: z.enum(["all", "CREATE", "UPDATE", "DELETE"]),
+  table: z.string().trim().max(64),
+});
+export type RuntimeHistoryListInput = z.infer<typeof runtimeHistoryListInput>;
 export type RuntimeLogListInput = z.infer<typeof runtimeLogListInput>;
 
 export const runtimeLogEntrySchema = z.object({
@@ -19,10 +25,21 @@ export const runtimeLogEntrySchema = z.object({
   status: z.number().int().min(100).max(599).optional(),
   durationMs: z.number().finite().nonnegative().optional(),
   userId: z.number().int().positive().optional(),
+  userRole: z.string().max(80).optional(),
+  eventKey: z.string().max(36).optional(),
   line: z.number().int().nonnegative().optional(),
   column: z.number().int().nonnegative().optional(),
   fatal: z.boolean().optional(),
 });
+
+export const runtimeHistoryEntrySchema = z.object({
+  id: z.string(), table: z.string(), recordId: z.string(), action: z.enum(["CREATE", "UPDATE", "DELETE"]),
+  source: z.enum(["backend", "web", "mobile"]), operation: z.string().optional(),
+  userId: z.number().optional(), userRole: z.string().optional(),
+  oldValues: z.record(z.string(), z.unknown()).nullable(), newValues: z.record(z.string(), z.unknown()).nullable(),
+  changedFields: z.array(z.string()).nullable(), timestamp: z.number(),
+});
+export type RuntimeHistoryEntry = z.infer<typeof runtimeHistoryEntrySchema>;
 
 export const mobileLogFormat = "manara-mobile-runtime-v1";
 export const mobileLogImportSchema = z.object({
@@ -36,7 +53,7 @@ export function paginateRuntimeLogs(entries: RuntimeLogEntry[], input: RuntimeLo
   const search = input.search.toLowerCase();
   const since = periodDays[input.period] ? now - periodDays[input.period] * 86_400_000 : 0;
   const matches = entries.filter(entry => {
-    if (entry.kind !== input.kind || entry.timestamp < since) return false;
+    if (entry.kind !== input.kind || entry.timestamp < since || (input.source && input.source !== "all" && entry.source !== input.source)) return false;
     return !search || [entry.operation, entry.code, entry.status, entry.userId]
       .some(value => String(value ?? "").toLowerCase().includes(search));
   });

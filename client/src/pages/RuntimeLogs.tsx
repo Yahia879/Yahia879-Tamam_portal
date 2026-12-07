@@ -1,8 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   Activity, ArrowDownToLine, ChevronLeft, ChevronRight, ClipboardPaste, Eye, ListFilter,
-  Monitor, RefreshCw, Search, Server, ShieldAlert, Smartphone,
+  History, Layers, Monitor, RefreshCw, Search, Server, ShieldAlert, Smartphone,
 } from "lucide-react";
 import { toast } from "sonner";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -15,23 +14,26 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { readBrowserRuntimeLogs } from "@/lib/runtimeLog";
+import { historyActions, RuntimeHistoryDetails, RuntimeHistoryRows } from "@/components/RuntimeHistory";
 import { trpc } from "@/lib/trpc";
-import type { LogKind, LogSource, RuntimeLogEntry } from "@shared/runtime-log";
+import type { LogSource, RuntimeLogEntry } from "@shared/runtime-log";
 import {
-  mobileLogImportSchema, paginateRuntimeLogs, runtimeLogEntrySchema, runtimeLogListInput,
-  type RuntimeLogListInput,
+  mobileLogImportSchema, paginateRuntimeLogs, runtimeHistoryListInput, runtimeLogListInput,
+  type RuntimeHistoryEntry, type RuntimeHistoryListInput, type RuntimeLogListInput,
 } from "@shared/runtime-log-view";
 
 const sources = [
+  { id: "all", label: "جميع المصادر", icon: Layers },
   { id: "backend", label: "الخادم", icon: Server },
-  { id: "web", label: "هذا المتصفح", icon: Monitor },
+  { id: "web", label: "الويب", icon: Monitor },
   { id: "mobile", label: "الموبايل", icon: Smartphone },
 ] as const;
 const kinds = [
   { id: "action", label: "سجل الإجراءات", icon: Activity },
   { id: "exception", label: "سجل الاستثناءات", icon: ShieldAlert },
 ] as const;
+const tabs = [...kinds, { id: "history", label: "سجل التغييرات", icon: History }] as const;
+type View = (typeof tabs)[number]["id"];
 const periods = [
   { id: "all", label: "كل الفترات" },
   { id: "day", label: "آخر ٢٤ ساعة" },
@@ -69,7 +71,7 @@ function Operation({ entry }: { entry: RuntimeLogEntry }) {
   );
 }
 
-function exportPage(entries: RuntimeLogEntry[], source: LogSource, kind: LogKind) {
+function exportPage(entries: readonly unknown[], source: RuntimeLogListInput["source"], kind: View) {
   const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -89,6 +91,7 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
   ];
   if (entry.code) fields.push(["رمز الاستثناء", <bdi>{entry.code}</bdi>]);
   if (entry.userId) fields.push(["معرّف الحساب", arabicNumber.format(entry.userId)]);
+  if (entry.userRole) fields.push(["دور الحساب", <bdi>{entry.userRole}</bdi>]);
   if (entry.line !== undefined) fields.push(["سطر الخطأ", arabicNumber.format(entry.line)]);
   if (entry.column !== undefined) fields.push(["عمود الخطأ", arabicNumber.format(entry.column)]);
   if (entry.fatal) fields.push(["نوع الاستثناء", "خطأ أوقف التطبيق"]);
@@ -105,8 +108,12 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
 }
 
 export default function RuntimeLogs() {
-  const [source, setSource] = useState<LogSource>("backend");
-  const [input, setInput] = useState<RuntimeLogListInput>({ kind: "action", search: "", period: "all", page: 1 });
+  const [view, setView] = useState<View>("action");
+  const [historyAction, setHistoryAction] = useState<RuntimeHistoryListInput["action"]>("all");
+  const [input, setInput] = useState<RuntimeLogListInput>({ source: "all", kind: "action", search: "", period: "all", page: 1 });
+  const source = input.source;
+  const isHistory = view === "history";
+  const [selectedChange, setSelectedChange] = useState<RuntimeHistoryEntry | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [selectedEntry, setSelectedEntry] = useState<RuntimeLogEntry | null>(null);
   const [mobileEntries, setMobileEntries] = useState<RuntimeLogEntry[] | null>(null);
@@ -114,28 +121,24 @@ export default function RuntimeLogs() {
   const [importText, setImportText] = useState("");
   const [importError, setImportError] = useState("");
 
-  const backend = trpc.runtimeLogs.list.useQuery(input, {
-    enabled: source === "backend", refetchOnWindowFocus: false, retry: false,
+  const isImported = !isHistory && source === "mobile" && mobileEntries !== null;
+  const runtime = trpc.runtimeLogs.list.useQuery(input, {
+    enabled: !isHistory && !isImported, refetchOnWindowFocus: false, retry: false,
   });
-  const browser = useQuery({
-    queryKey: ["manara", "browser-runtime-logs", input.kind],
-    queryFn: async () => {
-      const values = await readBrowserRuntimeLogs(input.kind);
-      return values.flatMap(value => {
-        const parsed = runtimeLogEntrySchema.safeParse(value);
-        return parsed.success && parsed.data.source === "web" ? [parsed.data] : [];
-      });
-    },
-    enabled: source === "web", refetchOnWindowFocus: false, retry: false,
+  const history = trpc.runtimeLogs.history.useQuery({ ...input, action: historyAction, table: "" }, {
+    enabled: isHistory, refetchOnWindowFocus: false, retry: false,
   });
-  const snapshot = source === "backend" ? backend.data
-    : paginateRuntimeLogs(source === "web" ? browser.data ?? [] : mobileEntries ?? [], input);
-  const loading = source === "backend" ? backend.isFetching : source === "web" && browser.isFetching;
-  const loadFailed = source === "backend" ? backend.isError : source === "web" && browser.isError;
-  const visible = snapshot?.entries ?? [];
+  const activeQuery = isHistory ? history : runtime;
+  const runtimeSnapshot = isImported ? paginateRuntimeLogs(mobileEntries ?? [], input) : runtime.data;
+  const snapshot = isHistory ? history.data : runtimeSnapshot;
+  const loading = !isImported && activeQuery.isFetching;
+  const loadFailed = !isImported && activeQuery.isError;
+  const visible = runtimeSnapshot?.entries ?? [];
+  const visibleChanges = history.data?.entries ?? [];
+  const exportEntries = isHistory ? visibleChanges : visible;
   const page = snapshot?.page ?? input.page;
   const pageCount = snapshot?.pageCount ?? 1;
-  const canExport = visible.length > 0 && !loading && !loadFailed;
+  const canExport = exportEntries.length > 0 && !loading && !loadFailed;
 
   function applySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -143,8 +146,7 @@ export default function RuntimeLogs() {
   }
 
   function refresh() {
-    if (source === "backend") void backend.refetch();
-    if (source === "web") void browser.refetch();
+    if (!isImported) void activeQuery.refetch();
   }
 
   function importMobile(event: FormEvent<HTMLFormElement>) {
@@ -172,30 +174,24 @@ export default function RuntimeLogs() {
             </div>
             <div>
               <h1 id="runtime-logs-title" className="text-2xl font-bold tracking-tight sm:text-3xl">سجل النظام</h1>
-              <p className="mt-1 text-sm text-muted-foreground">متابعة الإجراءات والاستثناءات في منارة</p>
+              <p className="mt-1 text-sm text-muted-foreground">الإجراءات والاستثناءات وتغييرات البيانات</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {source === "mobile" ? (
-              <Button variant="outline" onClick={() => { setImportError(""); setImportOpen(true); }}>
-                <ClipboardPaste aria-hidden="true" /> استيراد سجل الموبايل
-              </Button>
-            ) : (
-              <Button variant="outline" onClick={refresh} disabled={loading}>
-                <RefreshCw aria-hidden="true" /> تحديث
-              </Button>
-            )}
-            <Button onClick={() => exportPage(visible, source, input.kind)} disabled={!canExport}>
+            {!isImported && <Button variant="outline" onClick={refresh} disabled={loading}>
+              <RefreshCw aria-hidden="true" /> تحديث
+            </Button>}
+            <Button onClick={() => exportPage(exportEntries, source, view)} disabled={!canExport}>
               <ArrowDownToLine aria-hidden="true" /> تصدير الصفحة
             </Button>
           </div>
         </header>
 
-        <div className="grid grid-cols-3 gap-2 sm:gap-3" role="group" aria-label="مصدر السجل">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3" role="group" aria-label="مصدر السجل">
           {sources.map(({ id, label, icon: Icon }) => (
             <Button key={id} variant="outline" aria-pressed={source === id}
               className="h-12 gap-2 px-2 text-xs aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary sm:h-14 sm:text-sm"
-              onClick={() => { setSource(id); setInput(current => ({ ...current, page: 1 })); }}>
+              onClick={() => setInput(current => ({ ...current, source: id, page: 1 }))}>
               <Icon aria-hidden="true" /> {label}
             </Button>
           ))}
@@ -204,15 +200,23 @@ export default function RuntimeLogs() {
         <Card className="gap-0 overflow-hidden py-0 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-3 sm:px-5">
             <div className="flex flex-wrap gap-1 rounded-xl bg-muted/70 p-1" role="group" aria-label="نوع السجل">
-              {kinds.map(({ id, label, icon: Icon }) => (
-                <Button key={id} variant="ghost" size="sm" aria-pressed={input.kind === id}
+              {tabs.map(({ id, label, icon: Icon }) => (
+                <Button key={id} variant="ghost" size="sm" aria-pressed={view === id}
                   className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
-                  onClick={() => setInput(current => ({ ...current, kind: id, page: 1 }))}>
+                  onClick={() => {
+                    setView(id);
+                    setInput(current => ({ ...current, kind: id === "history" ? current.kind : id, page: 1 }));
+                  }}>
                   <Icon aria-hidden="true" /> {label}
                 </Button>
               ))}
             </div>
-            {source === "mobile" && mobileEntries !== null && (
+            {!isHistory && source === "mobile" && !isImported && (
+              <Button size="sm" variant="ghost" onClick={() => { setImportError(""); setImportOpen(true); }}>
+                <ClipboardPaste aria-hidden="true" /> استيراد سجل محلي
+              </Button>
+            )}
+            {isImported && (
               <Button size="sm" variant="ghost" onClick={() => { setMobileEntries(null); setInput(current => ({ ...current, page: 1 })); }}>
                 إزالة السجل المستورد
               </Button>
@@ -223,7 +227,7 @@ export default function RuntimeLogs() {
             <form onSubmit={applySearch} className="flex w-full items-center gap-2 sm:w-auto">
               <div className="relative min-w-0 flex-1 sm:w-56">
                 <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input aria-label="البحث في السجل" placeholder="ابحث بالعملية أو الرمز" className="ps-9"
+                <Input aria-label="البحث في السجل" placeholder={isHistory ? "الجدول أو رقم السجل" : "العملية أو الرمز"} className="ps-9"
                   maxLength={120} value={searchDraft} onChange={event => setSearchDraft(event.target.value)} />
               </div>
               <Button type="submit" variant="outline">بحث</Button>
@@ -234,6 +238,19 @@ export default function RuntimeLogs() {
                 </Button>
               )}
             </form>
+            {isHistory && <Select value={historyAction} onValueChange={action => {
+              const selected = runtimeHistoryListInput.shape.action.safeParse(action);
+              if (selected.success) {
+                setHistoryAction(selected.data);
+                setInput(current => ({ ...current, page: 1 }));
+              }
+            }}>
+              <SelectTrigger aria-label="نوع التغيير" className="w-full sm:w-36"><SelectValue /></SelectTrigger>
+              <SelectContent dir="rtl">
+                <SelectItem value="all">كل التغييرات</SelectItem>
+                {historyActions.map(action => <SelectItem key={action.id} value={action.id}>{action.label}</SelectItem>)}
+              </SelectContent>
+            </Select>}
             <Select value={input.period} onValueChange={period => {
               const selected = runtimeLogListInput.shape.period.safeParse(period);
               if (selected.success) setInput(current => ({ ...current, period: selected.data, page: 1 }));
@@ -257,14 +274,13 @@ export default function RuntimeLogs() {
                 <p className="font-semibold">تعذّر تحميل السجل</p>
                 <Button variant="outline" className="mt-3" onClick={refresh}>إعادة المحاولة</Button>
               </div>
-            ) : visible.length === 0 ? (
+            ) : exportEntries.length === 0 ? (
               <div className="px-5 py-12 text-center">
                 <Activity className="mx-auto mb-3 size-6 text-muted-foreground" aria-hidden="true" />
-                <p className="font-semibold">{source === "mobile" && !mobileEntries ? "استورد سجلًا من تطبيق منارة" : "لا توجد سجلات مطابقة"}</p>
-                {source === "mobile" && !mobileEntries && (
-                  <p className="mt-1 text-sm text-muted-foreground">من صفحة «حسابي» في التطبيق، اختر «نسخ سجل التشخيص».</p>
-                )}
+                <p className="font-semibold">لا توجد سجلات مطابقة</p>
               </div>
+            ) : isHistory ? (
+              <RuntimeHistoryRows entries={visibleChanges} showDetails={setSelectedChange} sourceLabel={sourceLabel} />
             ) : (
               <>
                 <div className="hidden md:block">
@@ -273,6 +289,7 @@ export default function RuntimeLogs() {
                       <TableRow>
                         <TableHead scope="col" className="text-start">العملية</TableHead>
                         <TableHead scope="col" className="text-start">التاريخ والوقت</TableHead>
+                        <TableHead scope="col" className="text-start">المصدر</TableHead>
                         <TableHead scope="col" className="text-start">الحالة</TableHead>
                         <TableHead scope="col" className="text-start">المدة</TableHead>
                         <TableHead scope="col" className="text-end"><span className="sr-only">التفاصيل</span></TableHead>
@@ -283,6 +300,7 @@ export default function RuntimeLogs() {
                         <TableRow key={index}>
                           <TableCell className="max-w-72 whitespace-normal"><Operation entry={entry} /></TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{dateAndTime.format(entry.timestamp)}</TableCell>
+                          <TableCell>{sourceLabel(entry.source)}</TableCell>
                           <TableCell><Status entry={entry} /></TableCell>
                           <TableCell className="whitespace-nowrap text-xs tabular-nums"><Duration duration={entry.durationMs} /></TableCell>
                           <TableCell className="text-end">
@@ -306,6 +324,7 @@ export default function RuntimeLogs() {
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
                         <time>{dateAndTime.format(entry.timestamp)}</time>
+                        <span>{sourceLabel(entry.source)}</span>
                         <Status entry={entry} />
                         {entry.durationMs !== undefined && <Duration duration={entry.durationMs} />}
                       </div>
@@ -337,11 +356,21 @@ export default function RuntimeLogs() {
 
       <Dialog open={selectedEntry !== null} onOpenChange={open => { if (!open) setSelectedEntry(null); }}>
         <DialogContent dir="rtl">
-          <DialogHeader className="text-start">
+          <DialogHeader className="pe-8 text-right sm:text-right">
             <DialogTitle>تفاصيل السجل</DialogTitle>
             <DialogDescription>وقت التسجيل بتوقيت السعودية</DialogDescription>
           </DialogHeader>
           {selectedEntry && <Details entry={selectedEntry} />}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={selectedChange !== null} onOpenChange={open => { if (!open) setSelectedChange(null); }}>
+        <DialogContent dir="rtl" className="sm:max-w-2xl">
+          <DialogHeader className="pe-8 text-right sm:text-right">
+            <DialogTitle>تفاصيل التغيير</DialogTitle>
+            <DialogDescription>قيم الحقول قبل التغيير وبعده</DialogDescription>
+          </DialogHeader>
+          {selectedChange && <RuntimeHistoryDetails entry={selectedChange} sourceLabel={sourceLabel} />}
         </DialogContent>
       </Dialog>
 
@@ -350,7 +379,7 @@ export default function RuntimeLogs() {
         if (!open) { setImportText(""); setImportError(""); }
       }}>
         <DialogContent dir="rtl">
-          <DialogHeader className="text-start">
+          <DialogHeader className="pe-8 text-right sm:text-right">
             <DialogTitle>استيراد سجل الموبايل</DialogTitle>
             <DialogDescription>الصق سجل التشخيص المنسوخ من تطبيق منارة. يبقى السجل في هذه الصفحة حتى إغلاقها.</DialogDescription>
           </DialogHeader>

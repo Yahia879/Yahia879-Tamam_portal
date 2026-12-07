@@ -38,7 +38,7 @@ async function readLogFile(directory: string, filename: string, kind: LogKind): 
           continue;
         }
         const entry = runtimeLogEntrySchema.safeParse(parsed);
-        if (entry.success && entry.data.source === "backend" && entry.data.kind === kind) {
+        if (entry.success && entry.data.kind === kind) {
           entries.push(entry.data);
         }
       }
@@ -52,9 +52,13 @@ async function readLogFile(directory: string, filename: string, kind: LogKind): 
   }
 }
 
-export async function readServerRuntimeLogPage(input: RuntimeLogListInput, directory = runtimeLogDirectory()) {
-  const files = [input.kind + ".jsonl", input.kind + ".jsonl.previous"];
-  if (input.kind === "exception") files.push("fatal-exception.jsonl");
-  const entries = await Promise.all(files.map(file => readLogFile(directory, file, input.kind)));
-  return paginateRuntimeLogs(entries.flat(), input);
+export async function readRetainedRuntimeLogs(kind: LogKind, directory = runtimeLogDirectory()) {
+  const files = [kind + ".jsonl", kind + ".jsonl.previous"];
+  if (kind === "exception") files.push("fatal-exception.jsonl");
+  const entries = await Promise.all(files.map(file => readLogFile(directory, file, kind)));
+  return entries.flat();
+}
+
+export async function readServerRuntimeLogPage(input: RuntimeLogListInput, directory?: string) {
+  return paginateRuntimeLogs(await readRetainedRuntimeLogs(input.kind, directory), input);
 }

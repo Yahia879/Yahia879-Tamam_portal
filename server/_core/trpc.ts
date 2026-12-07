@@ -5,6 +5,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
 import { recordServerLog } from "./runtime-log";
+import { auditActor, clientLogSource } from "./audit-context";
 import type { TrpcContext } from "./context";
 import { UserRole } from "../../drizzle/schema";
 
@@ -17,12 +18,18 @@ const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type }) => {
   if (type !== "mutation") return next();
 
   const started = performance.now();
-  const result = await next();
+  const result = await auditActor.run({
+    userId: ctx.user?.id ?? null,
+    role: ctx.user?.role ?? null,
+    source: clientLogSource(ctx.req?.headers?.["x-manara-client"]),
+    operation: path,
+  }, next);
   recordServerLog("action", {
     operation: path,
     status: result.ok ? 200 : getHTTPStatusCodeFromError(result.error),
     durationMs: performance.now() - started,
     userId: ctx.user?.id,
+    userRole: ctx.user?.role,
     code: result.ok ? undefined : result.error.code,
   });
   return result;
