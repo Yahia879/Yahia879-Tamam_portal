@@ -1,7 +1,8 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, Redirect, useSearch } from "wouter";
+import { Route as WouterRoute, Switch, Redirect, useLocation, useSearch } from "wouter";
+import { recordWebLog } from "@/lib/runtimeLog";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DocumentTitleProvider } from "./contexts/DocumentTitleContext";
@@ -258,6 +259,15 @@ const MosqueDetailsWrapper = () => {
   const { user } = useAuth();
   if (user?.role === "service_requester") return <RequesterMosqueDetails />;
   return <MosqueDetails />;
+};
+
+const Route: typeof WouterRoute = props => {
+  const [location] = useLocation();
+  const template = typeof props.path === "string" ? props.path : "unmatched";
+  useEffect(() => {
+    recordWebLog("action", { operation: "route." + template });
+  }, [location, template]);
+  return <WouterRoute {...props} />;
 };
 
 function Router() {

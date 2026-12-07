@@ -53,6 +53,9 @@ import { securityMiddleware } from "./security";
 import { isOneDriveConfigured, getAccessToken } from "../storage";
 import fs from "fs";
 import axios from "axios";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { installProcessExceptionLog, logHttpActivity, recordServerLog } from "./runtime-log";
+import { runtimeErrorCode } from "../../shared/runtime-log";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -76,6 +79,8 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+
+  app.use("/api", logHttpActivity);
 
   // Apply security headers & CORS policy validation globally
   app.use(securityMiddleware);
@@ -152,10 +157,24 @@ async function startServer() {
   // tRPC API
   app.use(
     "/api/trpc",
+    (_req, res, next) => {
+      res.locals.runtimeTrpcRequest = true;
+      next();
+    },
     createExpressMiddleware({
       router: appRouter,
       createContext,
-      onError({ error, path, type }) {
+      onError({ error, path, type, ctx }) {
+        const status = getHTTPStatusCodeFromError(error);
+        if (status >= 500) {
+          const knownProcedure = path && Object.hasOwn(appRouter._def.procedures, path);
+          recordServerLog("exception", {
+            operation: knownProcedure ? path : "trpc.request",
+            code: error.code,
+            status,
+            userId: ctx?.user?.id,
+          });
+        }
         console.error(`[tRPC ${type || "request"} error on '${path}']:`, error);
       },
     })
@@ -204,4 +223,8 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+installProcessExceptionLog();
+startServer().catch(error => {
+  recordServerLog("exception", { operation: "server.start", code: runtimeErrorCode(error) });
+  console.error(error);
+});

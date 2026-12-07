@@ -3,6 +3,8 @@ import { COOKIE_NAME } from "../../shared/const";
 import { getSessionCookieOptions } from "./cookies";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { recordServerLog } from "./runtime-log";
 import type { TrpcContext } from "./context";
 import { UserRole } from "../../drizzle/schema";
 
@@ -11,7 +13,22 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 export const router = t.router;
-export const publicProcedure = t.procedure;
+const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type }) => {
+  if (type !== "mutation") return next();
+
+  const started = performance.now();
+  const result = await next();
+  recordServerLog("action", {
+    operation: path,
+    status: result.ok ? 200 : getHTTPStatusCodeFromError(result.error),
+    durationMs: performance.now() - started,
+    userId: ctx.user?.id,
+    code: result.ok ? undefined : result.error.code,
+  });
+  return result;
+});
+
+export const publicProcedure = loggedProcedure;
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -65,7 +82,7 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = loggedProcedure.use(requireUser);
 
 // الأدوار الإدارية التي لها صلاحيات واسعة
 const adminRoles: UserRole[] = ['super_admin', 'system_admin'];
@@ -93,7 +110,7 @@ const internalRoles: UserRole[] = [
   'corporate_comm'
 ];
 
-export const adminProcedure = t.procedure.use(
+export const adminProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -111,7 +128,7 @@ export const adminProcedure = t.procedure.use(
 );
 
 // إجراء للموظفين الداخليين فقط
-export const internalProcedure = t.procedure.use(
+export const internalProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -153,7 +170,7 @@ export const internalProcedure = t.procedure.use(
 );
 
 // إجراء لإدارة الطلبات
-export const requestManagementProcedure = t.procedure.use(
+export const requestManagementProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
