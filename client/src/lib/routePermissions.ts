@@ -3,6 +3,7 @@ import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermission
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
 import { canManageMawasim } from "@shared/mawasim";
+import { canViewRuntimeLogs } from "@shared/runtime-log";
 import { isDashboardViewerUser } from "./dashboardViewer";
 import { informationDashboardTabs } from "@shared/informationDashboardPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS, boardAnalyticsTabs } from "@shared/boardAnalyticsPermissions";
@@ -690,6 +691,7 @@ export function hasRouteAccess(
   hasCustomRole: boolean,
   user?: CustodyUser,
 ): boolean {
+  if (pathname.replace(/\/$/, "") === "/runtime-logs") return canViewRuntimeLogs(userRole);
   if (pathname.replace(/\/$/, "") === "/requester/mawasim") return false;
   if (["/mawasim", "/requests/seasonal"].includes(pathname.replace(/\/$/, ""))) return canManageMawasim(userRole);
   if (pathname.replace(/\/$/, "") === "/board-executive") {

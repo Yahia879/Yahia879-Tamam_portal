@@ -56,11 +56,11 @@ export function createServerRuntimeLogger(directory: string, maxFileBytes = file
   };
 }
 
-function logDirectory() {
+export function runtimeLogDirectory() {
   return resolve(process.env.MANARA_RUNTIME_LOG_DIR || "logs/runtime");
 }
 
-export const recordServerLog = createServerRuntimeLogger(logDirectory());
+export const recordServerLog = createServerRuntimeLogger(runtimeLogDirectory());
 
 export const logHttpActivity: RequestHandler = (req, res, next) => {
   const started = performance.now();
@@ -92,10 +92,11 @@ export function installProcessExceptionLog() {
     // Node exits immediately after its default fatal-error handling. Only this
     // crash path writes synchronously and it leaves Node's exit behavior intact.
     try {
-      const directory = logDirectory();
+      const directory = runtimeLogDirectory();
       const entry = createRuntimeLogEntry("backend", "exception", {
         operation: origin,
         code: runtimeErrorCode(error),
+        fatal: true,
       });
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeFileSync(join(directory, "fatal-exception.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });

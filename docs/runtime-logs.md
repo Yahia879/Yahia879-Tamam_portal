@@ -1,15 +1,15 @@
 # Manara runtime logs
 
-Action and exception logs are enabled at startup on the web, in the Expo app and on the server. Each surface saves its own records locally. The existing business audit remains available for detailed history.
+Open **الإعدادات → سجل النظام** (`/runtime-logs`) in the Manara web dashboard as a super admin or system admin. Select the source and either actions or exceptions. Search uses the operation, status, error code or account ID. The date filter applies a rolling period, and dates in the table use Saudi Arabia time. Use **تصدير الصفحة** to download the displayed page as JSON.
 
-| Surface | Where to read the records | What gets recorded |
-| --- | --- | --- |
-| Web | Browser DevTools, Application or Storage, IndexedDB, `manara-runtime-log`, `action` and `exception` | Route templates, tRPC mutations, uploads, unexpected RPC failures and JavaScript or React errors |
-| Mobile | App-private AsyncStorage keys `manara.runtime.action.v1` and `manara.runtime.exception.v1` | Screen visits, RPC mutations, uploads, unexpected transport and server errors, and native or React errors |
-| Server | `logs/runtime/action.jsonl` and `logs/runtime/exception.jsonl` on the server. Use an absolute `MANARA_RUNTIME_LOG_DIR` to place the files on a persistent volume. | tRPC mutations and server-side tRPC failures, REST writes and failed REST requests, and server startup errors |
+| Source | What the page reads |
+| --- | --- |
+| Server | The current and previous action or exception JSONL files under `logs/runtime/`, including the last fatal Node error under exceptions |
+| This browser | The action and exception stores in `manara-runtime-log` IndexedDB on this origin |
+| Mobile | An on-demand clipboard export from **حسابي → نسخ سجل التشخيص** in the mobile app. Paste it into **استيراد سجل الموبايل** in the web dashboard to view it locally in that tab. |
 
-Each entry has a source, kind, Unix timestamp in milliseconds and operation. API records include status and duration when available. The server records the authenticated account ID on tRPC calls when available. Credentials, inputs, cookies, query strings and raw error messages or stacks are excluded from these records.
+The logger records operations and diagnostic metadata such as timestamps, status and duration. Server tRPC records include an authenticated account ID when available. Credentials, input and response bodies, cookies, query strings and raw error messages and stacks are excluded. The existing business audit is available for detailed history.
 
-The web and mobile stores retain the latest 256 entries per kind. The server rotates each file at 4 MiB and keeps one previous file. Give each independent server process its own log directory if multiple processes share a volume. The most recent fatal Node error is saved to `fatal-exception.jsonl`, with Node's normal exit behavior preserved.
+The browser and mobile each retain the last 256 entries per kind. The server retains the current and one previous file per kind, with a 4 MiB rotation limit. Use an absolute `MANARA_RUNTIME_LOG_DIR` to put the files on a persistent volume. Give each independent server process its own log directory. Server-side file reads run only when the protected dashboard API is requested.
 
-Normal log writes are asynchronous and bounded. Storage failures, overload or immediate process termination can drop pending diagnostics. There are no telemetry requests or external destinations.
+Log writes are asynchronous during normal operation. Storage failures, overload or immediate process termination can drop pending entries. Browser and mobile logs do not transmit automatically.

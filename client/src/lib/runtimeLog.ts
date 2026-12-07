@@ -29,6 +29,16 @@ function openLogDatabase() {
   return database;
 }
 
+export async function readBrowserRuntimeLogs(kind: LogKind): Promise<unknown[]> {
+  await flush();
+  const db = await openLogDatabase();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(kind).objectStore(kind).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 function scheduleWrite() {
   if (!writing && timer === undefined) timer = setTimeout(() => void flush(), 250);
 }

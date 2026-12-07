@@ -1,4 +1,5 @@
 import { canManageMawasim } from "@shared/mawasim";
+import { canViewRuntimeLogs } from "@shared/runtime-log";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "@shared/boardAnalyticsPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS } from "@shared/requestPermissions";
 import { custodyAccess } from "@shared/custodyPermissions";
@@ -55,6 +56,7 @@ import {
   Briefcase,
   Layers,
   ShieldAlert,
+  Activity,
   AlertTriangle,
   Languages,
   LifeBuoy,
@@ -521,6 +523,9 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
 
   if (canViewSettingsCenter) {
     settingsItems.push({ icon: Settings, label: "مركز الإعدادات", path: "/settings" });
+  }
+  if (canViewRuntimeLogs(role)) {
+    settingsItems.push({ icon: Activity, label: isEn ? "System Logs" : "سجل النظام", path: "/runtime-logs" });
   }
   if (settingsItems.length > 0) {
     groups.push({

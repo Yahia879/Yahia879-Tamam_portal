@@ -1,0 +1,75 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { TrpcContext } from "./context";
+import { readServerRuntimeLogPage } from "./read-runtime-logs";
+import { runtimeLogsRouter } from "../routers/runtimeLogs";
+import type { RuntimeLogEntry } from "../../shared/runtime-log";
+
+vi.mock("../db", () => ({ getDb: async () => null }));
+
+let directory: string;
+const baseTime = Date.now();
+const sample: RuntimeLogEntry = { operation: "auth.login", kind: "action", source: "backend", timestamp: baseTime };
+const all = { kind: "action", period: "all", search: "", page: 1 } as const;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "manara-runtime-view-"));
+  vi.stubEnv("MANARA_RUNTIME_LOG_DIR", directory);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(directory, { recursive: true, force: true });
+});
+
+it("filters and paginates current and rotated actions without returning other fields", async () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({
+    ...sample, timestamp: baseTime + index, status: 200, userId: 72, privateData: "not for display",
+  }));
+  await writeFile(join(directory, "action.jsonl.previous"), rows.slice(0, 15).map(row => JSON.stringify(row)).join("\n"));
+  await writeFile(join(directory, "action.jsonl"), [
+    ...rows.slice(15).map(row => JSON.stringify(row)),
+    JSON.stringify({ ...sample, timestamp: baseTime - 86_400_000 * 8 }),
+    JSON.stringify({ ...sample, source: "mobile" }),
+    '{"incomplete":',
+  ].join("\n"));
+
+  const first = await readServerRuntimeLogPage({ ...all, search: "72", period: "week" });
+  expect(first.total).toBe(30);
+  expect(first.pageCount).toBe(2);
+  expect(first.entries).toHaveLength(25);
+  expect(first.entries[0]).toMatchObject({ timestamp: baseTime + 29, userId: 72, status: 200 });
+  expect(first.entries[0]).not.toHaveProperty("privateData");
+
+  const second = await readServerRuntimeLogPage({ ...all, search: "72", page: 3 });
+  expect(second.page).toBe(2);
+  expect(second.entries.map(row => row.timestamp)).toEqual(rows.slice(0, 5).map(row => row.timestamp).reverse());
+});
+
+it("includes fatal exceptions and tolerates missing files", async () => {
+  expect(await readServerRuntimeLogPage({ ...all, kind: "exception" })).toMatchObject({ entries: [], total: 0 });
+  await writeFile(join(directory, "fatal-exception.jsonl"), JSON.stringify({
+    ...sample, kind: "exception", operation: "uncaughtException", fatal: true,
+  }));
+  const page = await readServerRuntimeLogPage({ ...all, kind: "exception" });
+  expect(page.entries).toHaveLength(1);
+  expect(page.entries[0]).toMatchObject({ fatal: true, operation: "uncaughtException" });
+});
+
+function caller(role?: string) {
+  return runtimeLogsRouter.createCaller({
+    req: {} as TrpcContext["req"],
+    res: { setHeader: vi.fn() } as unknown as TrpcContext["res"],
+    user: role ? { id: 1, role } as TrpcContext["user"] : null,
+  });
+}
+
+it("requires a signed-in administrator to read backend runtime logs", async () => {
+  await expect(caller().list(all)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  await expect(caller("service_requester").list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(caller("project_manager").list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(caller("system_admin").list(all)).resolves.toMatchObject({ total: 0 });
+  await expect(caller("super_admin").list(all)).resolves.toMatchObject({ total: 0 });
+});

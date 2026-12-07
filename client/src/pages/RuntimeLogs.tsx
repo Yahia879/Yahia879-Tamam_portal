@@ -1,0 +1,367 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Activity, ArrowDownToLine, ChevronLeft, ChevronRight, ClipboardPaste, Eye, ListFilter,
+  Monitor, RefreshCw, Search, Server, ShieldAlert, Smartphone,
+} from "lucide-react";
+import { toast } from "sonner";
+import DashboardLayout from "@/components/DashboardLayout";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { readBrowserRuntimeLogs } from "@/lib/runtimeLog";
+import { trpc } from "@/lib/trpc";
+import type { LogKind, LogSource, RuntimeLogEntry } from "@shared/runtime-log";
+import {
+  mobileLogImportSchema, paginateRuntimeLogs, runtimeLogEntrySchema, runtimeLogListInput,
+  type RuntimeLogListInput,
+} from "@shared/runtime-log-view";
+
+const sources = [
+  { id: "backend", label: "الخادم", icon: Server },
+  { id: "web", label: "هذا المتصفح", icon: Monitor },
+  { id: "mobile", label: "الموبايل", icon: Smartphone },
+] as const;
+const kinds = [
+  { id: "action", label: "سجل الإجراءات", icon: Activity },
+  { id: "exception", label: "سجل الاستثناءات", icon: ShieldAlert },
+] as const;
+const periods = [
+  { id: "all", label: "كل الفترات" },
+  { id: "day", label: "آخر ٢٤ ساعة" },
+  { id: "week", label: "آخر ٧ أيام" },
+  { id: "month", label: "آخر ٣٠ يومًا" },
+] as const;
+const arabicNumber = new Intl.NumberFormat("ar-SA");
+const dateAndTime = new Intl.DateTimeFormat("ar-SA", {
+  dateStyle: "medium", timeStyle: "medium", calendar: "gregory", timeZone: "Asia/Riyadh",
+});
+
+function sourceLabel(source: LogSource) {
+  return sources.find(item => item.id === source)?.label ?? source;
+}
+
+function Status({ entry }: { entry: RuntimeLogEntry }) {
+  if (entry.status === undefined) return <span className="text-muted-foreground">—</span>;
+  return (
+    <Badge variant={entry.status >= 500 ? "destructive" : entry.status >= 400 ? "outline" : "secondary"} dir="ltr">
+      {entry.status}
+    </Badge>
+  );
+}
+
+function Duration({ duration }: { duration?: number }) {
+  return duration === undefined ? <span className="text-muted-foreground">—</span> : <span>{arabicNumber.format(duration)} مللي ثانية</span>;
+}
+
+function Operation({ entry }: { entry: RuntimeLogEntry }) {
+  return (
+    <div className="min-w-0">
+      <bdi className="break-all font-mono text-xs font-semibold">{entry.operation}</bdi>
+      {entry.code && <div className="mt-1 text-xs text-muted-foreground"><bdi>{entry.code}</bdi></div>}
+    </div>
+  );
+}
+
+function exportPage(entries: RuntimeLogEntry[], source: LogSource, kind: LogKind) {
+  const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `manara-${source}-${kind}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Details({ entry }: { entry: RuntimeLogEntry }) {
+  const fields: Array<[string, ReactNode]> = [
+    ["العملية", <bdi className="break-all font-mono text-xs">{entry.operation}</bdi>],
+    ["المصدر", sourceLabel(entry.source)],
+    ["التاريخ والوقت", dateAndTime.format(entry.timestamp)],
+    ["حالة الاستجابة", <Status entry={entry} />],
+    ["مدة التنفيذ", <Duration duration={entry.durationMs} />],
+  ];
+  if (entry.code) fields.push(["رمز الاستثناء", <bdi>{entry.code}</bdi>]);
+  if (entry.userId) fields.push(["معرّف الحساب", arabicNumber.format(entry.userId)]);
+  if (entry.line !== undefined) fields.push(["سطر الخطأ", arabicNumber.format(entry.line)]);
+  if (entry.column !== undefined) fields.push(["عمود الخطأ", arabicNumber.format(entry.column)]);
+  if (entry.fatal) fields.push(["نوع الاستثناء", "خطأ أوقف التطبيق"]);
+  return (
+    <dl className="divide-y divide-border rounded-xl border bg-muted/25 px-4">
+      {fields.map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-3 py-3 text-sm">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="min-w-0 font-medium">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export default function RuntimeLogs() {
+  const [source, setSource] = useState<LogSource>("backend");
+  const [input, setInput] = useState<RuntimeLogListInput>({ kind: "action", search: "", period: "all", page: 1 });
+  const [searchDraft, setSearchDraft] = useState("");
+  const [selectedEntry, setSelectedEntry] = useState<RuntimeLogEntry | null>(null);
+  const [mobileEntries, setMobileEntries] = useState<RuntimeLogEntry[] | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState("");
+
+  const backend = trpc.runtimeLogs.list.useQuery(input, {
+    enabled: source === "backend", refetchOnWindowFocus: false, retry: false,
+  });
+  const browser = useQuery({
+    queryKey: ["manara", "browser-runtime-logs", input.kind],
+    queryFn: async () => {
+      const values = await readBrowserRuntimeLogs(input.kind);
+      return values.flatMap(value => {
+        const parsed = runtimeLogEntrySchema.safeParse(value);
+        return parsed.success && parsed.data.source === "web" ? [parsed.data] : [];
+      });
+    },
+    enabled: source === "web", refetchOnWindowFocus: false, retry: false,
+  });
+  const snapshot = source === "backend" ? backend.data
+    : paginateRuntimeLogs(source === "web" ? browser.data ?? [] : mobileEntries ?? [], input);
+  const loading = source === "backend" ? backend.isFetching : source === "web" && browser.isFetching;
+  const loadFailed = source === "backend" ? backend.isError : source === "web" && browser.isError;
+  const visible = snapshot?.entries ?? [];
+  const page = snapshot?.page ?? input.page;
+  const pageCount = snapshot?.pageCount ?? 1;
+  const canExport = visible.length > 0 && !loading && !loadFailed;
+
+  function applySearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setInput(current => ({ ...current, search: searchDraft.trim(), page: 1 }));
+  }
+
+  function refresh() {
+    if (source === "backend") void backend.refetch();
+    if (source === "web") void browser.refetch();
+  }
+
+  function importMobile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      const result = mobileLogImportSchema.parse(JSON.parse(importText));
+      setMobileEntries(result.entries);
+      setInput(current => ({ ...current, page: 1 }));
+      setImportOpen(false);
+      setImportText("");
+      setImportError("");
+      toast.success("تم استيراد سجل الموبايل");
+    } catch {
+      setImportError("تعذّر قراءة السجل. انسخ سجل التشخيص كاملًا من تطبيق منارة.");
+    }
+  }
+
+  return (
+    <DashboardLayout>
+      <section aria-labelledby="runtime-logs-title" dir="rtl" className="mx-auto max-w-7xl space-y-5 pb-6">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary sm:size-13">
+              <Activity className="size-5 sm:size-6" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 id="runtime-logs-title" className="text-2xl font-bold tracking-tight sm:text-3xl">سجل النظام</h1>
+              <p className="mt-1 text-sm text-muted-foreground">متابعة الإجراءات والاستثناءات في منارة</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {source === "mobile" ? (
+              <Button variant="outline" onClick={() => { setImportError(""); setImportOpen(true); }}>
+                <ClipboardPaste aria-hidden="true" /> استيراد سجل الموبايل
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={refresh} disabled={loading}>
+                <RefreshCw aria-hidden="true" /> تحديث
+              </Button>
+            )}
+            <Button onClick={() => exportPage(visible, source, input.kind)} disabled={!canExport}>
+              <ArrowDownToLine aria-hidden="true" /> تصدير الصفحة
+            </Button>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-3 gap-2 sm:gap-3" role="group" aria-label="مصدر السجل">
+          {sources.map(({ id, label, icon: Icon }) => (
+            <Button key={id} variant="outline" aria-pressed={source === id}
+              className="h-12 gap-2 px-2 text-xs aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary sm:h-14 sm:text-sm"
+              onClick={() => { setSource(id); setInput(current => ({ ...current, page: 1 })); }}>
+              <Icon aria-hidden="true" /> {label}
+            </Button>
+          ))}
+        </div>
+
+        <Card className="gap-0 overflow-hidden py-0 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-3 sm:px-5">
+            <div className="flex flex-wrap gap-1 rounded-xl bg-muted/70 p-1" role="group" aria-label="نوع السجل">
+              {kinds.map(({ id, label, icon: Icon }) => (
+                <Button key={id} variant="ghost" size="sm" aria-pressed={input.kind === id}
+                  className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+                  onClick={() => setInput(current => ({ ...current, kind: id, page: 1 }))}>
+                  <Icon aria-hidden="true" /> {label}
+                </Button>
+              ))}
+            </div>
+            {source === "mobile" && mobileEntries !== null && (
+              <Button size="sm" variant="ghost" onClick={() => { setMobileEntries(null); setInput(current => ({ ...current, page: 1 })); }}>
+                إزالة السجل المستورد
+              </Button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-4 sm:px-5">
+            <form onSubmit={applySearch} className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-0 flex-1 sm:w-56">
+                <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                <Input aria-label="البحث في السجل" placeholder="ابحث بالعملية أو الرمز" className="ps-9"
+                  maxLength={120} value={searchDraft} onChange={event => setSearchDraft(event.target.value)} />
+              </div>
+              <Button type="submit" variant="outline">بحث</Button>
+              {input.search && (
+                <Button type="button" variant="ghost"
+                  onClick={() => { setSearchDraft(""); setInput(current => ({ ...current, search: "", page: 1 })); }}>
+                  مسح
+                </Button>
+              )}
+            </form>
+            <Select value={input.period} onValueChange={period => {
+              const selected = runtimeLogListInput.shape.period.safeParse(period);
+              if (selected.success) setInput(current => ({ ...current, period: selected.data, page: 1 }));
+            }}>
+              <SelectTrigger aria-label="الفترة الزمنية" className="w-full sm:w-39">
+                <ListFilter className="size-4" aria-hidden="true" /><SelectValue />
+              </SelectTrigger>
+              <SelectContent dir="rtl">
+                {periods.map(period => <SelectItem key={period.id} value={period.id}>{period.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div aria-busy={loading}>
+            {loading ? (
+              <div className="space-y-3 p-4 sm:p-5" role="status" aria-label="جارٍ تحميل السجل">
+                {[0, 1, 2, 3].map(row => <Skeleton key={row} className="h-11 rounded-lg" />)}
+              </div>
+            ) : loadFailed ? (
+              <div className="px-5 py-12 text-center" role="alert">
+                <p className="font-semibold">تعذّر تحميل السجل</p>
+                <Button variant="outline" className="mt-3" onClick={refresh}>إعادة المحاولة</Button>
+              </div>
+            ) : visible.length === 0 ? (
+              <div className="px-5 py-12 text-center">
+                <Activity className="mx-auto mb-3 size-6 text-muted-foreground" aria-hidden="true" />
+                <p className="font-semibold">{source === "mobile" && !mobileEntries ? "استورد سجلًا من تطبيق منارة" : "لا توجد سجلات مطابقة"}</p>
+                {source === "mobile" && !mobileEntries && (
+                  <p className="mt-1 text-sm text-muted-foreground">من صفحة «حسابي» في التطبيق، اختر «نسخ سجل التشخيص».</p>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="hidden md:block">
+                  <Table>
+                    <TableHeader className="bg-muted/30">
+                      <TableRow>
+                        <TableHead scope="col" className="text-start">العملية</TableHead>
+                        <TableHead scope="col" className="text-start">التاريخ والوقت</TableHead>
+                        <TableHead scope="col" className="text-start">الحالة</TableHead>
+                        <TableHead scope="col" className="text-start">المدة</TableHead>
+                        <TableHead scope="col" className="text-end"><span className="sr-only">التفاصيل</span></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {visible.map((entry, index) => (
+                        <TableRow key={index}>
+                          <TableCell className="max-w-72 whitespace-normal"><Operation entry={entry} /></TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{dateAndTime.format(entry.timestamp)}</TableCell>
+                          <TableCell><Status entry={entry} /></TableCell>
+                          <TableCell className="whitespace-nowrap text-xs tabular-nums"><Duration duration={entry.durationMs} /></TableCell>
+                          <TableCell className="text-end">
+                            <Button variant="ghost" size="icon" aria-label={"تفاصيل " + entry.operation} onClick={() => setSelectedEntry(entry)}>
+                              <Eye aria-hidden="true" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <ul className="divide-y divide-border md:hidden">
+                  {visible.map((entry, index) => (
+                    <li key={index} className="space-y-2 px-4 py-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <Operation entry={entry} />
+                        <Button variant="ghost" size="icon" className="-mt-1 shrink-0" aria-label={"تفاصيل " + entry.operation} onClick={() => setSelectedEntry(entry)}>
+                          <Eye aria-hidden="true" />
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+                        <time>{dateAndTime.format(entry.timestamp)}</time>
+                        <Status entry={entry} />
+                        {entry.durationMs !== undefined && <Duration duration={entry.durationMs} />}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+
+          {snapshot && snapshot.total > 0 && !loadFailed && (
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-3 text-sm sm:px-5">
+              <span className="text-muted-foreground">{arabicNumber.format(snapshot.total)} سجل</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="icon" aria-label="الصفحة السابقة" disabled={page <= 1 || loading}
+                  onClick={() => setInput(current => ({ ...current, page: page - 1 }))}>
+                  <ChevronRight aria-hidden="true" />
+                </Button>
+                <span>{arabicNumber.format(page)} من {arabicNumber.format(pageCount)}</span>
+                <Button variant="outline" size="icon" aria-label="الصفحة التالية" disabled={page >= pageCount || loading}
+                  onClick={() => setInput(current => ({ ...current, page: page + 1 }))}>
+                  <ChevronLeft aria-hidden="true" />
+                </Button>
+              </div>
+            </footer>
+          )}
+        </Card>
+      </section>
+
+      <Dialog open={selectedEntry !== null} onOpenChange={open => { if (!open) setSelectedEntry(null); }}>
+        <DialogContent dir="rtl">
+          <DialogHeader className="text-start">
+            <DialogTitle>تفاصيل السجل</DialogTitle>
+            <DialogDescription>وقت التسجيل بتوقيت السعودية</DialogDescription>
+          </DialogHeader>
+          {selectedEntry && <Details entry={selectedEntry} />}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={importOpen} onOpenChange={open => {
+        setImportOpen(open);
+        if (!open) { setImportText(""); setImportError(""); }
+      }}>
+        <DialogContent dir="rtl">
+          <DialogHeader className="text-start">
+            <DialogTitle>استيراد سجل الموبايل</DialogTitle>
+            <DialogDescription>الصق سجل التشخيص المنسوخ من تطبيق منارة. يبقى السجل في هذه الصفحة حتى إغلاقها.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={importMobile} className="space-y-4">
+            <Textarea dir="ltr" aria-label="سجل التشخيص" placeholder="JSON" className="min-h-32 font-mono text-xs"
+              maxLength={512_000} value={importText} onChange={event => { setImportText(event.target.value); setImportError(""); }} />
+            {importError && <p className="text-sm text-destructive" role="alert">{importError}</p>}
+            <DialogFooter><Button type="submit" disabled={!importText.trim()}>استيراد السجل</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </DashboardLayout>
+  );
+}

@@ -6,7 +6,14 @@ export type LogDetails = {
   userId?: number;
   line?: number;
   column?: number;
+  fatal?: boolean;
 };
+
+export const runtimeLogViewerRoles = ["super_admin", "system_admin"];
+
+export function canViewRuntimeLogs(role?: string) {
+  return !!role && runtimeLogViewerRoles.includes(role);
+}
 
 export type LogKind = "action" | "exception";
 export type LogSource = "backend" | "web" | "mobile";
@@ -27,11 +34,11 @@ export function runtimeErrorCode(error: unknown): string {
 export function createRuntimeLogEntry(
   source: LogSource,
   kind: LogKind,
-  { operation, status, durationMs, code, userId, line, column }: LogDetails,
+  { operation, status, durationMs, code, userId, line, column, fatal }: LogDetails,
 ): RuntimeLogEntry {
   return {
     source, kind, timestamp: Date.now(), operation, status,
     durationMs: durationMs === undefined ? undefined : Math.round(durationMs * 100) / 100,
-    code, userId, line, column,
+    code, userId, line, column, fatal,
   };
 }

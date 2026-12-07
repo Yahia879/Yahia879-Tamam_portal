@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route as WouterRoute, Switch, Redirect, useLocation, useSearch } from "wouter";
 import { recordWebLog } from "@/lib/runtimeLog";
+import { runtimeLogViewerRoles } from "@shared/runtime-log";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DocumentTitleProvider } from "./contexts/DocumentTitleContext";
@@ -180,7 +181,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import PermissionRouteGuard from "./components/PermissionRouteGuard";
 import Unauthorized from "./pages/Unauthorized";
 import DebugUser from "./pages/DebugUser";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "./_core/hooks/useAuth";
 import { consumeSuspensionMessage } from "@/lib/authGuard";
@@ -269,6 +270,8 @@ const Route: typeof WouterRoute = props => {
   }, [location, template]);
   return <WouterRoute {...props} />;
 };
+
+const RuntimeLogs = lazy(() => import("./pages/RuntimeLogs"));
 
 function Router() {
   return (
@@ -527,6 +530,13 @@ function Router() {
       <Route path="/roles/:id" component={RoleEdit} />
       <Route path="/roles/:id/edit" component={RoleEdit} />
       <Route path="/users/:id/permissions">{() => <AdminRoute component={UserPermissions} />}</Route>
+      <Route path="/runtime-logs">{() => (
+        <ProtectedRoute allowedRoles={runtimeLogViewerRoles}>
+          <Suspense fallback={<div role="status" className="p-6 text-center text-sm text-muted-foreground">جارٍ تحميل سجل النظام…</div>}>
+            <RuntimeLogs />
+          </Suspense>
+        </ProtectedRoute>
+      )}</Route>
       <Route path="/permissions-audit">{() => <AdminRoute component={PermissionsAuditLog} />}</Route>
       <Route path="/program-customization">{() => <AdminRoute component={ProgramCustomization} />}</Route>
       <Route path="/forms-customization">{() => <AdminRoute component={FormsCustomization} />}</Route>
