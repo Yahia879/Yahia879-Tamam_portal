@@ -58,6 +58,22 @@ it("includes fatal exceptions and tolerates missing files", async () => {
   expect(page.entries[0]).toMatchObject({ fatal: true, operation: "uncaughtException" });
 });
 
+it("combines an exact account, source, service, status class and request ID for file-backed logs", async () => {
+  const requestId = "7927c312-237a-4423-aa01-5f39c8b49f2a";
+  const row = { ...sample, operation: "categories.createCategory", status: 500, userId: 4, requestId };
+  const rows = [
+    row, { ...row, userId: 44 }, { ...row, status: 403 }, { ...row, operation: "auth.login" },
+    { ...row, requestId: undefined }, { ...row, source: "mobile" },
+  ];
+  await writeFile(join(directory, "action.jsonl"), rows.map(entry => JSON.stringify(entry)).join("\n"));
+
+  const page = await readServerRuntimeLogPage({
+    ...all, source: "backend", userId: 4, statusClass: "5xx", service: "categories", requestId: requestId.toUpperCase(),
+  });
+  expect(page.total).toBe(1);
+  expect(page.entries[0]).toMatchObject(row);
+});
+
 function caller(role?: string) {
   return runtimeLogsRouter.createCaller({
     req: {} as TrpcContext["req"],
@@ -77,4 +93,5 @@ it("requires a signed-in administrator to read backend runtime logs", async () =
   await expect(caller().history(history)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   await expect(caller("project_manager").history(history)).rejects.toMatchObject({ code: "FORBIDDEN" });
   await expect(caller("super_admin").history(history)).resolves.toMatchObject({ total: 0 });
+  await expect(caller("project_manager").exceptionSummary()).rejects.toMatchObject({ code: "FORBIDDEN" });
 });

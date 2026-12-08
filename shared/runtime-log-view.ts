@@ -4,13 +4,20 @@ import { cleanRuntimeDiagnostics } from "./runtime-diagnostics";
 import { runtimeRequestIdPattern, type RuntimeLogEntry } from "./runtime-log";
 
 export const runtimeLogPageSize = 25;
+export const runtimeStatusClasses = ["1xx", "2xx", "3xx", "4xx", "5xx", "none"] as const;
 const listInput = z.object({
   source: z.enum(["all", "backend", "web", "mobile"]).default("all"),
   page: z.number().int().min(1).max(10_000),
   search: z.string().trim().max(120),
   period: z.enum(["all", "day", "week", "month"]),
+  userId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  requestId: z.string().regex(runtimeRequestIdPattern).optional(),
 });
-export const runtimeLogListInput = listInput.extend({ kind: z.enum(["action", "exception"]) });
+export const runtimeLogListInput = listInput.extend({
+  kind: z.enum(["action", "exception"]),
+  statusClass: z.enum(runtimeStatusClasses).optional(),
+  service: z.string().trim().min(1).max(64).optional(),
+});
 export const runtimeHistoryListInput = listInput.extend({
   action: z.enum(["all", "CREATE", "UPDATE", "DELETE"]),
   table: z.string().trim().max(64),
@@ -44,6 +51,7 @@ export const runtimeLogEntrySchema = z.object({
 export const runtimeHistoryEntrySchema = z.object({
   id: z.string(), table: z.string(), recordId: z.string(), action: z.enum(["CREATE", "UPDATE", "DELETE"]),
   source: z.enum(["backend", "web", "mobile"]), operation: z.string().optional(),
+  requestId: z.string().regex(runtimeRequestIdPattern).optional(),
   userId: z.number().optional(), userRole: z.string().optional(), actorName: z.string().max(160).optional(),
   oldValues: z.record(z.string(), z.unknown()).nullable(), newValues: z.record(z.string(), z.unknown()).nullable(),
   changedFields: z.array(z.string()).nullable(), timestamp: z.number(),
@@ -64,6 +72,16 @@ export function paginateRuntimeLogs(entries: RuntimeLogEntry[], input: RuntimeLo
   const since = periodDays[input.period] ? now - periodDays[input.period] * 86_400_000 : 0;
   const matches = entries.filter(entry => {
     if (entry.kind !== input.kind || entry.timestamp < since || (input.source && input.source !== "all" && entry.source !== input.source)) return false;
+    if (input.userId !== undefined && entry.userId !== input.userId) return false;
+    if (input.requestId && entry.requestId?.toLowerCase() !== input.requestId.toLowerCase()) return false;
+    if (input.statusClass) {
+      const statusClass = entry.status === undefined ? "none" : Math.floor(entry.status / 100) + "xx";
+      if (statusClass !== input.statusClass) return false;
+    }
+    if (input.service) {
+      const service = entry.failureContext?.service ?? describeRuntimeFailure(entry, entry.source).service;
+      if (service.toLowerCase() !== input.service.toLowerCase()) return false;
+    }
     return !search || [entry.operation, entry.code, entry.status, entry.userId, entry.requestId, entry.actorName,
       entry.target?.entityType, entry.target?.entityId, entry.failureContext?.service, entry.failureContext?.stage]
       .some(value => String(value ?? "").toLowerCase().includes(search));

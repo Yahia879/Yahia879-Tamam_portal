@@ -70,6 +70,10 @@ const saveServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined
 });
 
 const runtimeRequestContext = new AsyncLocalStorage<{ requestId: string; userAgent?: string }>();
+export function currentRuntimeRequestId() {
+  return runtimeRequestContext.getStore()?.requestId;
+}
+
 const backendEnvironment: RuntimeEnvironment = {
   deviceType: "Server", os: type(), osVersion: release(), architecture: process.arch,
   runtime: "Node.js", runtimeVersion: process.versions.node, cpuCores: availableParallelism(),

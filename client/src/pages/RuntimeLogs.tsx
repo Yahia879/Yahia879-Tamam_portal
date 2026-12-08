@@ -20,7 +20,7 @@ import { RuntimeActorLabel } from "@/components/RuntimeActorLabel";
 import type { RuntimeDiagnostics, RuntimeEnvironment } from "@shared/runtime-diagnostics";
 import type { LogSource, RuntimeLogEntry } from "@shared/runtime-log";
 import {
-  mobileLogImportSchema, paginateRuntimeLogs, runtimeHistoryListInput, runtimeLogListInput,
+  mobileLogImportSchema, paginateRuntimeLogs, runtimeHistoryListInput, runtimeLogListInput, runtimeStatusClasses,
   type RuntimeHistoryEntry, type RuntimeHistoryListInput, type RuntimeLogListInput,
 } from "@shared/runtime-log-view";
 
@@ -202,8 +202,12 @@ export default function RuntimeLogs() {
   const isHistory = view === "history";
   const [selectedChange, setSelectedChange] = useState<RuntimeHistoryEntry | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
+  const [actorDraft, setActorDraft] = useState("");
+  const [serviceDraft, setServiceDraft] = useState("");
+  const [showSummary, setShowSummary] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<RuntimeLogEntry | null>(null);
   const selectedRequestId = selectedEntry?.requestId;
+  const changeRequestId = selectedChange?.requestId;
   const [mobileEntries, setMobileEntries] = useState<RuntimeLogEntry[] | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -213,8 +217,17 @@ export default function RuntimeLogs() {
   const runtime = trpc.runtimeLogs.list.useQuery(input, {
     enabled: !isHistory && !isImported, refetchOnWindowFocus: false, retry: false,
   });
-  const history = trpc.runtimeLogs.history.useQuery({ ...input, action: historyAction, table: "" }, {
+  const { kind, service, statusClass, ...historyInput } = input;
+  const history = trpc.runtimeLogs.history.useQuery({ ...historyInput, action: historyAction, table: "" }, {
     enabled: isHistory, refetchOnWindowFocus: false, retry: false,
+  });
+  const summary = trpc.runtimeLogs.exceptionSummary.useQuery(undefined, {
+    enabled: showSummary && view === "exception" && !isImported,
+    refetchOnWindowFocus: false,
+    refetchInterval: showSummary && view === "exception" && !isImported
+      ? query => query.state.data?.state === "pending" ? 2000 : 60_000
+      : false,
+    retry: false,
   });
   const activeQuery = isHistory ? history : runtime;
   const runtimeSnapshot = isImported ? paginateRuntimeLogs(mobileEntries ?? [], input) : runtime.data;
@@ -230,7 +243,35 @@ export default function RuntimeLogs() {
 
   function applySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setInput(current => ({ ...current, search: searchDraft.trim(), page: 1 }));
+    const digits = actorDraft.trim().replace(/[٠-٩۰-۹]/g, digit => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10));
+    const userId = digits ? Number(digits) : undefined;
+    if (digits && (!/^\d+$/.test(digits) || !runtimeLogListInput.shape.userId.safeParse(userId).success)) {
+      toast.error("أدخل رقم حساب صحيحًا.");
+      return;
+    }
+    const serviceText = serviceDraft.trim();
+    const serviceId = Object.entries(serviceLabels).find(([, label]) => label === serviceText)?.[0] ?? serviceText;
+    setInput(current => ({
+      ...current, search: searchDraft.trim(), userId,
+      service: isHistory ? current.service : serviceId || undefined, page: 1,
+    }));
+  }
+
+  function resetSearch() {
+    setSearchDraft("");
+    setActorDraft("");
+    setServiceDraft("");
+    setInput(current => ({
+      ...current, search: "", userId: undefined, service: undefined, statusClass: undefined, page: 1,
+    }));
+  }
+
+  function traceRequest(requestId: string) {
+    resetSearch();
+    setHistoryAction("all");
+    setInput(current => ({ ...current, requestId, source: "all", period: "all", page: 1 }));
+    setSelectedChange(null);
+    setSelectedEntry(null);
   }
 
   function refresh() {
@@ -293,7 +334,7 @@ export default function RuntimeLogs() {
                   className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
                   onClick={() => {
                     setView(id);
-                    setInput(current => ({ ...current, kind: id === "history" ? current.kind : id, page: 1 }));
+                    setInput(current => ({ ...current, kind: id === "history" ? kind : id, page: 1 }));
                   }}>
                   <Icon aria-hidden="true" /> {label}
                 </Button>
@@ -311,21 +352,51 @@ export default function RuntimeLogs() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-4 sm:px-5">
-            <form onSubmit={applySearch} className="flex w-full items-center gap-2 sm:w-auto">
-              <div className="relative min-w-0 flex-1 sm:w-56">
+          {input.requestId && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-primary/5 px-3 py-2 text-sm sm:px-5">
+              <span className="font-medium">تتبّع الطلب</span>
+              <bdi className="break-all font-mono text-xs">{input.requestId}</bdi>
+              <Button type="button" variant="ghost" size="sm" onClick={() =>
+                setInput(current => ({ ...current, requestId: undefined, page: 1 }))}>إنهاء التتبّع</Button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-3 border-b px-3 py-4 sm:px-5">
+            <form onSubmit={applySearch} className="flex w-full flex-wrap items-center gap-2">
+              <div className="relative min-w-44 flex-1 sm:flex-none">
                 <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input aria-label="البحث في السجل" placeholder={isHistory ? "الجدول أو رقم السجل" : "العملية أو معرّف الطلب"} className="ps-9"
+                <Input aria-label="البحث في السجل" placeholder={isHistory ? "الجدول أو رقم السجل أو الطلب" : "العملية أو معرّف الطلب"} className="ps-9"
                   maxLength={120} value={searchDraft} onChange={event => setSearchDraft(event.target.value)} />
               </div>
+              <Input aria-label="معرّف الحساب" placeholder="رقم الحساب" inputMode="numeric"
+                maxLength={16} className="w-28" value={actorDraft} onChange={event => setActorDraft(event.target.value)} />
+              {!isHistory && (
+                <>
+                  <Input aria-label="الخدمة" placeholder="الخدمة" list="runtime-log-services" maxLength={64}
+                    className="w-36" value={serviceDraft} onChange={event => setServiceDraft(event.target.value)} />
+                  <datalist id="runtime-log-services">
+                    {Object.entries(serviceLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </datalist>
+                </>
+              )}
               <Button type="submit" variant="outline">بحث</Button>
-              {input.search && (
-                <Button type="button" variant="ghost"
-                  onClick={() => { setSearchDraft(""); setInput(current => ({ ...current, search: "", page: 1 })); }}>
-                  مسح
-                </Button>
+              {(input.search || input.userId || (!isHistory && (service || statusClass))) && (
+                <Button type="button" variant="ghost" onClick={resetSearch}>مسح الفلاتر</Button>
               )}
             </form>
+            {!isHistory && <Select value={statusClass ?? "all"} onValueChange={value => {
+              const selected = runtimeLogListInput.shape.statusClass.safeParse(value === "all" ? undefined : value);
+              if (selected.success) setInput(current => ({ ...current, statusClass: selected.data, page: 1 }));
+            }}>
+              <SelectTrigger aria-label="حالة الاستجابة" className="w-full sm:w-41"><SelectValue /></SelectTrigger>
+              <SelectContent dir="rtl">
+                <SelectItem value="all">كل حالات الاستجابة</SelectItem>
+                {runtimeStatusClasses.map(status => (
+                  <SelectItem key={status} value={status}>
+                    {status === "none" ? "بلا حالة استجابة" : <bdi>{status}</bdi>}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>}
             {isHistory && <Select value={historyAction} onValueChange={action => {
               const selected = runtimeHistoryListInput.shape.action.safeParse(action);
               if (selected.success) {
@@ -352,6 +423,44 @@ export default function RuntimeLogs() {
             </Select>
           </div>
 
+          {view === "exception" && !isImported && (
+            <section className="border-b bg-muted/15 px-3 py-3 sm:px-5">
+              <Button type="button" variant="outline" size="sm" aria-expanded={showSummary}
+                onClick={() => setShowSummary(open => !open)}>الأخطاء المتكررة خلال ٢٤ ساعة</Button>
+              {showSummary && (
+                <div className="mt-3 space-y-2">
+                  {summary.isError || summary.data?.state === "unavailable" ? (
+                    <p className="text-sm text-muted-foreground">تعذّر تحميل ملخّص الأخطاء.</p>
+                  ) : summary.data?.state === "ready" ? (
+                    <>
+                      {summary.data.truncated && <p className="text-xs text-muted-foreground">الملخّص مبني على أحدث ٥٬٠٠٠ استثناء.</p>}
+                      {summary.data.groups.length === 0 ? <p className="text-sm text-muted-foreground">لا توجد أخطاء متكررة في الملخّص.</p> : (
+                        <ul className="divide-y rounded-lg border bg-background">
+                          {summary.data.groups.map(group => (
+                            <li key={JSON.stringify([group.source, group.service, group.operation, group.stage, group.code, group.systemCode, group.status])} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
+                              <div>
+                                <bdi className="break-all font-mono text-xs font-semibold">{group.operation}</bdi>
+                                <p className="text-xs text-muted-foreground">
+                                  {sourceLabel(group.source)} · {displayLogLabel(serviceLabels, group.service)} · {displayLogLabel(stageLabels, group.stage)}
+                                  {(group.systemCode ?? group.code) && <> · <bdi>{group.systemCode ?? group.code}</bdi></>}
+                                  {group.status !== null && <> · <bdi>{group.status}</bdi></>}
+                                </p>
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                <Badge variant="secondary">{arabicNumber.format(group.count)} مرات</Badge>
+                                <p className="mt-1">آخر ظهور <time>{dateAndTime.format(group.lastSeen)}</time></p>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="text-xs text-muted-foreground">جميع المصادر · آخر تحديث <time>{dateAndTime.format(summary.data.generatedAt)}</time></p>
+                    </>
+                  ) : <p role="status" className="text-sm text-muted-foreground">جارٍ إعداد ملخّص الأخطاء…</p>}
+                </div>
+              )}
+            </section>
+          )}
           <div aria-busy={loading}>
             {loading ? (
               <div className="space-y-3 p-4 sm:p-5" role="status" aria-label="جارٍ تحميل السجل">
@@ -462,11 +571,7 @@ export default function RuntimeLogs() {
                   toast.error("تعذّر النسخ. يمكنك استخدام تصدير الصفحة.");
                 }
               }}>نسخ التشخيص</Button>}
-              {selectedRequestId && <Button variant="outline" onClick={() => {
-              setSearchDraft(selectedRequestId);
-              setInput(current => ({ ...current, source: "all", search: selectedRequestId, page: 1 }));
-              setSelectedEntry(null);
-            }}>تتبّع الطلب</Button>}
+              {selectedRequestId && <Button variant="outline" onClick={() => traceRequest(selectedRequestId)}>تتبّع الطلب</Button>}
             </DialogFooter>
           )}
         </DialogContent>
@@ -479,6 +584,9 @@ export default function RuntimeLogs() {
             <DialogDescription>قيم الحقول قبل التغيير وبعده</DialogDescription>
           </DialogHeader>
           {selectedChange && <RuntimeHistoryDetails entry={selectedChange} sourceLabel={sourceLabel} />}
+          {changeRequestId && <DialogFooter>
+            <Button variant="outline" onClick={() => traceRequest(changeRequestId)}>تتبّع الطلب</Button>
+          </DialogFooter>}
         </DialogContent>
       </Dialog>
 

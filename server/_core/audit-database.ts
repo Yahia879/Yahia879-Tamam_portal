@@ -87,6 +87,7 @@ export async function ensureAuditTables() {
       action_type ENUM('CREATE','UPDATE','DELETE') NOT NULL,
       source VARCHAR(12) NOT NULL,
       operation VARCHAR(256) NULL,
+      request_id CHAR(36) CHARACTER SET ascii NULL,
       changed_by_user_id BIGINT UNSIGNED NULL,
       changed_by_role VARCHAR(80) NULL,
       old_values JSON NULL,
@@ -97,9 +98,19 @@ export async function ensureAuditTables() {
       KEY by_time (event_at, id),
       KEY by_source (source, event_at, id),
       KEY by_record (table_name, record_id(120), event_at),
+      KEY by_request (request_id),
       KEY by_actor (changed_by_user_id, event_at),
       KEY pending_file (file_pending, id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    const [historyRequestColumn] = await database.query<RowDataPacket[]>(
+      "SHOW COLUMNS FROM sys_change_history WHERE Field = 'request_id'",
+    );
+    if (!historyRequestColumn.length) {
+      await database.query("ALTER TABLE sys_change_history ADD COLUMN request_id CHAR(36) CHARACTER SET ascii NULL, ADD KEY by_request (request_id)")
+        .catch((error: { code?: string }) => {
+          if (error.code !== "ER_DUP_FIELDNAME") throw error;
+        });
+    }
   })().catch(error => { creating = undefined; throw error; });
   return creating;
 }
@@ -128,7 +139,7 @@ export async function persistRuntimeEntries(entries: RuntimeLogEntry[]) {
 
 type HistoryRow = RowDataPacket & {
   id: string; table_name: string; record_id: string; action_type: string; source: string;
-  operation: string | null; changed_by_user_id: string | null; changed_by_role: string | null;
+  operation: string | null; request_id: string | null; changed_by_user_id: string | null; changed_by_role: string | null;
   old_values: unknown; new_values: unknown; changed_fields: unknown; event_at: string; actor_name?: string | null;
 };
 
@@ -140,12 +151,29 @@ function jsonValue(value: unknown): unknown {
 export function historyEntryFromRow(row: HistoryRow): RuntimeHistoryEntry {
   return runtimeHistoryEntrySchema.parse({
     id: String(row.id), table: row.table_name, recordId: row.record_id, action: row.action_type,
-    source: row.source, operation: row.operation ?? undefined,
+    source: row.source, operation: row.operation ?? undefined, requestId: row.request_id ?? undefined,
     userId: row.changed_by_user_id == null ? undefined : Number(row.changed_by_user_id), userRole: row.changed_by_role ?? undefined, actorName: row.actor_name ?? undefined,
     oldValues: jsonValue(row.old_values), newValues: jsonValue(row.new_values),
     changedFields: jsonValue(row.changed_fields), timestamp: Number(row.event_at),
   });
 }
+
+// Keep the service fallback aligned with describeRuntimeFailure for actions and legacy exceptions.
+const inferredService = `CASE
+  WHEN LEFT(operation, 9) = 'onedrive.' THEN 'OneDrive'
+  WHEN LEFT(operation, 13) = 'notification.' THEN 'notifications'
+  WHEN LEFT(operation, 15) = 'projectSurplus.' THEN 'project-surplus'
+  WHEN BINARY operation IN ('server.start', 'uncaughtException', 'unhandledRejection') THEN 'server'
+  WHEN operation IN ('react.render', 'window.error', 'unhandledrejection', 'native.error')
+    THEN IF(source = 'mobile', 'mobile-app', 'web-app')
+  WHEN operation = 'fonts.load' THEN 'mobile-app'
+  WHEN operation = 'session.restore' THEN 'auth'
+  WHEN LOCATE('/reports/', operation) > 0 OR RIGHT(operation, 4) = '/pdf'
+    OR SUBSTRING_INDEX(operation, '.', 1) = 'reports'
+    OR LEFT(error_code, 7) = 'REPORT_' OR error_code = 'REQUEST_PDF_FAILED' THEN 'reports'
+  WHEN operation = 'upload' OR LOCATE('/api/upload', operation) > 0 THEN 'uploads'
+  WHEN SUBSTRING_INDEX(operation, '.', 1) REGEXP '^[A-Za-z][A-Za-z0-9]{0,45}$' THEN SUBSTRING_INDEX(operation, '.', 1)
+  ELSE 'api' END`;
 
 const periodDays = { all: 0, day: 1, week: 7, month: 30 };
 
@@ -171,9 +199,33 @@ async function pageRows<Row extends RowDataPacket>(
     filters.push("table_name = ?");
     values.push(input.table);
   }
+  if (input.userId !== undefined) {
+    filters.push(`${actorColumn} = ?`);
+    values.push(input.userId);
+  }
+  if (input.requestId) {
+    filters.push("request_id = ?");
+    values.push(input.requestId.toLowerCase());
+  }
+  if ("kind" in input && input.statusClass) {
+    if (input.statusClass === "none") {
+      filters.push("status_code IS NULL");
+    } else {
+      const low = Number(input.statusClass[0]) * 100;
+      filters.push("status_code BETWEEN ? AND ?");
+      values.push(low, low + 99);
+    }
+  }
+  if ("kind" in input && input.service) {
+    const service = input.kind === "exception"
+      ? `COALESCE(JSON_UNQUOTE(JSON_EXTRACT(event_context, '$.service')), ${inferredService})`
+      : inferredService;
+    filters.push(`LOWER(${service}) = LOWER(?)`);
+    values.push(input.service);
+  }
   if (input.search && "kind" in input && runtimeRequestIdPattern.test(input.search)) {
     filters.push("request_id = ?");
-    values.push(input.search);
+    values.push(input.search.toLowerCase());
   } else if (input.search) {
     filters.push("(" + searchFields.map(field => `LOCATE(LOWER(?), LOWER(CAST(${field} AS CHAR))) > 0`).join(" OR ") + ")");
     values.push(...searchFields.map(() => input.search));
@@ -219,7 +271,7 @@ export async function readDatabaseHistory(input: RuntimeHistoryListInput) {
   if (!db) return { entries: [] as RuntimeHistoryEntry[], page: 1, pageCount: 1, total: 0 };
   await ensureAuditTables();
   const page = await pageRows<HistoryRow>(db, "sys_change_history", input,
-    ["table_name", "record_id", "operation", "changed_by_user_id", "changed_fields"], "changed_by_user_id");
+    ["table_name", "record_id", "operation", "request_id", "changed_by_user_id", "changed_fields"], "changed_by_user_id");
   return { ...page, entries: page.entries.map(historyEntryFromRow) };
 }
 

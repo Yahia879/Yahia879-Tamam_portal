@@ -109,9 +109,9 @@ function triggerFor(table: string, event: Event, columns: Column[], primary: Col
     : boqProjection(event === "INSERT" ? "NEW" : "OLD", boqColumn));
   const context = (field: string) => `NULLIF(JSON_UNQUOTE(JSON_EXTRACT(@manara_audit_actor, '$.${field}')), 'null')`;
   const insert = `INSERT INTO sys_change_history
-    (table_name, record_id, action_type, source, operation, changed_by_user_id, changed_by_role, old_values, new_values, changed_fields, event_at)
+    (table_name, record_id, action_type, source, operation, request_id, changed_by_user_id, changed_by_role, old_values, new_values, changed_fields, event_at)
     VALUES (${text(table)}, ${recordIdentifier(event === "DELETE" ? "OLD" : "NEW", primary)}, '${changeTypes[event]}',
-    COALESCE(${context("source")}, 'backend'), ${context("operation")}, CAST(${context("userId")} AS UNSIGNED),
+    COALESCE(${context("source")}, 'backend'), ${context("operation")}, ${context("requestId")}, CAST(${context("userId")} AS UNSIGNED),
     ${context("role")}, ${oldRow}, ${newRow}, ${fields}, FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000));`;
   const captured = `${projectBoq ?? ""}${insert}`;
   const statements = event === "UPDATE" ? `IF ${changed.join(" OR ")} THEN ${captured} END IF;` : captured;

@@ -123,6 +123,7 @@ export function RuntimeHistoryDetails({ entry, sourceLabel }: { entry: RuntimeHi
         {entry.userId !== undefined && <span>الحساب <RuntimeActorLabel name={entry.actorName} id={entry.userId} /></span>}
         {entry.userRole && <bdi>{entry.userRole}</bdi>}
         {entry.operation && <bdi className="font-mono text-xs">{entry.operation}</bdi>}
+        {entry.requestId && <bdi className="break-all font-mono text-xs">{entry.requestId}</bdi>}
       </div>
       <div className="overflow-hidden rounded-lg border">
         <table className="w-full table-fixed text-start text-sm">

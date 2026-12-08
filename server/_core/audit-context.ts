@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolConnection, QueryOptions } from "mysql2/promise";
 import type { LogSource } from "../../shared/runtime-log";
+import { currentRuntimeRequestId } from "./runtime-log";
 
 type Actor = { userId: number | null; role: string | null; source: LogSource; operation: string };
 export const auditActor = new AsyncLocalStorage<Actor>();
@@ -26,7 +27,8 @@ export function withAuditContext(pool: Pool): Pool {
   function prepare(connection: PoolConnection) {
     const physical = (connection as PoolConnection & { connection?: object }).connection ?? connection;
     const actor = auditActor.getStore();
-    const value = actor ? JSON.stringify(actor) : null;
+    const requestId = currentRuntimeRequestId();
+    const value = actor || requestId ? JSON.stringify({ ...actor, requestId }) : null;
     const previous = actors.get(physical);
     if (previous?.value === value || (!previous && value === null)) return previous?.ready;
 
