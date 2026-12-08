@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation, Link, useSearch } from 'wouter';
 import { useAuth } from '@/_core/hooks/useAuth';
@@ -779,7 +780,7 @@ export const DynamicServiceRequestForm: React.FC<{ showLayout?: boolean }> = ({ 
         const formDataForUpload = new FormData();
         formDataForUpload.append('file', exceptionFile);
 
-        const response = await fetch('/api/upload', {
+        const response = await uploadWithRuntimeLog('/api/upload', {
           method: 'POST',
           body: formDataForUpload,
         });

@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import React, { useState, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -264,7 +265,7 @@ export default function SupportTickets() {
       formData.append("file", file);
       formData.append("folder", "support-tickets");
 
-      const response = await fetch("/api/upload", {
+      const response = await uploadWithRuntimeLog("/api/upload", {
         method: "POST",
         body: formData,
       });
@@ -311,7 +312,7 @@ export default function SupportTickets() {
       formData.append("file", file);
       formData.append("folder", "support-tickets");
 
-      const response = await fetch("/api/upload", {
+      const response = await uploadWithRuntimeLog("/api/upload", {
         method: "POST",
         body: formData,
       });

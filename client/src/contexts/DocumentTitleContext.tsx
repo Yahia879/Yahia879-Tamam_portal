@@ -168,6 +168,7 @@ const ROUTE_TITLE_MAP: { pattern: RegExp; title: string }[] = [
   { pattern: /^\/users\/[^/]+\/permissions\/?$/, title: "صلاحيات المستخدم" },
   { pattern: /^\/users\/[^/]+\/edit\/?$/, title: "تعديل بيانات المستخدم" },
   { pattern: /^\/users\/[^/]+\/?$/, title: "تفاصيل المستخدم" },
+  { pattern: /^\/runtime-logs\/?$/, title: "سجل النظام" },
   { pattern: /^\/permissions-audit\/?$/, title: "سجل تدقيق الصلاحيات" },
 
   // إعدادات النظام والهوية

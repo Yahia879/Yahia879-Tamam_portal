@@ -7,7 +7,10 @@ import { progressReportPermissionSelection, PROGRESS_REPORT_PERMISSION_IDS } fro
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission } from "./mawasimPermissions";
 import { projectPermissionSelection, PROJECT_PERMISSION_IDS } from "./projectPermissions";
 import { HOME_BANNER_PERMISSION_IDS } from "./homeBanner";
+import { LEGACY_RUNTIME_LOG_PERMISSION_ID } from "./runtimeLogPermission";
+
 export const RETIRED_SECTION_PERMISSIONS = [
+  LEGACY_RUNTIME_LOG_PERMISSION_ID,
   "fund.transfer",
   "settings_home_banner.create",
   ...RETIRED_REQUEST_REPORT_PERMISSIONS,

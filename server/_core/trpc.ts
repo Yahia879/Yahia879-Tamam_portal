@@ -3,6 +3,10 @@ import { COOKIE_NAME } from "../../shared/const";
 import { getSessionCookieOptions } from "./cookies";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { runtimeActionTarget, verifiedLoginActor } from "./runtime-action-target";
+import { recordServerLog } from "./runtime-log";
+import { auditActor, clientLogSource } from "./audit-context";
 import type { TrpcContext } from "./context";
 import { UserRole } from "../../drizzle/schema";
 
@@ -11,7 +15,40 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 export const router = t.router;
-export const publicProcedure = t.procedure;
+const auditReadProcedures = new Set(["mawasim.exportRequests", "mawasim.workOrder"]);
+
+const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type, getRawInput }) => {
+  const auditRead = type === "query" && auditReadProcedures.has(path);
+  if (type !== "mutation" && !auditRead) return next();
+
+  const started = performance.now();
+  const result = await auditActor.run({
+    userId: ctx.user?.id ?? null,
+    role: ctx.user?.role ?? null,
+    source: clientLogSource(ctx.req?.headers?.["x-manara-client"]),
+    operation: path,
+  }, next);
+  if (auditRead && !result.ok) return result;
+
+  const durationMs = performance.now() - started;
+  const output = result.ok ? result.data : undefined;
+  const loginActor = verifiedLoginActor(path, output);
+  const actor = loginActor ?? ctx.user;
+  const targetAccountId = path === "auth.login" ? loginActor?.id : actor?.id;
+  const target = await runtimeActionTarget(path, output, result.ok ? getRawInput : undefined, targetAccountId);
+  recordServerLog("action", {
+    operation: path,
+    status: result.ok ? 200 : getHTTPStatusCodeFromError(result.error),
+    durationMs,
+    userId: actor?.id,
+    userRole: actor?.role,
+    target,
+    code: result.ok ? undefined : result.error.code,
+  });
+  return result;
+});
+
+export const publicProcedure = loggedProcedure;
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -65,7 +102,7 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = loggedProcedure.use(requireUser);
 
 // الأدوار الإدارية التي لها صلاحيات واسعة
 const adminRoles: UserRole[] = ['super_admin', 'system_admin'];
@@ -93,7 +130,7 @@ const internalRoles: UserRole[] = [
   'corporate_comm'
 ];
 
-export const adminProcedure = t.procedure.use(
+export const adminProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -111,7 +148,7 @@ export const adminProcedure = t.procedure.use(
 );
 
 // إجراء للموظفين الداخليين فقط
-export const internalProcedure = t.procedure.use(
+export const internalProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -153,7 +190,7 @@ export const internalProcedure = t.procedure.use(
 );
 
 // إجراء لإدارة الطلبات
-export const requestManagementProcedure = t.procedure.use(
+export const requestManagementProcedure = loggedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 

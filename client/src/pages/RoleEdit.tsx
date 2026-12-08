@@ -1,4 +1,5 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
 import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
@@ -394,6 +395,11 @@ const superAdminGroups = [
   {
     title: "الإعدادات",
     modules: [
+      {
+        ...RUNTIME_LOG_MODULE,
+        icon: Shield,
+        perms: RUNTIME_LOG_PERMISSIONS.map(permission => permission.action),
+      },
       { 
         id: "settings_branding", 
         nameAr: "الهوية البصرية", 
@@ -473,6 +479,7 @@ const superAdminGroups = [
 
 const getDescriptiveLabel = (moduleId: string, action: string) => {
   const mapping: Record<string, Record<string, string>> = {
+      [RUNTIME_LOG_MODULE.id]: Object.fromEntries(RUNTIME_LOG_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       board_analytics: Object.fromEntries(BOARD_ANALYTICS_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
     information_dashboard: {
       digital_screen: "الشاشة الرقمية",

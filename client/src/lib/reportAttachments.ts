@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 export type ReportAttachment = {
   name: string;
   base64: string;
@@ -20,7 +21,7 @@ async function uploadAttachment(file: ReportAttachment): Promise<string> {
     const formData = new FormData();
     formData.append("file", new File([bytes], file.name, { type: mime }));
 
-    const response = await fetch("/api/upload?folder=progress-reports", {
+    const response = await uploadWithRuntimeLog("/api/upload?folder=progress-reports", {
       method: "POST",
       body: formData,
       credentials: "include",

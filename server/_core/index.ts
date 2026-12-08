@@ -53,6 +53,11 @@ import { securityMiddleware } from "./security";
 import { isOneDriveConfigured, getAccessToken } from "../storage";
 import fs from "fs";
 import axios from "axios";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { classifyRuntimeHttpException, installProcessExceptionLog, logHttpActivity, recordHandledException, recordServerException, recordServerLog } from "./runtime-log";
+import { runtimeErrorCode } from "../../shared/runtime-log";
+import { ingestRuntimeLogs } from "./audit-ingest";
+import { startRuntimeAudit } from "./audit-background";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -77,8 +82,12 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
 
+  app.use("/api", logHttpActivity);
+
   // Apply security headers & CORS policy validation globally
   app.use(securityMiddleware);
+
+  app.post("/api/runtime-logs/events", express.json({ limit: "48kb" }), ingestRuntimeLogs);
 
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
@@ -134,6 +143,7 @@ async function startServer() {
           }
         }
       } catch (error: any) {
+        recordHandledException("onedrive.download", "ONEDRIVE_DOWNLOAD_FAILED", undefined, error);
         console.error(`Error redirecting file from OneDrive for "${fileKey}":`, error.message);
       }
     }
@@ -152,10 +162,28 @@ async function startServer() {
   // tRPC API
   app.use(
     "/api/trpc",
+    (_req, res, next) => {
+      res.locals.runtimeTrpcRequest = true;
+      next();
+    },
     createExpressMiddleware({
       router: appRouter,
       createContext,
-      onError({ error, path, type }) {
+      onError({ error, path, type, ctx }) {
+        const status = getHTTPStatusCodeFromError(error);
+        const knownProcedure = path && Object.hasOwn(appRouter._def.procedures, path);
+        if (type === "query" && status === 403 && knownProcedure && ctx?.user) {
+          recordServerLog("action", { operation: path, status, code: error.code, userId: ctx.user.id, userRole: ctx.user.role });
+        }
+        if (status >= 500) {
+          recordServerException({
+            operation: knownProcedure ? path : "trpc.request",
+            code: error.code,
+            status,
+            userId: ctx?.user?.id,
+            userRole: ctx?.user?.role,
+          }, error);
+        }
         console.error(`[tRPC ${type || "request"} error on '${path}']:`, error);
       },
     })
@@ -174,6 +202,7 @@ async function startServer() {
     console.error("[API Error Handler Caught]:", err);
     if (res.headersSent) return;
     const statusCode = err.status || err.statusCode || 500;
+    if (statusCode >= 500) classifyRuntimeHttpException(res, "HTTP_SERVER_ERROR", err);
     const rawMsg = err.message || "";
     const isUnexpect = /unexpect|<|syntaxerror/i.test(rawMsg);
     res.status(statusCode).json({
@@ -201,7 +230,12 @@ async function startServer() {
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
     startCompletedProjectSurplusSettlement();
+    startRuntimeAudit();
   });
 }
 
-startServer().catch(console.error);
+installProcessExceptionLog();
+startServer().catch(error => {
+  recordServerException({ operation: "server.start", code: runtimeErrorCode(error) }, error);
+  console.error(error);
+});

@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { useState } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -63,7 +64,7 @@ export default function RequesterNotesResponseScreen() {
         const formData = new FormData();
         formData.append("file", file);
 
-        const response = await fetch("/api/upload", {
+        const response = await uploadWithRuntimeLog("/api/upload", {
           method: "POST",
           body: formData,
         });

@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
@@ -253,7 +254,7 @@ export default function Register() {
     const formDataForUpload = new FormData();
     formDataForUpload.append("file", file);
 
-    const response = await fetch("/api/upload", {
+    const response = await uploadWithRuntimeLog("/api/upload", {
       method: "POST",
       body: formDataForUpload,
     });

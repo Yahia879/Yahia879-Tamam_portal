@@ -4,6 +4,7 @@ import { BENEFICIARY_MANAGEMENT_REQUIREMENT_IDS, REQUEST_MANAGEMENT_REQUIREMENTS
 import { REQUEST_REPORT_PERMISSION_IDS } from "../shared/requestReportPermissions";
 import { CALENDAR_MANAGEMENT_PERMISSION_IDS } from "../shared/calendarPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "../shared/boardAnalyticsPermissions";
+import { RUNTIME_LOG_PERMISSIONS } from "../shared/runtimeLogPermission";
 import { PROGRESS_INVOICE_PERMISSION_IDS } from "../shared/progressInvoicePermissions";
 import { PROGRESS_REPORT_PERMISSION_IDS } from "../shared/progressReportPermissions";
 import { PROJECT_PERMISSION_IDS } from "../shared/projectPermissions";
@@ -154,6 +155,19 @@ describe.each(["RoleEdit", "RolePermissions", "UserPermissions"])("linked permis
     row(tree, id).props.onClick(); tree = render(page);
     expect(checked(tree, id)).toBe(true);
     for (const other of BOARD_ANALYTICS_PERMISSION_IDS.filter(permission => permission !== id)) expect(checked(tree, other)).toBe(false);
+    row(tree, id).props.onClick(); tree = render(page);
+    expect(checked(tree, id)).toBe(false);
+  });
+  it.each(RUNTIME_LOG_PERMISSIONS)("can grant and revoke $view log access independently", ({ id, nameAr }) => {
+    let tree = render(page);
+    expect(text(row(tree, id))).toContain(nameAr);
+    expect(checked(tree, id)).toBe(false);
+    row(tree, id).props.onClick(); tree = render(page);
+    expect(checked(tree, id)).toBe(true);
+    expect(dialog(tree)).toBeUndefined();
+    for (const permission of RUNTIME_LOG_PERMISSIONS.filter(permission => permission.id !== id)) {
+      expect(checked(tree, permission.id)).toBe(false);
+    }
     row(tree, id).props.onClick(); tree = render(page);
     expect(checked(tree, id)).toBe(false);
   });
