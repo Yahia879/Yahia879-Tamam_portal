@@ -148,7 +148,7 @@ function ExceptionDiagnostics({ diagnostic }: { diagnostic: RuntimeDiagnostics }
       <EnvironmentDetails title="المتصفح المتصل بالخادم" values={diagnostic.clientEnvironment} />
       {diagnostic.stack?.length ? (
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">تتبّع الخطأ (Stack trace)</h3>
+          <h3 className="text-sm font-semibold">تتبّع الخطأ (Stack trace) · {arabicNumber.format(diagnostic.stack.length)} إطار</h3>
           <pre dir="ltr" className="overflow-x-auto rounded-xl border bg-muted/35 p-3 text-xs leading-relaxed">
             {diagnostic.stack.map(frame => [
               frame.functionName ? frame.functionName + " " : "",

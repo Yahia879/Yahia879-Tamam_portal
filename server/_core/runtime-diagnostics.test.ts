@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
+import { encodeRuntimeLogBatch, logJsonByteLength } from "../../shared/runtime-log-batch";
 import {
-  browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeDiagnostics, runtimeFrame,
+  browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeDiagnostics, installRuntimeStackLimit, runtimeFrame,
 } from "../../shared/runtime-diagnostics";
 
 it("keeps useful stack locations and a database code, without messages or absolute paths", () => {
@@ -42,12 +43,51 @@ it("accepts only bounded technical fields and normalizes native Hermes frames", 
 
   const clean = cleanRuntimeDiagnostics({
     environment: { deviceModel: "someone@example.com", serialNumber: "private", cpuCores: 4096 },
-    stack: Array.from({ length: 20 }, () => ({ file: "https://example.test/assets/app.js", line: 4 })),
+    stack: Array.from({ length: 64 }, () => ({ file: "https://example.test/assets/app.js", line: 4 })),
     unknown: "private",
   });
   expect(clean?.environment).toBeUndefined();
-  expect(clean?.stack).toHaveLength(8);
+  expect(clean?.stack).toHaveLength(32);
   expect(JSON.stringify(clean)).not.toMatch(/someone|serialNumber|private/);
+});
+
+it("captures a real V8 stack beyond ten frames and retains 32 valid frames in both code paths", () => {
+  const errorConstructor = Error as ErrorConstructor & { stackTraceLimit: number };
+  const previous = errorConstructor.stackTraceLimit;
+  function recurse(remaining: number): Error {
+    return remaining > 0 ? recurse(remaining - 1) : new Error("private");
+  }
+
+  try {
+    errorConstructor.stackTraceLimit = 10;
+    installRuntimeStackLimit();
+    expect(captureRuntimeDiagnostics(recurse(45))?.stack).toHaveLength(32);
+    expect(JSON.stringify(captureRuntimeDiagnostics(recurse(45)))).not.toContain("private");
+  } finally {
+    errorConstructor.stackTraceLimit = previous;
+  }
+
+  const stack = Array.from({ length: 32 }, (_, index) => ({ file: "dist/index.js", line: index + 1 }));
+  expect(cleanRuntimeDiagnostics({ stack: [{ file: "invalid", line: 1 }, ...stack] })?.stack).toEqual(stack);
+});
+
+it.each(["web", "mobile"] as const)("keeps deep %s exception bursts under the collector body limit", source => {
+  const frame = { file: "server/" + "a".repeat(97) + ".ts", line: 2_147_483_647, column: 2_147_483_647, functionName: "f".repeat(64) };
+  const diagnostic = { stack: Array.from({ length: 32 }, () => frame) };
+  const entries = Array.from({ length: 32 }, (_, index) => ({
+    kind: "exception", eventKey: String(index), operation: "qa", diagnostic, note: "عربي 😀",
+  }));
+  const batches: string[] = [];
+  for (let offset = 0; offset < entries.length;) {
+    const { count, body } = encodeRuntimeLogBatch(source, entries.slice(offset));
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThan(entries.length);
+    expect(logJsonByteLength(body)).toBe(Buffer.byteLength(body));
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(44 * 1024);
+    batches.push(body);
+    offset += count;
+  }
+  expect(batches.flatMap(body => JSON.parse(body).entries)).toEqual(entries);
 });
 
 it("recognizes browser, operating system and only a reported model", () => {

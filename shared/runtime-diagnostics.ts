@@ -24,7 +24,20 @@ export type RuntimeDiagnostics = {
   systemCode?: string;
 };
 
-const maxFrames = 8;
+const maxFrames = 32;
+const maxFrameCandidates = 96;
+const maxStackCharacters = 64 * 1024;
+
+export function installRuntimeStackLimit() {
+  const runtimeError = Error as ErrorConstructor & { stackTraceLimit?: number };
+  try {
+    if (typeof runtimeError.stackTraceLimit === "number" && runtimeError.stackTraceLimit < maxFrames) {
+      runtimeError.stackTraceLimit = maxFrames;
+    }
+  } catch {
+    // Some engines manage their stack limit themselves.
+  }
+}
 const labelPattern = /^[A-Za-z0-9][A-Za-z0-9 ,._()+-]{0,63}$/;
 const functionPattern = /^[A-Za-z_$<][A-Za-z0-9_$.[\]<> -]{0,63}$/;
 const sourcePattern = /^[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)*\.(?:[cm]?[jt]sx?|bundle)$/i;
@@ -88,11 +101,15 @@ export function runtimeFrame(file: unknown, line: unknown, column?: unknown, fun
 
 export function cleanRuntimeDiagnostics(input: unknown): RuntimeDiagnostics | undefined {
   const raw = asRecord(input);
-  const stack = Array.isArray(raw.stack) ? raw.stack.slice(0, maxFrames).flatMap(value => {
-    const frame = asRecord(value);
-    const cleaned = runtimeFrame(frame.file, frame.line, frame.column, frame.functionName);
-    return cleaned ? [cleaned] : [];
-  }) : [];
+  const stack: RuntimeFrame[] = [];
+  if (Array.isArray(raw.stack)) {
+    for (const value of raw.stack.slice(0, maxFrameCandidates)) {
+      const frame = asRecord(value);
+      const cleaned = runtimeFrame(frame.file, frame.line, frame.column, frame.functionName);
+      if (cleaned) stack.push(cleaned);
+      if (stack.length === maxFrames) break;
+    }
+  }
   const diagnostics = {
     environment: cleanRuntimeEnvironment(raw.environment),
     clientEnvironment: cleanRuntimeEnvironment(raw.clientEnvironment),
@@ -108,7 +125,8 @@ export function cleanRuntimeDiagnostics(input: unknown): RuntimeDiagnostics | un
 function stackFrames(stack: unknown): RuntimeFrame[] {
   if (typeof stack !== "string") return [];
   const frames: RuntimeFrame[] = [];
-  for (const raw of stack.slice(0, 14_000).split("\n").slice(0, 48)) {
+  for (const raw of stack.slice(0, maxStackCharacters).split("\n", maxFrameCandidates)) {
+    if (raw.length > 2300) continue;
     const line = raw.trim();
     let name: string | undefined;
     let frame: string;

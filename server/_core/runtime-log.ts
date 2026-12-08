@@ -6,7 +6,7 @@ import { persistRuntimeEntries, requestRuntimeLogReplay } from "./audit-database
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { availableParallelism, release, type } from "node:os";
-import { browserRuntimeEnvironment, captureRuntimeDiagnostics, type RuntimeEnvironment } from "../../shared/runtime-diagnostics";
+import { browserRuntimeEnvironment, captureRuntimeDiagnostics, installRuntimeStackLimit, type RuntimeEnvironment } from "../../shared/runtime-diagnostics";
 import type { RequestHandler, Response } from "express";
 import {
   createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader,
@@ -160,6 +160,7 @@ export const logHttpActivity: RequestHandler = (req, res, next) => {
 };
 
 export function installProcessExceptionLog() {
+  installRuntimeStackLimit();
   process.on("uncaughtExceptionMonitor", (error, origin) => {
     // Node exits immediately after its default fatal-error handling. Only this
     // crash path writes synchronously and it leaves Node's exit behavior intact.

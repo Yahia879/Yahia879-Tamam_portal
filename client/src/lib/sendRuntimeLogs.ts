@@ -1,7 +1,7 @@
 import type { RuntimeLogEntry } from "@shared/runtime-log";
+import { encodeRuntimeLogBatch } from "@shared/runtime-log-batch";
 
 const queue: RuntimeLogEntry[] = [];
-const batchSize = 32;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let sending = false;
 let retryMs = 1000;
@@ -24,11 +24,13 @@ export async function flushWebCentralLogs() {
   clearTimeout(timer);
   timer = undefined;
   if (sending || !queue.length) return;
+  const { count, body } = encodeRuntimeLogBatch("web", queue);
+  if (!count) {
+    queue.shift();
+    if (queue.length) schedule();
+    return;
+  }
   sending = true;
-  // An exception can include several stack frames. Keep bursts within the keepalive limit.
-  let budget = batchSize;
-  let count = 0;
-  while (budget > 0 && count < queue.length) budget -= queue[count++].kind === "exception" ? 4 : 1;
   const entries = queue.splice(0, count);
   let retry = false;
   const controller = new AbortController();
@@ -40,7 +42,7 @@ export async function flushWebCentralLogs() {
       signal: controller.signal,
       keepalive: true,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: "web", entries }),
+      body,
     });
     retry = response.status === 429 || response.status >= 500;
     if (response.status === 429) retryMs = Math.max(retryMs, 30_000);

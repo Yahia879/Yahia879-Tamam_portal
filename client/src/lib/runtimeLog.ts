@@ -1,7 +1,7 @@
 import { TRPCClientError, type TRPCLink } from "@trpc/client";
 import { observable } from "@trpc/server/observable";
 import { flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
-import { browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeEnvironment, runtimeFrame, type RuntimeFrame } from "@shared/runtime-diagnostics";
+import { browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeEnvironment, installRuntimeStackLimit, runtimeFrame, type RuntimeFrame } from "@shared/runtime-diagnostics";
 import type { AppRouter } from "../../../server/routers";
 import {
   createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader, runtimeRequestIdPattern,
@@ -94,6 +94,7 @@ export function recordWebException(details: LogDetails, error?: unknown, fallbac
 }
 
 export function installWebRuntimeLog() {
+  installRuntimeStackLimit();
   window.addEventListener("error", event => {
     if (!(event instanceof ErrorEvent)) return;
     recordWebException({
