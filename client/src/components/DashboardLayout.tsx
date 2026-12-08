@@ -1,5 +1,5 @@
 import { canManageMawasim } from "@shared/mawasim";
-import { canViewRuntimeLogs } from "@shared/runtime-log";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "@shared/boardAnalyticsPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS } from "@shared/requestPermissions";
 import { custodyAccess } from "@shared/custodyPermissions";
@@ -524,8 +524,8 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
   if (canViewSettingsCenter) {
     settingsItems.push({ icon: Settings, label: "مركز الإعدادات", path: "/settings" });
   }
-  if (canViewRuntimeLogs(role)) {
-    settingsItems.push({ icon: Activity, label: isEn ? "System Logs" : "سجل النظام", path: "/runtime-logs" });
+  if (has(RUNTIME_LOG_PERMISSION.id)) {
+    settingsItems.push({ icon: Activity, label: isEn ? RUNTIME_LOG_MODULE.nameEn : RUNTIME_LOG_MODULE.nameAr, path: RUNTIME_LOG_PATH });
   }
   if (settingsItems.length > 0) {
     groups.push({
@@ -673,7 +673,8 @@ export default function DashboardLayout({
       window.location.pathname === "/notifications" || 
       window.location.pathname === "/profile" ||
       window.location.pathname.startsWith("/mosques/") ||
-      window.location.pathname === "/requester/mosques/new";
+      window.location.pathname === "/requester/mosques/new" ||
+      window.location.pathname.replace(/\/$/, "") === RUNTIME_LOG_PATH;
       
     if (!isSharedPage) {
       window.location.href = "/requester";

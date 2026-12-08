@@ -1,22 +1,20 @@
 import { TRPCError } from "@trpc/server";
-import { canViewRuntimeLogs } from "../../shared/runtime-log";
+import { RUNTIME_LOG_PERMISSION } from "../../shared/runtimeLogPermission";
+import { permissionProcedure } from "../permissions";
 import { runtimeHistoryListInput, runtimeLogListInput } from "../../shared/runtime-log-view";
 import { readDatabaseHistory, readDatabaseRuntimeLogs } from "../_core/audit-database";
 import { getRuntimeExceptionSummary } from "../_core/runtime-exception-summary";
 import { readServerRuntimeLogPage } from "../_core/read-runtime-logs";
-import { protectedProcedure, router } from "../_core/trpc";
+import { router } from "../_core/trpc";
 
-const administrator = protectedProcedure.use(({ ctx, next }) => {
+const canViewLogs = permissionProcedure(RUNTIME_LOG_PERMISSION.id).use(({ ctx, next }) => {
   ctx.res.setHeader("Cache-Control", "private, no-store");
-  if (!canViewRuntimeLogs(ctx.user.role)) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية عرض سجل النظام." });
-  }
   return next();
 });
 
 export const runtimeLogsRouter = router({
-  exceptionSummary: administrator.query(() => getRuntimeExceptionSummary()),
-  list: administrator
+  exceptionSummary: canViewLogs.query(() => getRuntimeExceptionSummary()),
+  list: canViewLogs
     .input(runtimeLogListInput)
     .query(async ({ input }) => {
       try {
@@ -25,7 +23,7 @@ export const runtimeLogsRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذّر قراءة سجلات الخادم." });
       }
     }),
-  history: administrator.input(runtimeHistoryListInput).query(async ({ input }) => {
+  history: canViewLogs.input(runtimeHistoryListInput).query(async ({ input }) => {
     try {
       return await readDatabaseHistory(input);
     } catch {

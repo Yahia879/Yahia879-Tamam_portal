@@ -1,4 +1,5 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
@@ -4107,6 +4108,7 @@ export default function UserPermissions() {
 
 
 
+      [RUNTIME_LOG_MODULE.id]: { [RUNTIME_LOG_PERMISSION.action]: RUNTIME_LOG_PERMISSION.nameAr },
       board_analytics: Object.fromEntries(BOARD_ANALYTICS_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       information_dashboard: {
         digital_screen: "الشاشة الرقمية",
@@ -6775,6 +6777,11 @@ export default function UserPermissions() {
 
 
       modules: [
+        {
+          ...RUNTIME_LOG_MODULE,
+          icon: Shield,
+          perms: [RUNTIME_LOG_PERMISSION.action],
+        },
 
 
 

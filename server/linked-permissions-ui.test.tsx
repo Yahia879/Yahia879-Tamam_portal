@@ -4,6 +4,7 @@ import { BENEFICIARY_MANAGEMENT_REQUIREMENT_IDS, REQUEST_MANAGEMENT_REQUIREMENTS
 import { REQUEST_REPORT_PERMISSION_IDS } from "../shared/requestReportPermissions";
 import { CALENDAR_MANAGEMENT_PERMISSION_IDS } from "../shared/calendarPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "../shared/boardAnalyticsPermissions";
+import { RUNTIME_LOG_PERMISSION } from "../shared/runtimeLogPermission";
 import { PROGRESS_INVOICE_PERMISSION_IDS } from "../shared/progressInvoicePermissions";
 import { PROGRESS_REPORT_PERMISSION_IDS } from "../shared/progressReportPermissions";
 import { PROJECT_PERMISSION_IDS } from "../shared/projectPermissions";
@@ -156,6 +157,17 @@ describe.each(["RoleEdit", "RolePermissions", "UserPermissions"])("linked permis
     for (const other of BOARD_ANALYTICS_PERMISSION_IDS.filter(permission => permission !== id)) expect(checked(tree, other)).toBe(false);
     row(tree, id).props.onClick(); tree = render(page);
     expect(checked(tree, id)).toBe(false);
+  });
+  it("can grant and revoke system log access independently", () => {
+    const permissionId = RUNTIME_LOG_PERMISSION.id;
+    let tree = render(page);
+    expect(text(row(tree, permissionId))).toContain(RUNTIME_LOG_PERMISSION.nameAr);
+    expect(checked(tree, permissionId)).toBe(false);
+    row(tree, permissionId).props.onClick(); tree = render(page);
+    expect(checked(tree, permissionId)).toBe(true);
+    expect(dialog(tree)).toBeUndefined();
+    row(tree, permissionId).props.onClick(); tree = render(page);
+    expect(checked(tree, permissionId)).toBe(false);
   });
   it("does not offer the retired manual fund-transfer permission", () => {
     const tree = render(page);

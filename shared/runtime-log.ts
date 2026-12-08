@@ -18,12 +18,6 @@ export type LogDetails = {
   failureContext?: RuntimeFailureContext;
 };
 
-export const runtimeLogViewerRoles = ["super_admin", "system_admin"];
-
-export function canViewRuntimeLogs(role?: string) {
-  return !!role && runtimeLogViewerRoles.includes(role);
-}
-
 export const runtimeRequestIdHeader = "x-request-id";
 export const runtimeRequestIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 

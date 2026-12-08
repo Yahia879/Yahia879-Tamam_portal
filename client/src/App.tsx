@@ -3,7 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route as WouterRoute, Switch, Redirect, useLocation, useSearch } from "wouter";
 import { recordWebLog } from "@/lib/runtimeLog";
-import { runtimeLogViewerRoles } from "@shared/runtime-log";
+import { RUNTIME_LOG_PATH } from "@shared/runtimeLogPermission";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DocumentTitleProvider } from "./contexts/DocumentTitleContext";
@@ -530,8 +530,8 @@ function Router() {
       <Route path="/roles/:id" component={RoleEdit} />
       <Route path="/roles/:id/edit" component={RoleEdit} />
       <Route path="/users/:id/permissions">{() => <AdminRoute component={UserPermissions} />}</Route>
-      <Route path="/runtime-logs">{() => (
-        <ProtectedRoute allowedRoles={runtimeLogViewerRoles}>
+      <Route path={RUNTIME_LOG_PATH}>{() => (
+        <ProtectedRoute>
           <Suspense fallback={<div role="status" className="p-6 text-center text-sm text-muted-foreground">جارٍ تحميل سجل النظام…</div>}>
             <RuntimeLogs />
           </Suspense>

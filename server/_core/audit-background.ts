@@ -6,6 +6,7 @@ import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
 import { installAuditHistory } from "./audit-history-schema";
 import { readRetainedRuntimeLogs } from "./read-runtime-logs";
 import { getDb } from "../db";
+import { ensureRuntimeLogPermission } from "./runtime-log-permission";
 import type { RowDataPacket } from "mysql2/promise";
 
 async function mirrorHistory() {
@@ -49,7 +50,8 @@ export function startRuntimeAudit() {
     try {
       await ensureAuditTables();
       if (!configured) {
-        await getDb(); // Wait for base application schema creation before attaching triggers.
+        const db = await getDb(); // Wait for base application schema creation before attaching triggers.
+        if (db) void ensureRuntimeLogPermission(db).catch(error => console.warn("[Runtime audit] Could not register the log view permission:", error));
         const installed = await installAuditHistory();
         if (installed?.skippedTables.length) console.warn("[Runtime audit] Tables without a primary key:", installed.skippedTables.join(", "));
         configured = true;
