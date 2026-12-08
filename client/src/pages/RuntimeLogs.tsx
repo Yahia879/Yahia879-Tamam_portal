@@ -92,6 +92,7 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
   if (entry.code) fields.push(["رمز الاستثناء", <bdi>{entry.code}</bdi>]);
   if (entry.userId) fields.push(["معرّف الحساب", arabicNumber.format(entry.userId)]);
   if (entry.userRole) fields.push(["دور الحساب", <bdi>{entry.userRole}</bdi>]);
+  if (entry.requestId) fields.push(["معرّف الطلب", <bdi className="break-all font-mono text-xs">{entry.requestId}</bdi>]);
   if (entry.line !== undefined) fields.push(["سطر الخطأ", arabicNumber.format(entry.line)]);
   if (entry.column !== undefined) fields.push(["عمود الخطأ", arabicNumber.format(entry.column)]);
   if (entry.fatal) fields.push(["نوع الاستثناء", "خطأ أوقف التطبيق"]);
@@ -116,6 +117,7 @@ export default function RuntimeLogs() {
   const [selectedChange, setSelectedChange] = useState<RuntimeHistoryEntry | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [selectedEntry, setSelectedEntry] = useState<RuntimeLogEntry | null>(null);
+  const selectedRequestId = selectedEntry?.requestId;
   const [mobileEntries, setMobileEntries] = useState<RuntimeLogEntry[] | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -227,7 +229,7 @@ export default function RuntimeLogs() {
             <form onSubmit={applySearch} className="flex w-full items-center gap-2 sm:w-auto">
               <div className="relative min-w-0 flex-1 sm:w-56">
                 <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input aria-label="البحث في السجل" placeholder={isHistory ? "الجدول أو رقم السجل" : "العملية أو الرمز"} className="ps-9"
+                <Input aria-label="البحث في السجل" placeholder={isHistory ? "الجدول أو رقم السجل" : "العملية أو معرّف الطلب"} className="ps-9"
                   maxLength={120} value={searchDraft} onChange={event => setSearchDraft(event.target.value)} />
               </div>
               <Button type="submit" variant="outline">بحث</Button>
@@ -361,6 +363,13 @@ export default function RuntimeLogs() {
             <DialogDescription>وقت التسجيل بتوقيت السعودية</DialogDescription>
           </DialogHeader>
           {selectedEntry && <Details entry={selectedEntry} />}
+          {selectedRequestId && (
+            <DialogFooter><Button variant="outline" onClick={() => {
+              setSearchDraft(selectedRequestId);
+              setInput(current => ({ ...current, source: "all", search: selectedRequestId, page: 1 }));
+              setSelectedEntry(null);
+            }}>تتبّع الطلب</Button></DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
 

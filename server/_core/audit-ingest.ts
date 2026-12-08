@@ -3,12 +3,14 @@ import { parse } from "cookie";
 import { jwtVerify } from "jose";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { runtimeRequestIdPattern } from "../../shared/runtime-log";
 import { COOKIE_NAME } from "../../shared/const";
 import { recordServerLog } from "./runtime-log";
 
 const event = z.object({
   eventKey: z.string().regex(/^[a-zA-Z0-9_-]{12,36}$/),
   kind: z.enum(["action", "exception"]),
+  requestId: z.string().regex(runtimeRequestIdPattern).optional(),
   operation: z.string().regex(/^[a-zA-Z0-9_./:*? -]{1,256}$/),
   timestamp: z.number().int().positive(),
   status: z.number().int().min(100).max(599).optional(),

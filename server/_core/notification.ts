@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./env";
+import { recordHandledException } from "./runtime-log";
 
 export type NotificationPayload = {
   title: string;
@@ -97,6 +98,7 @@ export async function notifyOwner(
     });
 
     if (!response.ok) {
+      recordHandledException("notification.owner", "NOTIFICATION_PROVIDER_REJECTED", response.status);
       const detail = await response.text().catch(() => "");
       console.warn(
         `[Notification] Failed to notify owner (${response.status} ${response.statusText})${
@@ -108,6 +110,7 @@ export async function notifyOwner(
 
     return true;
   } catch (error) {
+    recordHandledException("notification.owner", "NOTIFICATION_PROVIDER_UNREACHABLE");
     console.warn("[Notification] Error calling notification service:", error);
     return false;
   }

@@ -6,6 +6,7 @@ export type LogDetails = {
   userId?: number;
   userRole?: string;
   eventKey?: string;
+  requestId?: string;
   line?: number;
   column?: number;
   fatal?: boolean;
@@ -16,6 +17,9 @@ export const runtimeLogViewerRoles = ["super_admin", "system_admin"];
 export function canViewRuntimeLogs(role?: string) {
   return !!role && runtimeLogViewerRoles.includes(role);
 }
+
+export const runtimeRequestIdHeader = "x-request-id";
+export const runtimeRequestIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 export type LogKind = "action" | "exception";
 export type LogSource = "backend" | "web" | "mobile";
@@ -36,11 +40,11 @@ export function runtimeErrorCode(error: unknown): string {
 export function createRuntimeLogEntry(
   source: LogSource,
   kind: LogKind,
-  { operation, status, durationMs, code, userId, userRole, eventKey, line, column, fatal }: LogDetails,
+  { operation, status, durationMs, code, userId, userRole, eventKey, requestId, line, column, fatal }: LogDetails,
 ): RuntimeLogEntry {
   return {
     source, kind, timestamp: Date.now(), operation, status,
     durationMs: durationMs === undefined ? undefined : Math.round(durationMs * 100) / 100,
-    code, userId, userRole, eventKey, line, column, fatal,
+    code, userId, userRole, eventKey, requestId, line, column, fatal,
   };
 }

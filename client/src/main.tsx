@@ -133,10 +133,13 @@ const trpcClient = trpc.createClient({
               const batchCount = procSegment ? procSegment.split(",").length : 1;
               bodyPayload = Array.from({ length: Math.max(1, batchCount) }, () => errorObj);
             }
+            const headers = new Headers({ "content-type": "application/json" });
+            const requestId = response.headers.get("x-request-id");
+            if (requestId) headers.set("x-request-id", requestId);
             return new Response(JSON.stringify(bodyPayload), {
               status: response.status >= 400 ? response.status : 500,
               statusText: response.statusText,
-              headers: { "content-type": "application/json" },
+              headers,
             });
           } catch {
             return response;

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
+import { recordHandledException } from './_core/runtime-log';
 
 const writeFile = promisify(fs.writeFile);
 const mkdir = promisify(fs.mkdir);
@@ -139,6 +140,7 @@ export async function storagePut(
       const url = `/uploads/${key}`;
       return { key, url };
     } catch (error) {
+      recordHandledException("onedrive.upload", "ONEDRIVE_UPLOAD_FALLBACK");
       console.error("OneDrive upload failed, falling back to local storage:", error);
     }
   }
@@ -193,6 +195,7 @@ export async function storageDelete(relKey: string): Promise<void> {
         console.log(`Successfully deleted file "${key}" from OneDrive.`);
       }
     } catch (error) {
+      recordHandledException("onedrive.delete", "ONEDRIVE_DELETE_FAILED");
       console.error("Error deleting file from OneDrive:", error);
     }
   }

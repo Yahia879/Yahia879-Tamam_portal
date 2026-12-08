@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RuntimeLogEntry } from "./runtime-log";
+import { runtimeRequestIdPattern, type RuntimeLogEntry } from "./runtime-log";
 
 export const runtimeLogPageSize = 25;
 const listInput = z.object({
@@ -27,6 +27,7 @@ export const runtimeLogEntrySchema = z.object({
   userId: z.number().int().positive().optional(),
   userRole: z.string().max(80).optional(),
   eventKey: z.string().max(36).optional(),
+  requestId: z.string().regex(runtimeRequestIdPattern).optional(),
   line: z.number().int().nonnegative().optional(),
   column: z.number().int().nonnegative().optional(),
   fatal: z.boolean().optional(),
@@ -54,7 +55,7 @@ export function paginateRuntimeLogs(entries: RuntimeLogEntry[], input: RuntimeLo
   const since = periodDays[input.period] ? now - periodDays[input.period] * 86_400_000 : 0;
   const matches = entries.filter(entry => {
     if (entry.kind !== input.kind || entry.timestamp < since || (input.source && input.source !== "all" && entry.source !== input.source)) return false;
-    return !search || [entry.operation, entry.code, entry.status, entry.userId]
+    return !search || [entry.operation, entry.code, entry.status, entry.userId, entry.requestId]
       .some(value => String(value ?? "").toLowerCase().includes(search));
   });
   matches.sort((first, second) => second.timestamp - first.timestamp);

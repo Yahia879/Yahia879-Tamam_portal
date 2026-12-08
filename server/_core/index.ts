@@ -54,7 +54,7 @@ import { isOneDriveConfigured, getAccessToken } from "../storage";
 import fs from "fs";
 import axios from "axios";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
-import { installProcessExceptionLog, logHttpActivity, recordServerLog } from "./runtime-log";
+import { installProcessExceptionLog, logHttpActivity, recordHandledException, recordServerLog } from "./runtime-log";
 import { runtimeErrorCode } from "../../shared/runtime-log";
 import { ingestRuntimeLogs } from "./audit-ingest";
 import { startRuntimeAudit } from "./audit-background";
@@ -143,6 +143,7 @@ async function startServer() {
           }
         }
       } catch (error: any) {
+        recordHandledException("onedrive.download", "ONEDRIVE_DOWNLOAD_FAILED");
         console.error(`Error redirecting file from OneDrive for "${fileKey}":`, error.message);
       }
     }
@@ -170,8 +171,11 @@ async function startServer() {
       createContext,
       onError({ error, path, type, ctx }) {
         const status = getHTTPStatusCodeFromError(error);
+        const knownProcedure = path && Object.hasOwn(appRouter._def.procedures, path);
+        if (type === "query" && status === 403 && knownProcedure && ctx?.user) {
+          recordServerLog("action", { operation: path, status, code: error.code, userId: ctx.user.id, userRole: ctx.user.role });
+        }
         if (status >= 500) {
-          const knownProcedure = path && Object.hasOwn(appRouter._def.procedures, path);
           recordServerLog("exception", {
             operation: knownProcedure ? path : "trpc.request",
             code: error.code,

@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createServerRuntimeLogger } from "./runtime-log";
+import { paginateRuntimeLogs } from "../../shared/runtime-log-view";
 
 let directory: string;
 
@@ -57,6 +59,18 @@ it("keeps central file copies for every source when database persistence fails",
     expect(await readEntries("action.jsonl")).toMatchObject([{ source: "web", timestamp: 100 }]);
     expect(await readEntries("exception.jsonl")).toMatchObject([{ source: "mobile", timestamp: 200 }]);
   });
+});
+
+it("filters legacy file-backed logs by the request ID", () => {
+  const requestId = randomUUID();
+  const events = [
+    { operation: "reports.export", status: 500, source: "backend", kind: "exception", timestamp: Date.now(), requestId },
+    { operation: "reports.export", status: 500, source: "backend", kind: "exception", timestamp: Date.now() },
+  ] as const;
+  const result = paginateRuntimeLogs([...events], {
+    source: "all", kind: "exception", period: "all", page: 1, search: requestId,
+  });
+  expect(result.entries).toEqual([events[0]]);
 });
 
 it("retains one previous file when the current action log reaches its size limit", async () => {

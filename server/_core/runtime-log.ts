@@ -1,11 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
 import { persistRuntimeEntries, requestRuntimeLogReplay } from "./audit-database";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RequestHandler } from "express";
+import type { RequestHandler, Response } from "express";
 import {
-  createRuntimeLogEntry, runtimeErrorCode,
+  createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader,
   type LogDetails, type LogKind, type LogSource, type RuntimeLogEntry,
 } from "../../shared/runtime-log";
 
@@ -57,7 +58,7 @@ export function createServerRuntimeLogger(
   };
 }
 
-export const recordServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined, async entries => {
+const saveServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined, async entries => {
   try {
     await persistRuntimeEntries(entries);
   } catch {
@@ -65,16 +66,53 @@ export const recordServerLog = createServerRuntimeLogger(runtimeLogDirectory(), 
   }
 });
 
+const runtimeRequestContext = new AsyncLocalStorage<string>();
+
+export function recordServerLog(kind: LogKind, details: LogDetails, source: LogSource = "backend", timestamp?: number) {
+  return saveServerLog(kind, {
+    ...details,
+    requestId: details.requestId ?? (source === "backend" ? runtimeRequestContext.getStore() : undefined),
+  }, source, timestamp);
+}
+
+const recurrentErrors = new Map<string, number>();
+export function recordHandledException(operation: string, code: string, status?: number) {
+  const key = operation + ":" + code;
+  const now = Date.now();
+  if (now - (recurrentErrors.get(key) ?? -Infinity) < 30_000) return;
+  if (recurrentErrors.size >= 128) recurrentErrors.clear();
+  recurrentErrors.set(key, now);
+  recordServerLog("exception", { operation, code, status: status && status >= 100 && status <= 599 ? status : undefined });
+}
+
+export function setRuntimeHttpActor(res: Response, user: { id: number; role: string }) {
+  res.locals.runtimeActor = { userId: user.id, userRole: user.role };
+}
+
+export const auditSensitiveRead: RequestHandler = (_req, res, next) => {
+  res.locals.runtimeSensitiveRead = true;
+  next();
+};
+
+export function classifyRuntimeHttpException(res: Response, code: string) {
+  res.locals.runtimeExceptionCode = code;
+  if (res.headersSent && res.statusCode < 500) {
+    recordServerLog("exception", { operation: "reports.stream", code, ...res.locals.runtimeActor });
+  }
+}
+
 export const logHttpActivity: RequestHandler = (req, res, next) => {
   if (req.path.replace(/\/$/, "") === "/runtime-logs/events") return next();
   const started = performance.now();
+  const requestId = randomUUID();
+  res.setHeader(runtimeRequestIdHeader, requestId);
   res.once("finish", () => {
     // tRPC writes per procedure, including calls that share an HTTP batch.
     if (res.locals.runtimeTrpcRequest) return;
 
     const status = res.statusCode;
     const isWrite = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
-    if (!isWrite && status < 400) return;
+    if (!isWrite && !res.locals.runtimeSensitiveRead && status < 400) return;
 
     // Express supplies the declared route, which excludes URL parameters and query data.
     const route: unknown = req.route?.path;
@@ -82,13 +120,16 @@ export const logHttpActivity: RequestHandler = (req, res, next) => {
     const endpoint = knownRoute?.startsWith("/api/") ? knownRoute : knownRoute ? "/api" + knownRoute : "/api";
     const details = {
       operation: req.method + " " + endpoint,
+      requestId,
+      userId: res.locals.runtimeActor?.userId,
+      userRole: res.locals.runtimeActor?.userRole,
       status,
       durationMs: performance.now() - started,
     };
     recordServerLog("action", details);
-    if (status >= 500) recordServerLog("exception", { ...details, code: "HTTP_SERVER_ERROR" });
+    if (status >= 500) recordServerLog("exception", { ...details, code: res.locals.runtimeExceptionCode ?? "HTTP_SERVER_ERROR" });
   });
-  next();
+  runtimeRequestContext.run(requestId, next);
 };
 
 export function installProcessExceptionLog() {

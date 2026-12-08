@@ -1,4 +1,5 @@
 import { Eye } from "lucide-react";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -82,6 +83,32 @@ function displayValue(value: unknown) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+const boqSnapshot = z.object({
+  total: z.number().int().nonnegative(),
+  allocations: z.array(z.object({ quantityScheduleId: z.number().int().positive(), quantity: z.string() })).max(100),
+});
+
+function HistoryValue({ field, value }: { field: string; value: unknown }) {
+  if (field === "boqAllocations" || field === "boqSettlements") {
+    const parsed = boqSnapshot.safeParse(value);
+    if (parsed.success) {
+      const { total, allocations } = parsed.data;
+      return (
+        <div className="space-y-1 text-xs">
+          <p className="text-muted-foreground">{total} بند</p>
+          <ul className="space-y-1">
+            {allocations.map(({ quantityScheduleId, quantity }, index) => (
+              <li key={index}>بند <bdi>#{quantityScheduleId}</bdi> · الكمية <bdi>{quantity}</bdi></li>
+            ))}
+          </ul>
+          {total > allocations.length && <p className="text-muted-foreground">المعروض {allocations.length} من {total}</p>}
+        </div>
+      );
+    }
+  }
+  return <bdi>{displayValue(value)}</bdi>;
+}
+
 export function RuntimeHistoryDetails({ entry, sourceLabel }: { entry: RuntimeHistoryEntry; sourceLabel: RowsProps["sourceLabel"] }) {
   const fields = entry.changedFields ?? Object.keys(entry.newValues ?? entry.oldValues ?? {});
   return (
@@ -103,9 +130,9 @@ export function RuntimeHistoryDetails({ entry, sourceLabel }: { entry: RuntimeHi
           <tbody className="divide-y divide-border">
             {fields.map(field => (
               <tr key={field}>
-                <th scope="row" className="break-all p-3 text-start font-mono text-xs font-medium"><bdi>{field}</bdi></th>
-                <td className="break-words p-3 text-muted-foreground"><bdi>{displayValue(entry.oldValues?.[field])}</bdi></td>
-                <td className="break-words p-3"><bdi>{displayValue(entry.newValues?.[field])}</bdi></td>
+                <th scope="row" className="break-all p-3 text-start font-mono text-xs font-medium"><bdi>{field === "boqAllocations" ? "بنود الدفعة" : field === "boqSettlements" ? "بنود التسوية" : field}</bdi></th>
+                <td className="break-words p-3 text-muted-foreground"><HistoryValue field={field} value={entry.oldValues?.[field]} /></td>
+                <td className="break-words p-3"><HistoryValue field={field} value={entry.newValues?.[field]} /></td>
               </tr>
             ))}
           </tbody>

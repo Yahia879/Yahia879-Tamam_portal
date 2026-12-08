@@ -133,6 +133,7 @@ export async function securityMiddleware(req: Request, res: Response, next: Next
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Manara-Client");
         res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Expose-Headers", "X-Request-Id");
       } else {
         // Log blocked cross-origin request
         console.warn(`[CORS Blocked] Request to ${req.path} from unapproved origin: ${origin}`);

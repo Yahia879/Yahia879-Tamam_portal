@@ -1,6 +1,6 @@
 import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
 import { createHash, randomUUID } from "node:crypto";
-import type { RuntimeLogEntry } from "../../shared/runtime-log";
+import { runtimeRequestIdPattern, type RuntimeLogEntry } from "../../shared/runtime-log";
 import {
   runtimeLogPageSize, runtimeLogEntrySchema, runtimeHistoryEntrySchema,
   type RuntimeLogListInput, type RuntimeHistoryListInput, type RuntimeHistoryEntry,
@@ -43,6 +43,8 @@ export async function ensureAuditTables() {
       await database.query(`CREATE TABLE IF NOT EXISTS ${table} (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         event_key CHAR(36) CHARACTER SET ascii NOT NULL UNIQUE,
+        request_id CHAR(36) CHARACTER SET ascii NULL,
+        KEY by_request (request_id),
         source VARCHAR(12) NOT NULL,
         operation VARCHAR(256) NOT NULL,
         event_at BIGINT UNSIGNED NOT NULL,
@@ -58,6 +60,13 @@ export async function ensureAuditTables() {
         KEY by_source (source, event_at, id),
         KEY by_user (user_id, event_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      const [columns] = await database.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${table} WHERE Field = 'request_id'`);
+      if (!columns.length) {
+        await database.query(`ALTER TABLE ${table} ADD COLUMN request_id CHAR(36) CHARACTER SET ascii NULL,
+          ADD KEY by_request (request_id)`).catch((error: { code?: string }) => {
+          if (error.code !== "ER_DUP_FIELDNAME") throw error;
+        });
+      }
     }
     await database.query(`CREATE TABLE IF NOT EXISTS sys_change_history (
       id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -89,13 +98,13 @@ export async function persistRuntimeEntries(entries: RuntimeLogEntry[]) {
   await ensureAuditTables();
   for (const kind of ["action", "exception"] as const) {
     const rows = entries.filter(entry => entry.kind === kind).map(entry => [
-      entry.eventKey ?? randomUUID(), entry.source, entry.operation, entry.timestamp, entry.userId ?? null,
+      entry.eventKey ?? randomUUID(), entry.requestId ?? null, entry.source, entry.operation, entry.timestamp, entry.userId ?? null,
       entry.userRole ?? null, entry.code ?? null, entry.status ?? null, entry.durationMs ?? null,
       entry.line ?? null, entry.column ?? null, entry.fatal === undefined ? null : Number(entry.fatal),
     ]);
     if (!rows.length) continue;
     await database.query(`INSERT INTO ${actionAndExceptionTables[kind]}
-      (event_key, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal)
+      (event_key, request_id, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal)
       VALUES ? ON DUPLICATE KEY UPDATE id = id`, [rows]);
   }
 }
@@ -144,7 +153,10 @@ async function pageRows<Row extends RowDataPacket>(
     filters.push("table_name = ?");
     values.push(input.table);
   }
-  if (input.search) {
+  if (input.search && "kind" in input && runtimeRequestIdPattern.test(input.search)) {
+    filters.push("request_id = ?");
+    values.push(input.search);
+  } else if (input.search) {
     filters.push("(" + searchFields.map(field => `LOCATE(LOWER(?), LOWER(CAST(${field} AS CHAR))) > 0`).join(" OR ") + ")");
     values.push(...searchFields.map(() => input.search));
   }
@@ -166,7 +178,7 @@ export async function readDatabaseRuntimeLogs(input: RuntimeLogListInput) {
   await ensureAuditTables();
   const page = await pageRows(db, actionAndExceptionTables[input.kind], input, ["operation", "error_code", "status_code", "user_id"]);
   const entries = page.entries.map(row => runtimeLogEntrySchema.parse({
-    kind: input.kind, source: row.source, timestamp: Number(row.event_at), operation: row.operation,
+    kind: input.kind, source: row.source, requestId: row.request_id ?? undefined, timestamp: Number(row.event_at), operation: row.operation,
     userId: row.user_id == null ? undefined : Number(row.user_id), userRole: row.user_role ?? undefined,
     status: row.status_code ?? undefined, durationMs: row.duration_ms ?? undefined,
     code: row.error_code ?? undefined, line: row.line_number ?? undefined, column: row.column_number ?? undefined,

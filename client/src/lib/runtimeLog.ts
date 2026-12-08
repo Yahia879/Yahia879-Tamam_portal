@@ -3,7 +3,7 @@ import { observable } from "@trpc/server/observable";
 import { flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
 import type { AppRouter } from "../../../server/routers";
 import {
-  createRuntimeLogEntry, runtimeErrorCode,
+  createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader, runtimeRequestIdPattern,
   type LogDetails, type LogKind, type RuntimeLogEntry,
 } from "@shared/runtime-log";
 
@@ -100,6 +100,12 @@ export function installWebRuntimeLog() {
   recordWebLog("action", { operation: "app.open" });
 }
 
+function requestIdFromResponse(response: unknown) {
+  if (!(response instanceof Response)) return undefined;
+  const id = response.headers.get(runtimeRequestIdHeader);
+  return id && runtimeRequestIdPattern.test(id) ? id : undefined;
+}
+
 export const runtimeLogLink: TRPCLink<AppRouter> =
   () => ({ op, next }) =>
     observable(observer => {
@@ -107,7 +113,10 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
       const subscription = next(op).subscribe({
         next(value) {
           if (op.type === "mutation") {
-            recordWebLog("action", { operation: op.path, status: 200, durationMs: performance.now() - started });
+            recordWebLog("action", {
+              operation: op.path, status: 200, durationMs: performance.now() - started,
+              requestId: requestIdFromResponse(value.context?.response),
+            });
           }
           observer.next(value);
         },
@@ -119,7 +128,10 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
           const status = error instanceof TRPCClientError && typeof error.data?.httpStatus === "number"
             ? error.data.httpStatus
             : undefined;
-          const details = { operation: op.path, status, durationMs: performance.now() - started };
+          const details = {
+            operation: op.path, status, durationMs: performance.now() - started,
+            requestId: requestIdFromResponse(error.meta?.response),
+          };
           if (op.type === "mutation") recordWebLog("action", details);
           if (status === undefined || status >= 500) {
             recordWebLog("exception", {
@@ -137,13 +149,15 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
 export async function uploadWithRuntimeLog(url: string, init: RequestInit) {
   const started = performance.now();
   let status: number | undefined;
+  let requestId: string | undefined;
   try {
     const response = await fetch(url, init);
     status = response.status;
+    requestId = requestIdFromResponse(response);
     return response;
   } finally {
     if (!init.signal?.aborted) {
-      const details = { operation: "upload", status, durationMs: performance.now() - started };
+      const details = { operation: "upload", status, requestId, durationMs: performance.now() - started };
       recordWebLog("action", details);
       if (status === undefined || status >= 500) {
         recordWebLog("exception", { ...details, code: status === undefined ? "UPLOAD_TRANSPORT_ERROR" : "UPLOAD_SERVER_ERROR" });

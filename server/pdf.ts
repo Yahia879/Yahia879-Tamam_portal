@@ -1,6 +1,7 @@
 import { Router } from "express";
 import PDFDocument from "pdfkit";
 import { sdk } from "./_core/sdk";
+import { auditSensitiveRead, classifyRuntimeHttpException, setRuntimeHttpActor } from "./_core/runtime-log";
 import { getDb } from "./db";
 import {
   mosqueRequests,
@@ -84,12 +85,13 @@ function rtl(text: any): string {
   return str.split(/\s+/).reverse().join(" ");
 }
 
-router.get("/request/:requestId/pdf", async (req, res) => {
+router.get("/request/:requestId/pdf", auditSensitiveRead, async (req, res) => {
   try {
     // التحقق من المصادقة
     let user;
     try {
       user = await sdk.authenticateRequest(req);
+      setRuntimeHttpActor(res, user);
     } catch {
       return res.status(401).json({ error: "غير مصرح" });
     }
@@ -101,6 +103,7 @@ router.get("/request/:requestId/pdf", async (req, res) => {
 
     const db = await getDb();
     if (!db) {
+      classifyRuntimeHttpException(res, "REPORT_DATABASE_UNAVAILABLE");
       return res.status(500).json({ error: "قاعدة البيانات غير متاحة" });
     }
 
@@ -491,6 +494,7 @@ router.get("/request/:requestId/pdf", async (req, res) => {
 
     doc.end();
   } catch (error) {
+    classifyRuntimeHttpException(res, "REQUEST_PDF_FAILED");
     console.error("خطأ في توليد PDF:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد التقرير" });
@@ -499,12 +503,13 @@ router.get("/request/:requestId/pdf", async (req, res) => {
 });
 
 // ===== تصدير التقرير الإحصائي العام كـ PDF =====
-router.get("/reports/pdf", async (req, res) => {
+router.get("/reports/pdf", auditSensitiveRead, async (req, res) => {
   try {
     // 1. التحقق من المصادقة
     let user;
     try {
       user = await sdk.authenticateRequest(req);
+      setRuntimeHttpActor(res, user);
     } catch {
       return res.status(401).json({ error: "غير مصرح" });
     }
@@ -518,6 +523,7 @@ router.get("/reports/pdf", async (req, res) => {
 
     const db = await getDb();
     if (!db) {
+      classifyRuntimeHttpException(res, "REPORT_DATABASE_UNAVAILABLE");
       return res.status(500).json({ error: "قاعدة البيانات غير متاحة" });
     }
 
@@ -848,6 +854,7 @@ router.get("/reports/pdf", async (req, res) => {
 
     doc.end();
   } catch (error) {
+    classifyRuntimeHttpException(res, "REPORT_PDF_FAILED");
     console.error("خطأ في توليد تقرير PDF الإحصائي:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد التقرير الإحصائي" });
@@ -856,12 +863,13 @@ router.get("/reports/pdf", async (req, res) => {
 });
 
 // ===== تصدير التقرير الإحصائي العام كـ Excel (CSV) =====
-router.get("/reports/excel", async (req, res) => {
+router.get("/reports/excel", auditSensitiveRead, async (req, res) => {
   try {
     // 1. التحقق من المصادقة
     let user;
     try {
       user = await sdk.authenticateRequest(req);
+      setRuntimeHttpActor(res, user);
     } catch {
       return res.status(401).json({ error: "غير مصرح" });
     }
@@ -875,6 +883,7 @@ router.get("/reports/excel", async (req, res) => {
 
     const db = await getDb();
     if (!db) {
+      classifyRuntimeHttpException(res, "REPORT_DATABASE_UNAVAILABLE");
       return res.status(500).json({ error: "قاعدة البيانات غير متاحة" });
     }
 
@@ -982,6 +991,7 @@ router.get("/reports/excel", async (req, res) => {
     );
     res.send(csvContent);
   } catch (error) {
+    classifyRuntimeHttpException(res, "REPORT_EXCEL_FAILED");
     console.error("خطأ في توليد تقرير Excel الإحصائي:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد تقرير Excel الإحصائي" });
