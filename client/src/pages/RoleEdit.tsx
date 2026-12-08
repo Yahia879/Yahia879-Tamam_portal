@@ -1,5 +1,5 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
-import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
@@ -394,7 +394,7 @@ const superAdminGroups = [
       {
         ...RUNTIME_LOG_MODULE,
         icon: Shield,
-        perms: [RUNTIME_LOG_PERMISSION.action],
+        perms: RUNTIME_LOG_PERMISSIONS.map(permission => permission.action),
       },
       { 
         id: "settings_branding", 
@@ -469,7 +469,7 @@ const superAdminGroups = [
 
 const getDescriptiveLabel = (moduleId: string, action: string) => {
   const mapping: Record<string, Record<string, string>> = {
-      [RUNTIME_LOG_MODULE.id]: { [RUNTIME_LOG_PERMISSION.action]: RUNTIME_LOG_PERMISSION.nameAr },
+      [RUNTIME_LOG_MODULE.id]: Object.fromEntries(RUNTIME_LOG_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       board_analytics: Object.fromEntries(BOARD_ANALYTICS_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
     information_dashboard: {
       digital_screen: "الشاشة الرقمية",

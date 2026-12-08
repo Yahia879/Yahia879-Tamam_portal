@@ -5,7 +5,9 @@ import { linkedPermissionPrerequisites, LINKED_PERMISSION_TARGETS } from "./link
 import { progressInvoicePermissionSelection, PROGRESS_INVOICE_PERMISSION_IDS } from "./progressInvoicePermissions";
 import { progressReportPermissionSelection, PROGRESS_REPORT_PERMISSION_IDS } from "./progressReportPermissions";
 import { projectPermissionSelection, PROJECT_PERMISSION_IDS } from "./projectPermissions";
-export const RETIRED_SECTION_PERMISSIONS = ["fund.transfer", ...RETIRED_REQUEST_REPORT_PERMISSIONS, ...RETIRED_BENEFICIARY_PERMISSIONS, ...RETIRED_CALENDAR_PERMISSIONS];
+import { LEGACY_RUNTIME_LOG_PERMISSION_ID } from "./runtimeLogPermission";
+
+export const RETIRED_SECTION_PERMISSIONS = [LEGACY_RUNTIME_LOG_PERMISSION_ID, "fund.transfer", ...RETIRED_REQUEST_REPORT_PERMISSIONS, ...RETIRED_BENEFICIARY_PERMISSIONS, ...RETIRED_CALENDAR_PERMISSIONS];
 export function sectionPermissionSelection(permissions: string[]) {
   const normalized = projectPermissionSelection(progressReportPermissionSelection(progressInvoicePermissionSelection(permissions)));
   const selected = requestReportPermissionSelection(beneficiaryPermissionSelection(calendarPermissionSelection(normalized)))

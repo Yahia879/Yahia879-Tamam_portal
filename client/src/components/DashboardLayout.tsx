@@ -1,5 +1,5 @@
 import { canManageMawasim } from "@shared/mawasim";
-import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PATH, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "@shared/boardAnalyticsPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS } from "@shared/requestPermissions";
 import { custodyAccess } from "@shared/custodyPermissions";
@@ -524,7 +524,7 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
   if (canViewSettingsCenter) {
     settingsItems.push({ icon: Settings, label: "مركز الإعدادات", path: "/settings" });
   }
-  if (has(RUNTIME_LOG_PERMISSION.id)) {
+  if (canOpenRuntimeLogs(permissions)) {
     settingsItems.push({ icon: Activity, label: isEn ? RUNTIME_LOG_MODULE.nameEn : RUNTIME_LOG_MODULE.nameAr, path: RUNTIME_LOG_PATH });
   }
   if (settingsItems.length > 0) {

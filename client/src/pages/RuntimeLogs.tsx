@@ -1,4 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { RUNTIME_LOG_PERMISSIONS_BY_VIEW, type RuntimeLogView } from "@shared/runtimeLogPermission";
 import {
   Activity, ArrowDownToLine, ChevronLeft, ChevronRight, ClipboardPaste, Eye, ListFilter,
   History, Layers, Monitor, RefreshCw, Search, Server, ShieldAlert, Smartphone,
@@ -34,8 +36,11 @@ const kinds = [
   { id: "action", label: "سجل الإجراءات", icon: Activity },
   { id: "exception", label: "سجل الاستثناءات", icon: ShieldAlert },
 ] as const;
-const tabs = [...kinds, { id: "history", label: "سجل التغييرات", icon: History }] as const;
-type View = (typeof tabs)[number]["id"];
+const tabs = [
+  ...kinds,
+  { id: "history", label: "سجل التغييرات", icon: History },
+  { id: "summary", label: "ملخّص الأخطاء المتكررة", icon: Layers },
+] as const;
 const periods = [
   { id: "all", label: "كل الفترات" },
   { id: "day", label: "آخر ٢٤ ساعة" },
@@ -102,7 +107,7 @@ function Operation({ entry }: { entry: RuntimeLogEntry }) {
   );
 }
 
-function exportPage(entries: readonly unknown[], source: RuntimeLogListInput["source"], kind: View) {
+function exportPage(entries: readonly unknown[], source: RuntimeLogListInput["source"], kind: Exclude<RuntimeLogView, "summary">) {
   const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -195,42 +200,50 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
 }
 
 export default function RuntimeLogs() {
-  const [view, setView] = useState<View>("action");
+  const { user } = useAuth();
+  const { data: permissions } = trpc.permissions.getUserPermissions.useQuery({ userId: user?.id ?? 0 }, { enabled: !!user });
+  const visibleTabs = tabs.filter(tab => permissions?.includes(RUNTIME_LOG_PERMISSIONS_BY_VIEW[tab.id]));
+  const [chosenView, setView] = useState<RuntimeLogView>("action");
+  const view = visibleTabs.some(tab => tab.id === chosenView) ? chosenView : visibleTabs[0]?.id;
+  const isSummary = view === "summary";
+  const isRuntimeList = view === "action" || view === "exception";
   const [historyAction, setHistoryAction] = useState<RuntimeHistoryListInput["action"]>("all");
-  const [input, setInput] = useState<RuntimeLogListInput>({ source: "all", kind: "action", search: "", period: "all", page: 1 });
+  const [input, setInput] = useState<Omit<RuntimeLogListInput, "kind">>({ source: "all", search: "", period: "all", page: 1 });
   const source = input.source;
   const isHistory = view === "history";
   const [selectedChange, setSelectedChange] = useState<RuntimeHistoryEntry | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [actorDraft, setActorDraft] = useState("");
   const [serviceDraft, setServiceDraft] = useState("");
-  const [showSummary, setShowSummary] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<RuntimeLogEntry | null>(null);
   const selectedRequestId = selectedEntry?.requestId;
   const changeRequestId = selectedChange?.requestId;
+  const canShowEntry = !!selectedEntry && !!permissions?.includes(RUNTIME_LOG_PERMISSIONS_BY_VIEW[selectedEntry.kind]);
+  const canShowChange = !!selectedChange && !!permissions?.includes(RUNTIME_LOG_PERMISSIONS_BY_VIEW.history);
   const [mobileEntries, setMobileEntries] = useState<RuntimeLogEntry[] | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importError, setImportError] = useState("");
 
-  const isImported = !isHistory && source === "mobile" && mobileEntries !== null;
-  const runtime = trpc.runtimeLogs.list.useQuery(input, {
-    enabled: !isHistory && !isImported, refetchOnWindowFocus: false, retry: false,
+  const isImported = isRuntimeList && source === "mobile" && mobileEntries !== null;
+  const runtimeInput = { ...input, kind: view === "exception" ? "exception" : "action" } as const;
+  const runtime = trpc.runtimeLogs.list.useQuery(runtimeInput, {
+    enabled: isRuntimeList && !isImported, refetchOnWindowFocus: false, retry: false,
   });
-  const { kind, service, statusClass, ...historyInput } = input;
+  const { service, statusClass, ...historyInput } = input;
   const history = trpc.runtimeLogs.history.useQuery({ ...historyInput, action: historyAction, table: "" }, {
     enabled: isHistory, refetchOnWindowFocus: false, retry: false,
   });
   const summary = trpc.runtimeLogs.exceptionSummary.useQuery(undefined, {
-    enabled: showSummary && view === "exception" && !isImported,
+    enabled: isSummary,
     refetchOnWindowFocus: false,
-    refetchInterval: showSummary && view === "exception" && !isImported
+    refetchInterval: isSummary
       ? query => query.state.data?.state === "pending" ? 2000 : 60_000
       : false,
     retry: false,
   });
-  const activeQuery = isHistory ? history : runtime;
-  const runtimeSnapshot = isImported ? paginateRuntimeLogs(mobileEntries ?? [], input) : runtime.data;
+  const activeQuery = isSummary ? summary : isHistory ? history : runtime;
+  const runtimeSnapshot = isImported ? paginateRuntimeLogs(mobileEntries ?? [], runtimeInput) : runtime.data;
   const snapshot = isHistory ? history.data : runtimeSnapshot;
   const loading = !isImported && activeQuery.isFetching;
   const loadFailed = !isImported && activeQuery.isError;
@@ -275,7 +288,7 @@ export default function RuntimeLogs() {
   }
 
   function refresh() {
-    if (!isImported) void activeQuery.refetch();
+    if (view && !isImported) void activeQuery.refetch();
   }
 
   function importMobile(event: FormEvent<HTMLFormElement>) {
@@ -307,16 +320,16 @@ export default function RuntimeLogs() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {!isImported && <Button variant="outline" onClick={refresh} disabled={loading}>
+            {view && !isImported && <Button variant="outline" onClick={refresh} disabled={loading}>
               <RefreshCw aria-hidden="true" /> تحديث
             </Button>}
-            <Button onClick={() => exportPage(exportEntries, source, view)} disabled={!canExport}>
+            {view && view !== "summary" && <Button onClick={() => exportPage(exportEntries, source, view)} disabled={!canExport}>
               <ArrowDownToLine aria-hidden="true" /> تصدير الصفحة
-            </Button>
+            </Button>}
           </div>
         </header>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3" role="group" aria-label="مصدر السجل">
+        {view && !isSummary && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3" role="group" aria-label="مصدر السجل">
           {sources.map(({ id, label, icon: Icon }) => (
             <Button key={id} variant="outline" aria-pressed={source === id}
               className="h-12 gap-2 px-2 text-xs aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary sm:h-14 sm:text-sm"
@@ -324,23 +337,23 @@ export default function RuntimeLogs() {
               <Icon aria-hidden="true" /> {label}
             </Button>
           ))}
-        </div>
+        </div>}
 
         <Card className="gap-0 overflow-hidden py-0 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-3 sm:px-5">
             <div className="flex flex-wrap gap-1 rounded-xl bg-muted/70 p-1" role="group" aria-label="نوع السجل">
-              {tabs.map(({ id, label, icon: Icon }) => (
+              {visibleTabs.map(({ id, label, icon: Icon }) => (
                 <Button key={id} variant="ghost" size="sm" aria-pressed={view === id}
                   className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
                   onClick={() => {
                     setView(id);
-                    setInput(current => ({ ...current, kind: id === "history" ? kind : id, page: 1 }));
+                    setInput(current => ({ ...current, page: 1 }));
                   }}>
                   <Icon aria-hidden="true" /> {label}
                 </Button>
               ))}
             </div>
-            {!isHistory && source === "mobile" && !isImported && (
+            {isRuntimeList && source === "mobile" && !isImported && (
               <Button size="sm" variant="ghost" onClick={() => { setImportError(""); setImportOpen(true); }}>
                 <ClipboardPaste aria-hidden="true" /> استيراد سجل محلي
               </Button>
@@ -352,6 +365,43 @@ export default function RuntimeLogs() {
             )}
           </div>
 
+          {isSummary && (
+            <section className="space-y-3 px-3 py-4 sm:px-5" aria-labelledby="exception-summary-title">
+              <h2 id="exception-summary-title" className="font-semibold">الأخطاء المتكررة خلال ٢٤ ساعة</h2>
+                <div className="space-y-2">
+                  {summary.isError || summary.data?.state === "unavailable" ? (
+                    <p className="text-sm text-muted-foreground">تعذّر تحميل ملخّص الأخطاء.</p>
+                  ) : summary.data?.state === "ready" ? (
+                    <>
+                      {summary.data.truncated && <p className="text-xs text-muted-foreground">الملخّص مبني على أحدث ٥٬٠٠٠ استثناء.</p>}
+                      {summary.data.groups.length === 0 ? <p className="text-sm text-muted-foreground">لا توجد أخطاء متكررة في الملخّص.</p> : (
+                        <ul className="divide-y rounded-lg border bg-background">
+                          {summary.data.groups.map(group => (
+                            <li key={JSON.stringify([group.source, group.service, group.operation, group.stage, group.code, group.systemCode, group.status])} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
+                              <div>
+                                <bdi className="break-all font-mono text-xs font-semibold">{group.operation}</bdi>
+                                <p className="text-xs text-muted-foreground">
+                                  {sourceLabel(group.source)} · {displayLogLabel(serviceLabels, group.service)} · {displayLogLabel(stageLabels, group.stage)}
+                                  {(group.systemCode ?? group.code) && <> · <bdi>{group.systemCode ?? group.code}</bdi></>}
+                                  {group.status !== null && <> · <bdi>{group.status}</bdi></>}
+                                </p>
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                <Badge variant="secondary">{arabicNumber.format(group.count)} مرات</Badge>
+                                <p className="mt-1">آخر ظهور <time>{dateAndTime.format(group.lastSeen)}</time></p>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="text-xs text-muted-foreground">جميع المصادر · آخر تحديث <time>{dateAndTime.format(summary.data.generatedAt)}</time></p>
+                    </>
+                  ) : <p role="status" className="text-sm text-muted-foreground">جارٍ إعداد ملخّص الأخطاء…</p>}
+                </div>
+            </section>
+          )}
+
+          {view && !isSummary && <>
           {input.requestId && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-primary/5 px-3 py-2 text-sm sm:px-5">
               <span className="font-medium">تتبّع الطلب</span>
@@ -423,44 +473,6 @@ export default function RuntimeLogs() {
             </Select>
           </div>
 
-          {view === "exception" && !isImported && (
-            <section className="border-b bg-muted/15 px-3 py-3 sm:px-5">
-              <Button type="button" variant="outline" size="sm" aria-expanded={showSummary}
-                onClick={() => setShowSummary(open => !open)}>الأخطاء المتكررة خلال ٢٤ ساعة</Button>
-              {showSummary && (
-                <div className="mt-3 space-y-2">
-                  {summary.isError || summary.data?.state === "unavailable" ? (
-                    <p className="text-sm text-muted-foreground">تعذّر تحميل ملخّص الأخطاء.</p>
-                  ) : summary.data?.state === "ready" ? (
-                    <>
-                      {summary.data.truncated && <p className="text-xs text-muted-foreground">الملخّص مبني على أحدث ٥٬٠٠٠ استثناء.</p>}
-                      {summary.data.groups.length === 0 ? <p className="text-sm text-muted-foreground">لا توجد أخطاء متكررة في الملخّص.</p> : (
-                        <ul className="divide-y rounded-lg border bg-background">
-                          {summary.data.groups.map(group => (
-                            <li key={JSON.stringify([group.source, group.service, group.operation, group.stage, group.code, group.systemCode, group.status])} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
-                              <div>
-                                <bdi className="break-all font-mono text-xs font-semibold">{group.operation}</bdi>
-                                <p className="text-xs text-muted-foreground">
-                                  {sourceLabel(group.source)} · {displayLogLabel(serviceLabels, group.service)} · {displayLogLabel(stageLabels, group.stage)}
-                                  {(group.systemCode ?? group.code) && <> · <bdi>{group.systemCode ?? group.code}</bdi></>}
-                                  {group.status !== null && <> · <bdi>{group.status}</bdi></>}
-                                </p>
-                              </div>
-                              <div className="text-xs text-muted-foreground">
-                                <Badge variant="secondary">{arabicNumber.format(group.count)} مرات</Badge>
-                                <p className="mt-1">آخر ظهور <time>{dateAndTime.format(group.lastSeen)}</time></p>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <p className="text-xs text-muted-foreground">جميع المصادر · آخر تحديث <time>{dateAndTime.format(summary.data.generatedAt)}</time></p>
-                    </>
-                  ) : <p role="status" className="text-sm text-muted-foreground">جارٍ إعداد ملخّص الأخطاء…</p>}
-                </div>
-              )}
-            </section>
-          )}
           <div aria-busy={loading}>
             {loading ? (
               <div className="space-y-3 p-4 sm:p-5" role="status" aria-label="جارٍ تحميل السجل">
@@ -551,10 +563,11 @@ export default function RuntimeLogs() {
               </div>
             </footer>
           )}
+          </>}
         </Card>
       </section>
 
-      <Dialog open={selectedEntry !== null} onOpenChange={open => { if (!open) setSelectedEntry(null); }}>
+      <Dialog open={canShowEntry} onOpenChange={open => { if (!open) setSelectedEntry(null); }}>
         <DialogContent dir="rtl">
           <DialogHeader className="pe-8 text-right sm:text-right">
             <DialogTitle>تفاصيل السجل</DialogTitle>
@@ -577,7 +590,7 @@ export default function RuntimeLogs() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={selectedChange !== null} onOpenChange={open => { if (!open) setSelectedChange(null); }}>
+      <Dialog open={canShowChange} onOpenChange={open => { if (!open) setSelectedChange(null); }}>
         <DialogContent dir="rtl" className="sm:max-w-2xl">
           <DialogHeader className="pe-8 text-right sm:text-right">
             <DialogTitle>تفاصيل التغيير</DialogTitle>
@@ -590,7 +603,7 @@ export default function RuntimeLogs() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={importOpen} onOpenChange={open => {
+      <Dialog open={importOpen && isRuntimeList} onOpenChange={open => {
         setImportOpen(open);
         if (!open) { setImportText(""); setImportError(""); }
       }}>

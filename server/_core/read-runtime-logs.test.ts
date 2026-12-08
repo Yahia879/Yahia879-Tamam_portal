@@ -8,7 +8,7 @@ import { readServerRuntimeLogPage } from "./read-runtime-logs";
 import { runtimeLogsRouter } from "../routers/runtimeLogs";
 import type { RuntimeLogEntry } from "../../shared/runtime-log";
 
-import { RUNTIME_LOG_PERMISSION } from "../../shared/runtimeLogPermission";
+import { LEGACY_RUNTIME_LOG_PERMISSION_ID, RUNTIME_LOG_PERMISSIONS } from "../../shared/runtimeLogPermission";
 import { hasRouteAccess } from "../../client/src/lib/routePermissions";
 
 const grants = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock("../db", () => ({ getDb: async () => ({
         const rows = {
           users: [{ role: grants.role }],
           roles: [{ id: grants.role, description: grants.selected === null ? null : JSON.stringify(grants.selected), isActive: true }],
-          permissions: [{ id: RUNTIME_LOG_PERMISSION.id }],
+          permissions: RUNTIME_LOG_PERMISSIONS.map(({ id }) => ({ id })),
           role_permissions: grants.persisted.map(permissionId => ({ roleId: grants.role, permissionId })),
           user_permissions: grants.overrides,
         };
@@ -130,33 +130,36 @@ it("requires authentication and preserves default administrator access", async (
   await expect(caller("project_manager").exceptionSummary()).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
 
-it("uses explicit role selections and direct overrides for all log views", async () => {
-  const permissionId = RUNTIME_LOG_PERMISSION.id;
+it.each(RUNTIME_LOG_PERMISSIONS)("gates $view independently for role and direct grants", async ({ id, view }) => {
   const custom = caller("custom_role_test");
   const history = { action: "all", table: "", period: "all", search: "", page: 1 } as const;
+  const requests = {
+    action: () => custom.list(all),
+    exception: () => custom.list({ ...all, kind: "exception" }),
+    history: () => custom.history(history),
+    summary: () => custom.exceptionSummary(),
+  };
 
-  grants.selected = ["*"];
-  await expect(custom.list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
-  expect(hasRouteAccess("/runtime-logs", grants.role, ["*"], true)).toBe(false);
+  grants.selected = ["*", LEGACY_RUNTIME_LOG_PERMISSION_ID];
+  await expect(requests[view]()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(hasRouteAccess("/runtime-logs", grants.role, grants.selected, true)).toBe(false);
 
-  grants.selected = [permissionId];
-  await expect(custom.list(all)).resolves.toMatchObject({ total: 0 });
-  await expect(custom.history(history)).resolves.toMatchObject({ total: 0 });
-  await expect(custom.exceptionSummary()).resolves.toMatchObject({ state: "unavailable" });
-  expect(hasRouteAccess("/runtime-logs/", grants.role, [permissionId], true)).toBe(true);
+  grants.selected = [id];
+  for (const [otherView, request] of Object.entries(requests)) {
+    if (otherView === view) await expect(request()).resolves.toBeDefined();
+    else await expect(request()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  }
+  expect(hasRouteAccess("/runtime-logs/", grants.role, [id], true)).toBe(true);
 
-  grants.overrides = [{ permissionId, granted: false }];
-  await expect(custom.list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
-  await expect(custom.history(history)).rejects.toMatchObject({ code: "FORBIDDEN" });
-  await expect(custom.exceptionSummary()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  grants.overrides = [{ permissionId: id, granted: false }];
+  await expect(requests[view]()).rejects.toMatchObject({ code: "FORBIDDEN" });
 
   grants.selected = [];
-  grants.persisted = [permissionId];
+  grants.persisted = [id];
   grants.overrides = [];
-  await expect(caller("system_admin").list(all)).rejects.toMatchObject({ code: "FORBIDDEN" });
-  expect(hasRouteAccess("/runtime-logs", "system_admin", ["*"], false)).toBe(false);
+  await expect(requests[view]()).rejects.toMatchObject({ code: "FORBIDDEN" });
 
   grants.persisted = [];
-  grants.overrides = [{ permissionId, granted: true }];
-  await expect(caller("board_chairman").list(all)).resolves.toMatchObject({ total: 0 });
+  grants.overrides = [{ permissionId: id, granted: true }];
+  await expect(requests[view]()).resolves.toBeDefined();
 });

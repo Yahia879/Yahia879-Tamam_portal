@@ -1,7 +1,7 @@
 import { trpc } from "../lib/trpc";
 import { useAuth } from "../_core/hooks/useAuth";
 import { isInformationDashboardPermission } from "@shared/informationDashboardPermissions";
-import { RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
+import { isRuntimeLogPermission } from "@shared/runtimeLogPermission";
 import { isBoardAnalyticsPermission } from "@shared/boardAnalyticsPermissions";
 import { isProgressInvoicePermission } from "@shared/progressInvoicePermissions";
 import { isProgressReportPermission } from "@shared/progressReportPermissions";
@@ -50,7 +50,7 @@ export function isProcurementOrFinancePermission(permission: string): boolean {
  */
 export function isStrictPermission(permission: string): boolean {
   return (
-    permission === RUNTIME_LOG_PERMISSION.id ||
+    isRuntimeLogPermission(permission) ||
     isInformationDashboardPermission(permission) ||
     isBoardAnalyticsPermission(permission) ||
     isProgressInvoicePermission(permission) ||

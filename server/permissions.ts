@@ -1,5 +1,5 @@
 import { MOSQUE_PERMISSION_IDS } from "../shared/mosquePermissions";
-import { RUNTIME_LOG_PERMISSION, RUNTIME_LOG_DEFAULT_ROLES } from "../shared/runtimeLogPermission";
+import { LEGACY_RUNTIME_LOG_PERMISSION_ID, RUNTIME_LOG_PERMISSION_IDS, RUNTIME_LOG_DEFAULT_ROLES, isRuntimeLogPermission } from "../shared/runtimeLogPermission";
 import { ensureRuntimeLogPermission } from "./_core/runtime-log-permission";
 import { isProgressInvoicePermission, PROGRESS_INVOICE_PERMISSION_IDS } from "../shared/progressInvoicePermissions";
 import { isProgressReportPermission, PROGRESS_REPORT_PERMISSION_IDS } from "../shared/progressReportPermissions";
@@ -61,7 +61,7 @@ import { z } from "zod";
 
 export const PERMISSION_EXPANSION: Record<string, string[]> = {
   board_analytics: [],
-  [RUNTIME_LOG_PERMISSION.id]: [RUNTIME_LOG_PERMISSION.id],
+  ...Object.fromEntries(RUNTIME_LOG_PERMISSION_IDS.map(id => [id, [id]])),
   ...Object.fromEntries(BOARD_ANALYTICS_PERMISSION_IDS.map(permission => [permission, [permission]])),
   pending_reports: REQUEST_REPORT_PERMISSION_IDS,
 
@@ -3688,9 +3688,10 @@ async function ensureAllCustomPermissionsExist(db: any) {
       await db.delete(userPermissions).where(inArray(userPermissions.permissionId, retiredContractIds));
       await db.delete(permissions).where(inArray(permissions.id, retiredContractIds));
     }
-    await db.delete(rolePermissions).where(inArray(rolePermissions.permissionId, RETIRED_SECTION_PERMISSIONS));
-    await db.delete(userPermissions).where(inArray(userPermissions.permissionId, RETIRED_SECTION_PERMISSIONS));
-    await db.delete(permissions).where(inArray(permissions.id, RETIRED_SECTION_PERMISSIONS));
+    const removablePermissions = RETIRED_SECTION_PERMISSIONS.filter(id => id !== LEGACY_RUNTIME_LOG_PERMISSION_ID);
+    await db.delete(rolePermissions).where(inArray(rolePermissions.permissionId, removablePermissions));
+    await db.delete(userPermissions).where(inArray(userPermissions.permissionId, removablePermissions));
+    await db.delete(permissions).where(inArray(permissions.id, removablePermissions));
 
     const retiredQuotationPermissions = await db.select({ id: permissions.id }).from(permissions)
       .where(and(like(permissions.id, "quotations.%"), notInArray(permissions.id, GENERAL_QUOTATION_PERMISSION_IDS)));
@@ -4515,7 +4516,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
 
     }
     if (adminRoleRecord?.isActive === false) {
-      rolePermissionsData = rolePermissionsData.filter(permission => permission !== RUNTIME_LOG_PERMISSION.id);
+      rolePermissionsData = rolePermissionsData.filter(permission => !isRuntimeLogPermission(permission));
     }
 
   }
@@ -4637,7 +4638,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
           if (Array.isArray(parsed)) {
 
             customizedQuotationRoles.add(role.id);
-            rolePermissionsData.push(...parsed.filter(permission => permission !== RUNTIME_LOG_PERMISSION.id || !inactiveRoleIds.has(role.id)));
+            rolePermissionsData.push(...parsed.filter(permission => !isRuntimeLogPermission(permission) || !inactiveRoleIds.has(role.id)));
 
           }
 
@@ -4659,9 +4660,9 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
     }
 
     rolePermissionsData.push(...rolePermsResult.filter(rp =>
-      (rp.permissionId !== RUNTIME_LOG_PERMISSION.id || !inactiveRoleIds.has(rp.roleId)) && (
+      (!isRuntimeLogPermission(rp.permissionId) || !inactiveRoleIds.has(rp.roleId)) && (
       !customizedQuotationRoles.has(rp.roleId) ||
-      !(rp.permissionId === RUNTIME_LOG_PERMISSION.id || isProjectPermission(rp.permissionId) || isProgressReportPermission(rp.permissionId) || isProgressInvoicePermission(rp.permissionId) || isBoardAnalyticsPermission(rp.permissionId) || isInformationDashboardPermission(rp.permissionId) || rp.permissionId === "mosques" || rp.permissionId.startsWith("mosques.") ||
+      !(isRuntimeLogPermission(rp.permissionId) || isProjectPermission(rp.permissionId) || isProgressReportPermission(rp.permissionId) || isProgressInvoicePermission(rp.permissionId) || isBoardAnalyticsPermission(rp.permissionId) || isInformationDashboardPermission(rp.permissionId) || rp.permissionId === "mosques" || rp.permissionId.startsWith("mosques.") ||
         isRequestSectionPermission(rp.permissionId) || isBeneficiaryManagementPermission(rp.permissionId) ||
         rp.permissionId === "escalation" || rp.permissionId.startsWith("escalation.") ||
         rp.permissionId === "pending_reports" || rp.permissionId.startsWith("pending_reports.") ||
@@ -4730,7 +4731,7 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
       // الصلاحيات المستبعدة وصلاحيات إدارة المخزون لا تُمنح تلقائياً بالـ Wildcard
 
       const isInv = (
-        p.id === RUNTIME_LOG_PERMISSION.id ||
+        isRuntimeLogPermission(p.id) ||
         isProjectPermission(p.id) ||
         isProgressReportPermission(p.id) ||
         isProgressInvoicePermission(p.id) ||
@@ -7329,7 +7330,7 @@ export const permissionsRouter = router({
             customizedPermissions = true;
 
             Array.from(permsSet).forEach(p => {
-              if (p === RUNTIME_LOG_PERMISSION.id || isProjectPermission(p) || isProgressReportPermission(p) || isProgressInvoicePermission(p) || isBoardAnalyticsPermission(p) || isInformationDashboardPermission(p) || isRequestSectionPermission(p) || isBeneficiaryManagementPermission(p) || p === "escalation" || p.startsWith("escalation.") || p === "pending_reports" || p.startsWith("pending_reports.") || p.startsWith("beneficiary_evaluations") || p === "beneficiary_satisfaction" || p.startsWith("appointments") || p === "mosques" || p.startsWith("mosques.") || p === "mosques_map" || p === "mosque_map" || p.startsWith("mosque_map.") || p === "quotations" || p.startsWith("quotations.") || p === "sedana_quotations" || p.startsWith("sedana_quotations.") || p === "custody_requests" || p.startsWith("custody_requests.")) permsSet.delete(p);
+              if (isRuntimeLogPermission(p) || isProjectPermission(p) || isProgressReportPermission(p) || isProgressInvoicePermission(p) || isBoardAnalyticsPermission(p) || isInformationDashboardPermission(p) || isRequestSectionPermission(p) || isBeneficiaryManagementPermission(p) || p === "escalation" || p.startsWith("escalation.") || p === "pending_reports" || p.startsWith("pending_reports.") || p.startsWith("beneficiary_evaluations") || p === "beneficiary_satisfaction" || p.startsWith("appointments") || p === "mosques" || p.startsWith("mosques.") || p === "mosques_map" || p === "mosque_map" || p.startsWith("mosque_map.") || p === "quotations" || p.startsWith("quotations.") || p === "sedana_quotations" || p.startsWith("sedana_quotations.") || p === "custody_requests" || p.startsWith("custody_requests.")) permsSet.delete(p);
             });
             parsed.forEach(p => permsSet.add(p));
 
@@ -7346,7 +7347,7 @@ export const permissionsRouter = router({
       permsSet.delete("escalation.view");
       permsSet.delete("escalation");
       if (!customizedPermissions && RUNTIME_LOG_DEFAULT_ROLES.includes(input.roleId)) {
-        permsSet.add(RUNTIME_LOG_PERMISSION.id);
+        RUNTIME_LOG_PERMISSION_IDS.forEach(id => permsSet.add(id));
       }
       if (!customizedPermissions && ["super_admin", "system_admin"].includes(input.roleId)) {
         ["mosques.add_imam", ...BENEFICIARY_MANAGEMENT_REQUIREMENT_IDS, "requester_accounts.create", "requester_accounts.delete", ...REQUEST_SECTION_PERMISSION_IDS.filter(p => !EXCLUDED_ADMIN_PERMISSIONS.includes(p)), ...REQUEST_REPORT_PERMISSION_IDS, ...BENEFICIARY_PERMISSION_IDS, ...CALENDAR_PERMISSION_IDS.filter(p => p !== "appointments.view_own")].forEach(p => permsSet.add(p));

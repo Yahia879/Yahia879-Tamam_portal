@@ -1,5 +1,5 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
-import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSION } from "@shared/runtimeLogPermission";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS, isRuntimeLogPermission } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
@@ -2023,7 +2023,7 @@ export default function RolePermissions() {
         {
           ...RUNTIME_LOG_MODULE,
           icon: Shield,
-          perms: [RUNTIME_LOG_PERMISSION.action],
+          perms: RUNTIME_LOG_PERMISSIONS.map(permission => permission.action),
         },
         { 
           id: "settings_branding", 
@@ -2081,7 +2081,7 @@ export default function RolePermissions() {
   // دالة مساعدة لتحويل الأفعال العامة إلى مسميات مهنية وصفية
   const getDescriptiveLabel = (moduleId: string, action: string) => {
     const mapping: Record<string, Record<string, string>> = {
-      [RUNTIME_LOG_MODULE.id]: { [RUNTIME_LOG_PERMISSION.action]: RUNTIME_LOG_PERMISSION.nameAr },
+      [RUNTIME_LOG_MODULE.id]: Object.fromEntries(RUNTIME_LOG_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       board_analytics: Object.fromEntries(BOARD_ANALYTICS_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       information_dashboard: {
         digital_screen: "الشاشة الرقمية",
@@ -2698,7 +2698,7 @@ export default function RolePermissions() {
 
   // منطق التحقق من الصلاحية
   const isPermissionGranted = (permId: string) => {
-    if (permId === RUNTIME_LOG_PERMISSION.id) return selectedPerms.includes(permId);
+    if (isRuntimeLogPermission(permId)) return selectedPerms.includes(permId);
     if (permId.startsWith("projects.") || permId.startsWith("progress_reports.") || permId.startsWith("progress_invoices.") || permId.startsWith("board_analytics.") || permId.startsWith("information_dashboard.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("mosques.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("requester_") || permId.startsWith("escalation.") || permId.startsWith("requests.") || permId.startsWith("sedana_requests.") || permId.startsWith("pending_reports.") || permId.startsWith("beneficiary_evaluations.") || permId.startsWith("appointments.")) return validSelectedPerms.includes(permId);
