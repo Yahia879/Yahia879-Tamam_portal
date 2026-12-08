@@ -41,6 +41,7 @@ it("persists actions and exceptions separately using only the diagnostic fields"
     expect(await readEntries("exception.jsonl")).toEqual([{
       source: "backend", kind: "exception", timestamp: expect.any(Number),
       operation: "reports.export", status: 500, code: "INTERNAL_SERVER_ERROR",
+      failureContext: { service: "reports", stage: "generation" },
     }]);
   });
 });

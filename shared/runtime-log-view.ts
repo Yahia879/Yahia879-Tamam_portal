@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { describeRuntimeFailure } from "./runtime-log-context";
 import { cleanRuntimeDiagnostics } from "./runtime-diagnostics";
 import { runtimeRequestIdPattern, type RuntimeLogEntry } from "./runtime-log";
 
@@ -27,18 +28,23 @@ export const runtimeLogEntrySchema = z.object({
   durationMs: z.number().finite().nonnegative().optional(),
   userId: z.number().int().positive().optional(),
   userRole: z.string().max(80).optional(),
+  actorName: z.string().max(160).optional(),
   eventKey: z.string().max(36).optional(),
   requestId: z.string().regex(runtimeRequestIdPattern).optional(),
   line: z.number().int().nonnegative().optional(),
   column: z.number().int().nonnegative().optional(),
   fatal: z.boolean().optional(),
   diagnostic: z.unknown().optional().transform(cleanRuntimeDiagnostics),
-});
+  target: z.object({ entityType: z.string().max(48), entityId: z.string().max(64).optional() }).optional(),
+  failureContext: z.object({ service: z.string().max(64), stage: z.string().max(48) }).optional(),
+}).transform(entry => entry.kind === "exception" && !entry.failureContext
+  ? { ...entry, failureContext: describeRuntimeFailure(entry, entry.source) }
+  : entry);
 
 export const runtimeHistoryEntrySchema = z.object({
   id: z.string(), table: z.string(), recordId: z.string(), action: z.enum(["CREATE", "UPDATE", "DELETE"]),
   source: z.enum(["backend", "web", "mobile"]), operation: z.string().optional(),
-  userId: z.number().optional(), userRole: z.string().optional(),
+  userId: z.number().optional(), userRole: z.string().optional(), actorName: z.string().max(160).optional(),
   oldValues: z.record(z.string(), z.unknown()).nullable(), newValues: z.record(z.string(), z.unknown()).nullable(),
   changedFields: z.array(z.string()).nullable(), timestamp: z.number(),
 });
@@ -47,7 +53,8 @@ export type RuntimeHistoryEntry = z.infer<typeof runtimeHistoryEntrySchema>;
 export const mobileLogFormat = "manara-mobile-runtime-v1";
 export const mobileLogImportSchema = z.object({
   format: z.literal(mobileLogFormat),
-  entries: z.array(runtimeLogEntrySchema.refine(entry => entry.source === "mobile")).max(512),
+  entries: z.array(runtimeLogEntrySchema.refine(entry => entry.source === "mobile")
+    .transform(entry => ({ ...entry, actorName: undefined }))).max(512),
 });
 
 const periodDays = { all: 0, day: 1, week: 7, month: 30 };
@@ -57,7 +64,8 @@ export function paginateRuntimeLogs(entries: RuntimeLogEntry[], input: RuntimeLo
   const since = periodDays[input.period] ? now - periodDays[input.period] * 86_400_000 : 0;
   const matches = entries.filter(entry => {
     if (entry.kind !== input.kind || entry.timestamp < since || (input.source && input.source !== "all" && entry.source !== input.source)) return false;
-    return !search || [entry.operation, entry.code, entry.status, entry.userId, entry.requestId]
+    return !search || [entry.operation, entry.code, entry.status, entry.userId, entry.requestId, entry.actorName,
+      entry.target?.entityType, entry.target?.entityId, entry.failureContext?.service, entry.failureContext?.stage]
       .some(value => String(value ?? "").toLowerCase().includes(search));
   });
   matches.sort((first, second) => second.timestamp - first.timestamp);

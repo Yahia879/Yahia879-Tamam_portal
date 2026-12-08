@@ -1,3 +1,4 @@
+import { numericRuntimeEntityId } from "./runtime-action-target";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
@@ -143,7 +144,10 @@ export const logHttpActivity: RequestHandler = (req, res, next) => {
       status,
       durationMs: performance.now() - started,
     };
-    recordServerLog("action", details);
+    const target = knownRoute === "/request/:requestId/pdf"
+      ? { entityType: "request", entityId: numericRuntimeEntityId(req.params?.requestId) }
+      : undefined;
+    recordServerLog("action", { ...details, target });
     if (status >= 500) recordServerLog("exception", {
       ...details, code: res.locals.runtimeExceptionCode ?? "HTTP_SERVER_ERROR", diagnostic: res.locals.runtimeDiagnostic,
     });

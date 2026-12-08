@@ -224,7 +224,7 @@ export const categoriesRouter = router({
 
       const metadataStr = input.metadata ? (typeof input.metadata === "string" ? input.metadata : JSON.stringify(input.metadata)) : null;
 
-      await db.insert(categories).values({
+      const [created] = await db.insert(categories).values({
         name: input.name,
         nameAr: input.nameAr,
         type: input.type,
@@ -234,15 +234,7 @@ export const categoriesRouter = router({
         isActive: true,
       });
 
-      // الحصول على التصنيف المُنشأ
-      const newCategory = await db
-        .select()
-        .from(categories)
-        .where(eq(categories.type, input.type))
-        .orderBy(categories.id)
-        .limit(1);
-
-      return { id: newCategory[0]?.id || 0 };
+      return { id: created.insertId };
     }),
 
   // تحديث تصنيف (محمي)

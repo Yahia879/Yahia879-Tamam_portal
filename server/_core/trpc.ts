@@ -4,6 +4,7 @@ import { getSessionCookieOptions } from "./cookies";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { runtimeActionTarget, verifiedLoginActor } from "./runtime-action-target";
 import { recordServerLog } from "./runtime-log";
 import { auditActor, clientLogSource } from "./audit-context";
 import type { TrpcContext } from "./context";
@@ -14,7 +15,7 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 export const router = t.router;
-const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type }) => {
+const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type, getRawInput }) => {
   if (type !== "mutation") return next();
 
   const started = performance.now();
@@ -24,12 +25,19 @@ const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type }) => {
     source: clientLogSource(ctx.req?.headers?.["x-manara-client"]),
     operation: path,
   }, next);
+  const durationMs = performance.now() - started;
+  const output = result.ok ? result.data : undefined;
+  const loginActor = verifiedLoginActor(path, output);
+  const actor = loginActor ?? ctx.user;
+  const targetAccountId = path === "auth.login" ? loginActor?.id : actor?.id;
+  const target = await runtimeActionTarget(path, output, result.ok ? getRawInput : undefined, targetAccountId);
   recordServerLog("action", {
     operation: path,
     status: result.ok ? 200 : getHTTPStatusCodeFromError(result.error),
-    durationMs: performance.now() - started,
-    userId: ctx.user?.id,
-    userRole: ctx.user?.role,
+    durationMs,
+    userId: actor?.id,
+    userRole: actor?.role,
+    target,
     code: result.ok ? undefined : result.error.code,
   });
   return result;

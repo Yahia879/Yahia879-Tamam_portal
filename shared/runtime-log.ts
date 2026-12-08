@@ -1,3 +1,4 @@
+import { describeRuntimeFailure, type RuntimeActionTarget, type RuntimeFailureContext } from "./runtime-log-context";
 import type { RuntimeDiagnostics } from "./runtime-diagnostics";
 
 export type LogDetails = {
@@ -13,6 +14,8 @@ export type LogDetails = {
   column?: number;
   fatal?: boolean;
   diagnostic?: RuntimeDiagnostics;
+  target?: RuntimeActionTarget;
+  failureContext?: RuntimeFailureContext;
 };
 
 export const runtimeLogViewerRoles = ["super_admin", "system_admin"];
@@ -27,6 +30,7 @@ export const runtimeRequestIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]
 export type LogKind = "action" | "exception";
 export type LogSource = "backend" | "web" | "mobile";
 export type RuntimeLogEntry = LogDetails & {
+  actorName?: string;
   kind: LogKind;
   source: LogSource;
   timestamp: number;
@@ -43,7 +47,7 @@ export function runtimeErrorCode(error: unknown): string {
 export function createRuntimeLogEntry(
   source: LogSource,
   kind: LogKind,
-  { operation, status, durationMs, code, userId, userRole, eventKey, requestId, line, column, fatal, diagnostic }: LogDetails,
+  { operation, status, durationMs, code, userId, userRole, eventKey, requestId, line, column, fatal, diagnostic, target, failureContext }: LogDetails,
 ): RuntimeLogEntry {
   return {
     source, kind, timestamp: Date.now(), operation, status,
@@ -52,5 +56,9 @@ export function createRuntimeLogEntry(
     line: line ?? diagnostic?.stack?.[0]?.line,
     column: column ?? diagnostic?.stack?.[0]?.column,
     diagnostic: kind === "exception" ? diagnostic : undefined,
+    target: kind === "action" ? target : undefined,
+    failureContext: kind === "exception"
+      ? failureContext ?? describeRuntimeFailure({ operation, code, status, diagnostic }, source)
+      : undefined,
   };
 }

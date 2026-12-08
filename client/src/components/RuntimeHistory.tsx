@@ -1,4 +1,5 @@
 import { Eye } from "lucide-react";
+import { RuntimeActorLabel } from "@/components/RuntimeActorLabel";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -49,7 +50,7 @@ export function RuntimeHistoryRows({ entries, showDetails, sourceLabel }: RowsPr
                 </TableCell>
                 <TableCell><Action entry={entry} /></TableCell>
                 <TableCell>{sourceLabel(entry.source)}</TableCell>
-                <TableCell><bdi>{entry.userId ?? "—"}</bdi></TableCell>
+                <TableCell className="max-w-36 whitespace-normal text-xs"><RuntimeActorLabel name={entry.actorName} id={entry.userId} /></TableCell>
                 <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{time.format(entry.timestamp)}</TableCell>
                 <TableCell className="text-end"><Button size="icon" variant="ghost"
                   aria-label={"تفاصيل التغيير " + entry.recordId} onClick={() => showDetails(entry)}><Eye /></Button></TableCell>
@@ -68,6 +69,7 @@ export function RuntimeHistoryRows({ entries, showDetails, sourceLabel }: RowsPr
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <Action entry={entry} /><span>{sourceLabel(entry.source)}</span><time>{time.format(entry.timestamp)}</time>
+              {entry.userId !== undefined && <RuntimeActorLabel name={entry.actorName} id={entry.userId} />}
             </div>
           </li>
         ))}
@@ -118,7 +120,7 @@ export function RuntimeHistoryDetails({ entry, sourceLabel }: { entry: RuntimeHi
         <bdi className="break-all font-mono text-xs text-foreground">{entry.table} #{entry.recordId}</bdi>
         <span>{sourceLabel(entry.source)}</span>
         <time>{time.format(entry.timestamp)}</time>
-        {entry.userId !== undefined && <span>الحساب <bdi>{entry.userId}</bdi></span>}
+        {entry.userId !== undefined && <span>الحساب <RuntimeActorLabel name={entry.actorName} id={entry.userId} /></span>}
         {entry.userRole && <bdi>{entry.userRole}</bdi>}
         {entry.operation && <bdi className="font-mono text-xs">{entry.operation}</bdi>}
       </div>

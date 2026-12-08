@@ -56,15 +56,21 @@ export async function ensureAuditTables() {
         line_number INT UNSIGNED NULL,
         column_number INT UNSIGNED NULL,
         fatal TINYINT(1) NULL,
+        event_context JSON NULL,
         ${table === actionAndExceptionTables.exception ? "diagnostic JSON NULL," : ""}
         KEY by_time (event_at, id),
         KEY by_source (source, event_at, id),
         KEY by_user (user_id, event_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-      const [columns] = await database.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${table} WHERE Field IN ('request_id', 'diagnostic')`);
+      const [columns] = await database.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${table} WHERE Field IN ('request_id', 'diagnostic', 'event_context')`);
       if (!columns.some(column => column.Field === "request_id")) {
         await database.query(`ALTER TABLE ${table} ADD COLUMN request_id CHAR(36) CHARACTER SET ascii NULL,
           ADD KEY by_request (request_id)`).catch((error: { code?: string }) => {
+          if (error.code !== "ER_DUP_FIELDNAME") throw error;
+        });
+      }
+      if (!columns.some(column => column.Field === "event_context")) {
+        await database.query(`ALTER TABLE ${table} ADD COLUMN event_context JSON NULL`).catch((error: { code?: string }) => {
           if (error.code !== "ER_DUP_FIELDNAME") throw error;
         });
       }
@@ -103,15 +109,19 @@ export async function persistRuntimeEntries(entries: RuntimeLogEntry[]) {
   if (!database || !entries.length) return;
   await ensureAuditTables();
   for (const kind of ["action", "exception"] as const) {
-    const rows = entries.filter(entry => entry.kind === kind).map(entry => [
-      entry.eventKey ?? randomUUID(), entry.requestId ?? null, entry.source, entry.operation, entry.timestamp, entry.userId ?? null,
-      entry.userRole ?? null, entry.code ?? null, entry.status ?? null, entry.durationMs ?? null,
-      entry.line ?? null, entry.column ?? null, entry.fatal === undefined ? null : Number(entry.fatal),
-      ...(kind === "exception" ? [entry.diagnostic ? JSON.stringify(entry.diagnostic) : null] : []),
-    ]);
+    const rows = entries.filter(entry => entry.kind === kind).map(entry => {
+      const context = kind === "action" ? entry.target : entry.failureContext;
+      return [
+        entry.eventKey ?? randomUUID(), entry.requestId ?? null, entry.source, entry.operation, entry.timestamp, entry.userId ?? null,
+        entry.userRole ?? null, entry.code ?? null, entry.status ?? null, entry.durationMs ?? null,
+        entry.line ?? null, entry.column ?? null, entry.fatal === undefined ? null : Number(entry.fatal),
+        context ? JSON.stringify(context) : null,
+        ...(kind === "exception" ? [entry.diagnostic ? JSON.stringify(entry.diagnostic) : null] : []),
+      ];
+    });
     if (!rows.length) continue;
     await database.query(`INSERT INTO ${actionAndExceptionTables[kind]}
-      (event_key, request_id, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal${kind === "exception" ? ", diagnostic" : ""})
+      (event_key, request_id, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal, event_context${kind === "exception" ? ", diagnostic" : ""})
       VALUES ? ON DUPLICATE KEY UPDATE id = id`, [rows]);
   }
 }
@@ -119,7 +129,7 @@ export async function persistRuntimeEntries(entries: RuntimeLogEntry[]) {
 type HistoryRow = RowDataPacket & {
   id: string; table_name: string; record_id: string; action_type: string; source: string;
   operation: string | null; changed_by_user_id: string | null; changed_by_role: string | null;
-  old_values: unknown; new_values: unknown; changed_fields: unknown; event_at: string;
+  old_values: unknown; new_values: unknown; changed_fields: unknown; event_at: string; actor_name?: string | null;
 };
 
 function jsonValue(value: unknown): unknown {
@@ -131,7 +141,7 @@ export function historyEntryFromRow(row: HistoryRow): RuntimeHistoryEntry {
   return runtimeHistoryEntrySchema.parse({
     id: String(row.id), table: row.table_name, recordId: row.record_id, action: row.action_type,
     source: row.source, operation: row.operation ?? undefined,
-    userId: row.changed_by_user_id == null ? undefined : Number(row.changed_by_user_id), userRole: row.changed_by_role ?? undefined,
+    userId: row.changed_by_user_id == null ? undefined : Number(row.changed_by_user_id), userRole: row.changed_by_role ?? undefined, actorName: row.actor_name ?? undefined,
     oldValues: jsonValue(row.old_values), newValues: jsonValue(row.new_values),
     changedFields: jsonValue(row.changed_fields), timestamp: Number(row.event_at),
   });
@@ -141,6 +151,7 @@ const periodDays = { all: 0, day: 1, week: 7, month: 30 };
 
 async function pageRows<Row extends RowDataPacket>(
   database: Pool, table: string, input: RuntimeLogListInput | RuntimeHistoryListInput, searchFields: readonly string[],
+  actorColumn: "user_id" | "changed_by_user_id",
 ) {
   const filters: string[] = [];
   const values: Array<string | number> = [];
@@ -173,7 +184,9 @@ async function pageRows<Row extends RowDataPacket>(
   const pageCount = Math.max(1, Math.ceil(total / runtimeLogPageSize));
   const page = Math.min(input.page, pageCount);
   const [rows] = total
-    ? await database.query<Row[]>(`SELECT * FROM ${table}${where} ORDER BY event_at DESC, id DESC LIMIT ? OFFSET ?`,
+    ? await database.query<Row[]>(`SELECT audit_page.*, LEFT(actor.name, 160) AS actor_name
+      FROM (SELECT * FROM ${table}${where} ORDER BY event_at DESC, id DESC LIMIT ? OFFSET ?) audit_page
+      LEFT JOIN users actor ON actor.id = audit_page.${actorColumn} ORDER BY audit_page.event_at DESC, audit_page.id DESC`,
       [...values, runtimeLogPageSize, (page - 1) * runtimeLogPageSize])
     : [[] as Row[]];
   return { entries: rows, total, page, pageCount };
@@ -183,14 +196,20 @@ export async function readDatabaseRuntimeLogs(input: RuntimeLogListInput) {
   const db = auditDatabase();
   if (!db) return null;
   await ensureAuditTables();
-  const page = await pageRows(db, actionAndExceptionTables[input.kind], input, ["operation", "error_code", "status_code", "user_id"]);
+  const contextFields = input.kind === "action" ? ["entityType", "entityId"] : ["service", "stage"];
+  const page = await pageRows(db, actionAndExceptionTables[input.kind], input, [
+    "operation", "error_code", "status_code", "user_id",
+    ...contextFields.map(field => `JSON_UNQUOTE(JSON_EXTRACT(event_context, '$.${field}'))`),
+  ], "user_id");
   const entries = page.entries.map(row => runtimeLogEntrySchema.parse({
     kind: input.kind, source: row.source, requestId: row.request_id ?? undefined, timestamp: Number(row.event_at), operation: row.operation,
-    userId: row.user_id == null ? undefined : Number(row.user_id), userRole: row.user_role ?? undefined,
+    userId: row.user_id == null ? undefined : Number(row.user_id), userRole: row.user_role ?? undefined, actorName: row.actor_name ?? undefined,
     status: row.status_code ?? undefined, durationMs: row.duration_ms ?? undefined,
     code: row.error_code ?? undefined, line: row.line_number ?? undefined, column: row.column_number ?? undefined,
     fatal: row.fatal == null ? undefined : Boolean(row.fatal),
     diagnostic: row.diagnostic == null ? undefined : jsonValue(row.diagnostic),
+    target: input.kind === "action" ? jsonValue(row.event_context) ?? undefined : undefined,
+    failureContext: input.kind === "exception" ? jsonValue(row.event_context) ?? undefined : undefined,
   }));
   return { ...page, entries };
 }
@@ -199,7 +218,8 @@ export async function readDatabaseHistory(input: RuntimeHistoryListInput) {
   const db = auditDatabase();
   if (!db) return { entries: [] as RuntimeHistoryEntry[], page: 1, pageCount: 1, total: 0 };
   await ensureAuditTables();
-  const page = await pageRows<HistoryRow>(db, "sys_change_history", input, ["table_name", "record_id", "operation", "changed_by_user_id", "changed_fields"]);
+  const page = await pageRows<HistoryRow>(db, "sys_change_history", input,
+    ["table_name", "record_id", "operation", "changed_by_user_id", "changed_fields"], "changed_by_user_id");
   return { ...page, entries: page.entries.map(historyEntryFromRow) };
 }
 

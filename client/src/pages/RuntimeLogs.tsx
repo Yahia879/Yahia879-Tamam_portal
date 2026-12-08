@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { historyActions, RuntimeHistoryDetails, RuntimeHistoryRows } from "@/components/RuntimeHistory";
 import { trpc } from "@/lib/trpc";
+import { RuntimeActorLabel } from "@/components/RuntimeActorLabel";
 import type { RuntimeDiagnostics, RuntimeEnvironment } from "@shared/runtime-diagnostics";
 import type { LogSource, RuntimeLogEntry } from "@shared/runtime-log";
 import {
@@ -63,11 +64,40 @@ function Duration({ duration }: { duration?: number }) {
   return duration === undefined ? <span className="text-muted-foreground">—</span> : <span>{arabicNumber.format(duration)} مللي ثانية</span>;
 }
 
+const entityLabels: Record<string, string> = {
+  account: "حساب", category: "تصنيف", project: "مشروع", "boq-item": "بند كميات",
+  contract: "عقد", payment: "دفعة", voucher: "سند قبض", mosque: "مسجد", attachment: "مرفق",
+  request: "طلب", season: "موسم", "season-request": "طلب موسم", "disbursement-request": "طلب صرف", "disbursement-order": "أمر صرف",
+};
+const serviceLabels: Record<string, string> = {
+  auth: "المصادقة", categories: "التصنيفات", reports: "التقارير", notifications: "الإشعارات",
+  projects: "المشاريع", contracts: "العقود", mosques: "المساجد", requests: "الطلبات", mawasim: "مواسم", disbursements: "الصرف",
+  uploads: "المرفقات", "project-surplus": "تسوية فائض المشروع", "web-app": "واجهة الويب",
+  "mobile-app": "تطبيق الموبايل", server: "الخادم", api: "واجهة API",
+};
+const stageLabels: Record<string, string> = {
+  execution: "التنفيذ", runtime: "وقت التشغيل", render: "عرض الواجهة", generation: "التوليد",
+  database: "قاعدة البيانات", delivery: "الإرسال", "provider-response": "رد الخدمة",
+  connection: "الاتصال", timeout: "انتهاء المهلة", response: "معالجة الاستجابة",
+  upload: "رفع الملف", download: "تنزيل الملف", delete: "حذف الملف",
+  session: "استعادة الجلسة", startup: "بدء التشغيل", "background-job": "مهمة خلفية",
+  authentication: "المصادقة", authorization: "التحقق من الصلاحيات", validation: "التحقق من المدخلات",
+};
+
+function displayLogLabel(labels: Record<string, string>, key: string) {
+  return Object.hasOwn(labels, key) ? labels[key] : key;
+}
+
+function TargetLabel({ target }: { target: NonNullable<RuntimeLogEntry["target"]> }) {
+  return <span>{displayLogLabel(entityLabels, target.entityType)} {target.entityId && <bdi className="tabular-nums">#{target.entityId}</bdi>}</span>;
+}
+
 function Operation({ entry }: { entry: RuntimeLogEntry }) {
   return (
     <div className="min-w-0">
       <bdi className="break-all font-mono text-xs font-semibold">{entry.operation}</bdi>
       {entry.code && <div className="mt-1 text-xs text-muted-foreground"><bdi>{entry.code}</bdi></div>}
+      {entry.target && <div className="mt-1 text-xs text-muted-foreground"><TargetLabel target={entry.target} /></div>}
     </div>
   );
 }
@@ -135,7 +165,13 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
     ["مدة التنفيذ", <Duration duration={entry.durationMs} />],
   ];
   if (entry.code) fields.push(["رمز الاستثناء", <bdi>{entry.code}</bdi>]);
-  if (entry.userId) fields.push(["معرّف الحساب", arabicNumber.format(entry.userId)]);
+  if (entry.userId !== undefined) fields.push(["الحساب", <RuntimeActorLabel name={entry.actorName} id={entry.userId} />]);
+  if (entry.target) fields.push(["السجل المتأثر", <TargetLabel target={entry.target} />]);
+  if (entry.failureContext) {
+    const { service, stage } = entry.failureContext;
+    fields.push(["الخدمة", <bdi>{displayLogLabel(serviceLabels, service)}</bdi>]);
+    fields.push(["مرحلة الخطأ", displayLogLabel(stageLabels, stage)]);
+  }
   if (entry.userRole) fields.push(["دور الحساب", <bdi>{entry.userRole}</bdi>]);
   if (entry.requestId) fields.push(["معرّف الطلب", <bdi className="break-all font-mono text-xs">{entry.requestId}</bdi>]);
   if (entry.diagnostic?.errorType) fields.push(["فئة الخطأ", <bdi>{entry.diagnostic.errorType}</bdi>]);
@@ -342,6 +378,7 @@ export default function RuntimeLogs() {
                         <TableHead scope="col" className="text-start">العملية</TableHead>
                         <TableHead scope="col" className="text-start">التاريخ والوقت</TableHead>
                         <TableHead scope="col" className="text-start">المصدر</TableHead>
+                        <TableHead scope="col" className="text-start">الحساب</TableHead>
                         <TableHead scope="col" className="text-start">الحالة</TableHead>
                         <TableHead scope="col" className="text-start">المدة</TableHead>
                         <TableHead scope="col" className="text-end"><span className="sr-only">التفاصيل</span></TableHead>
@@ -353,6 +390,7 @@ export default function RuntimeLogs() {
                           <TableCell className="max-w-72 whitespace-normal"><Operation entry={entry} /></TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{dateAndTime.format(entry.timestamp)}</TableCell>
                           <TableCell>{sourceLabel(entry.source)}</TableCell>
+                          <TableCell className="max-w-36 whitespace-normal text-xs"><RuntimeActorLabel name={entry.actorName} id={entry.userId} /></TableCell>
                           <TableCell><Status entry={entry} /></TableCell>
                           <TableCell className="whitespace-nowrap text-xs tabular-nums"><Duration duration={entry.durationMs} /></TableCell>
                           <TableCell className="text-end">
@@ -377,6 +415,7 @@ export default function RuntimeLogs() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
                         <time>{dateAndTime.format(entry.timestamp)}</time>
                         <span>{sourceLabel(entry.source)}</span>
+                        {entry.userId !== undefined && <RuntimeActorLabel name={entry.actorName} id={entry.userId} />}
                         <Status entry={entry} />
                         {entry.durationMs !== undefined && <Duration duration={entry.durationMs} />}
                       </div>
