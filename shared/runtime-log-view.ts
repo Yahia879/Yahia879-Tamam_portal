@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cleanRuntimeDiagnostics } from "./runtime-diagnostics";
 import { runtimeRequestIdPattern, type RuntimeLogEntry } from "./runtime-log";
 
 export const runtimeLogPageSize = 25;
@@ -31,6 +32,7 @@ export const runtimeLogEntrySchema = z.object({
   line: z.number().int().nonnegative().optional(),
   column: z.number().int().nonnegative().optional(),
   fatal: z.boolean().optional(),
+  diagnostic: z.unknown().optional().transform(cleanRuntimeDiagnostics),
 });
 
 export const runtimeHistoryEntrySchema = z.object({

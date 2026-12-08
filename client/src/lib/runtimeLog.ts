@@ -1,6 +1,7 @@
 import { TRPCClientError, type TRPCLink } from "@trpc/client";
 import { observable } from "@trpc/server/observable";
 import { flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
+import { browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeEnvironment, runtimeFrame, type RuntimeFrame } from "@shared/runtime-diagnostics";
 import type { AppRouter } from "../../../server/routers";
 import {
   createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader, runtimeRequestIdPattern,
@@ -71,24 +72,38 @@ async function flush() {
 
 export function recordWebLog(kind: LogKind, details: LogDetails) {
   if (pending[kind].length === limit) return;
-  const entry = createRuntimeLogEntry("web", kind, { ...details, eventKey: newWebLogKey() });
+  const entry = createRuntimeLogEntry("web", kind, {
+    ...details,
+    eventKey: newWebLogKey(),
+    diagnostic: kind === "exception" ? {
+      ...details.diagnostic,
+      environment: typeof navigator === "undefined" ? undefined : cleanRuntimeEnvironment({
+        ...browserRuntimeEnvironment(navigator.userAgent),
+        cpuCores: navigator.hardwareConcurrency,
+        memoryGB: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+      }),
+    } : undefined,
+  });
   pending[kind].push(entry);
   scheduleWrite();
   queueWebCentralLog(entry);
 }
 
+export function recordWebException(details: LogDetails, error?: unknown, fallback?: RuntimeFrame) {
+  recordWebLog("exception", { ...details, diagnostic: captureRuntimeDiagnostics(error, undefined, fallback) });
+}
+
 export function installWebRuntimeLog() {
   window.addEventListener("error", event => {
     if (!(event instanceof ErrorEvent)) return;
-    recordWebLog("exception", {
-      operation: "window.error",
-      code: runtimeErrorCode(event.error),
-      line: event.lineno || undefined,
-      column: event.colno || undefined,
-    });
+    recordWebException({
+      operation: "window.error", code: runtimeErrorCode(event.error),
+      line: event.lineno || undefined, column: event.colno || undefined,
+    }, event.error,
+      runtimeFrame(event.filename, event.lineno, event.colno));
   });
   window.addEventListener("unhandledrejection", event => {
-    recordWebLog("exception", { operation: "unhandledrejection", code: runtimeErrorCode(event.reason) });
+    recordWebException({ operation: "unhandledrejection", code: runtimeErrorCode(event.reason) }, event.reason);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
@@ -134,10 +149,10 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
           };
           if (op.type === "mutation") recordWebLog("action", details);
           if (status === undefined || status >= 500) {
-            recordWebLog("exception", {
+            recordWebException({
               ...details,
               code: status === undefined ? "RPC_TRANSPORT_ERROR" : "RPC_SERVER_ERROR",
-            });
+            }, error);
           }
           observer.error(error);
         },
@@ -150,17 +165,21 @@ export async function uploadWithRuntimeLog(url: string, init: RequestInit) {
   const started = performance.now();
   let status: number | undefined;
   let requestId: string | undefined;
+  let failure: unknown;
   try {
     const response = await fetch(url, init);
     status = response.status;
     requestId = requestIdFromResponse(response);
     return response;
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
     if (!init.signal?.aborted) {
       const details = { operation: "upload", status, requestId, durationMs: performance.now() - started };
       recordWebLog("action", details);
       if (status === undefined || status >= 500) {
-        recordWebLog("exception", { ...details, code: status === undefined ? "UPLOAD_TRANSPORT_ERROR" : "UPLOAD_SERVER_ERROR" });
+        recordWebException({ ...details, code: status === undefined ? "UPLOAD_TRANSPORT_ERROR" : "UPLOAD_SERVER_ERROR" }, failure);
       }
     }
   }

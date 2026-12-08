@@ -1,3 +1,5 @@
+import type { RuntimeDiagnostics } from "./runtime-diagnostics";
+
 export type LogDetails = {
   operation: string;
   status?: number;
@@ -10,6 +12,7 @@ export type LogDetails = {
   line?: number;
   column?: number;
   fatal?: boolean;
+  diagnostic?: RuntimeDiagnostics;
 };
 
 export const runtimeLogViewerRoles = ["super_admin", "system_admin"];
@@ -40,11 +43,14 @@ export function runtimeErrorCode(error: unknown): string {
 export function createRuntimeLogEntry(
   source: LogSource,
   kind: LogKind,
-  { operation, status, durationMs, code, userId, userRole, eventKey, requestId, line, column, fatal }: LogDetails,
+  { operation, status, durationMs, code, userId, userRole, eventKey, requestId, line, column, fatal, diagnostic }: LogDetails,
 ): RuntimeLogEntry {
   return {
     source, kind, timestamp: Date.now(), operation, status,
     durationMs: durationMs === undefined ? undefined : Math.round(durationMs * 100) / 100,
-    code, userId, userRole, eventKey, requestId, line, column, fatal,
+    code, userId, userRole, eventKey, requestId, fatal,
+    line: line ?? diagnostic?.stack?.[0]?.line,
+    column: column ?? diagnostic?.stack?.[0]?.column,
+    diagnostic: kind === "exception" ? diagnostic : undefined,
   };
 }

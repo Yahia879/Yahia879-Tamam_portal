@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { historyActions, RuntimeHistoryDetails, RuntimeHistoryRows } from "@/components/RuntimeHistory";
 import { trpc } from "@/lib/trpc";
+import type { RuntimeDiagnostics, RuntimeEnvironment } from "@shared/runtime-diagnostics";
 import type { LogSource, RuntimeLogEntry } from "@shared/runtime-log";
 import {
   mobileLogImportSchema, paginateRuntimeLogs, runtimeHistoryListInput, runtimeLogListInput,
@@ -81,6 +82,50 @@ function exportPage(entries: readonly unknown[], source: RuntimeLogListInput["so
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const diagnosticFields: Array<[keyof RuntimeEnvironment, string]> = [
+  ["deviceType", "نوع الجهاز"], ["deviceModel", "طراز الجهاز"], ["manufacturer", "الشركة"],
+  ["os", "نظام التشغيل"], ["osVersion", "إصدار النظام"], ["browser", "المتصفح"], ["browserVersion", "إصدار المتصفح"],
+  ["runtime", "بيئة التشغيل"], ["runtimeVersion", "إصدار بيئة التشغيل"], ["appVersion", "إصدار التطبيق"],
+  ["architecture", "معمارية المعالج"], ["cpuCores", "الأنوية المتاحة"], ["memoryGB", "الذاكرة التقريبية (GB)"],
+];
+
+function EnvironmentDetails({ title, values }: { title: string; values?: RuntimeEnvironment }) {
+  if (!values) return null;
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <dl className="grid gap-x-3 gap-y-2 rounded-xl border bg-muted/25 p-3 sm:grid-cols-2">
+        {diagnosticFields.map(([key, label]) => values[key] === undefined ? null : (
+          <div key={key} className="min-w-0 text-sm">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="break-words"><bdi>{values[key]}</bdi></dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function ExceptionDiagnostics({ diagnostic }: { diagnostic: RuntimeDiagnostics }) {
+  return (
+    <>
+      <EnvironmentDetails title="الجهاز وبيئة التشغيل" values={diagnostic.environment} />
+      <EnvironmentDetails title="المتصفح المتصل بالخادم" values={diagnostic.clientEnvironment} />
+      {diagnostic.stack?.length ? (
+        <section className="space-y-2">
+          <h3 className="text-sm font-semibold">تتبّع الخطأ (Stack trace)</h3>
+          <pre dir="ltr" className="overflow-x-auto rounded-xl border bg-muted/35 p-3 text-xs leading-relaxed">
+            {diagnostic.stack.map(frame => [
+              frame.functionName ? frame.functionName + " " : "",
+              frame.file, ":", frame.line, frame.column === undefined ? "" : ":" + frame.column,
+            ].join("")).join("\n")}
+          </pre>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
 function Details({ entry }: { entry: RuntimeLogEntry }) {
   const fields: Array<[string, ReactNode]> = [
     ["العملية", <bdi className="break-all font-mono text-xs">{entry.operation}</bdi>],
@@ -93,18 +138,23 @@ function Details({ entry }: { entry: RuntimeLogEntry }) {
   if (entry.userId) fields.push(["معرّف الحساب", arabicNumber.format(entry.userId)]);
   if (entry.userRole) fields.push(["دور الحساب", <bdi>{entry.userRole}</bdi>]);
   if (entry.requestId) fields.push(["معرّف الطلب", <bdi className="break-all font-mono text-xs">{entry.requestId}</bdi>]);
+  if (entry.diagnostic?.errorType) fields.push(["فئة الخطأ", <bdi>{entry.diagnostic.errorType}</bdi>]);
+  if (entry.diagnostic?.systemCode) fields.push(["رمز النظام", <bdi>{entry.diagnostic.systemCode}</bdi>]);
   if (entry.line !== undefined) fields.push(["سطر الخطأ", arabicNumber.format(entry.line)]);
   if (entry.column !== undefined) fields.push(["عمود الخطأ", arabicNumber.format(entry.column)]);
   if (entry.fatal) fields.push(["نوع الاستثناء", "خطأ أوقف التطبيق"]);
   return (
-    <dl className="divide-y divide-border rounded-xl border bg-muted/25 px-4">
+    <div className="max-h-[62vh] space-y-4 overflow-y-auto">
+      <dl className="divide-y divide-border rounded-xl border bg-muted/25 px-4">
       {fields.map(([label, value]) => (
         <div key={label} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-3 py-3 text-sm">
           <dt className="text-muted-foreground">{label}</dt>
           <dd className="min-w-0 font-medium">{value}</dd>
         </div>
       ))}
-    </dl>
+      </dl>
+      {entry.diagnostic && <ExceptionDiagnostics diagnostic={entry.diagnostic} />}
+    </div>
   );
 }
 
@@ -363,12 +413,22 @@ export default function RuntimeLogs() {
             <DialogDescription>وقت التسجيل بتوقيت السعودية</DialogDescription>
           </DialogHeader>
           {selectedEntry && <Details entry={selectedEntry} />}
-          {selectedRequestId && (
-            <DialogFooter><Button variant="outline" onClick={() => {
+          {(selectedRequestId || selectedEntry?.diagnostic) && (
+            <DialogFooter>
+              {selectedEntry?.diagnostic && <Button variant="outline" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(JSON.stringify(selectedEntry, null, 2));
+                  toast.success("تم نسخ تفاصيل الاستثناء");
+                } catch {
+                  toast.error("تعذّر النسخ. يمكنك استخدام تصدير الصفحة.");
+                }
+              }}>نسخ التشخيص</Button>}
+              {selectedRequestId && <Button variant="outline" onClick={() => {
               setSearchDraft(selectedRequestId);
               setInput(current => ({ ...current, source: "all", search: selectedRequestId, page: 1 }));
               setSelectedEntry(null);
-            }}>تتبّع الطلب</Button></DialogFooter>
+            }}>تتبّع الطلب</Button>}
+            </DialogFooter>
           )}
         </DialogContent>
       </Dialog>

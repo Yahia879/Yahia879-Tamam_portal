@@ -4,6 +4,8 @@ import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
 import { persistRuntimeEntries, requestRuntimeLogReplay } from "./audit-database";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { availableParallelism, release, type } from "node:os";
+import { browserRuntimeEnvironment, captureRuntimeDiagnostics, type RuntimeEnvironment } from "../../shared/runtime-diagnostics";
 import type { RequestHandler, Response } from "express";
 import {
   createRuntimeLogEntry, runtimeErrorCode, runtimeRequestIdHeader,
@@ -66,23 +68,37 @@ const saveServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined
   }
 });
 
-const runtimeRequestContext = new AsyncLocalStorage<string>();
+const runtimeRequestContext = new AsyncLocalStorage<{ requestId: string; userAgent?: string }>();
+const backendEnvironment: RuntimeEnvironment = {
+  deviceType: "Server", os: type(), osVersion: release(), architecture: process.arch,
+  runtime: "Node.js", runtimeVersion: process.versions.node, cpuCores: availableParallelism(),
+};
 
 export function recordServerLog(kind: LogKind, details: LogDetails, source: LogSource = "backend", timestamp?: number) {
-  return saveServerLog(kind, {
-    ...details,
-    requestId: details.requestId ?? (source === "backend" ? runtimeRequestContext.getStore() : undefined),
-  }, source, timestamp);
+  const request = source === "backend" ? runtimeRequestContext.getStore() : undefined;
+  let diagnostic = details.diagnostic;
+  if (source === "backend" && kind === "exception") {
+    diagnostic = {
+      ...diagnostic,
+      environment: backendEnvironment,
+      clientEnvironment: request?.userAgent ? browserRuntimeEnvironment(request.userAgent) : undefined,
+    };
+  }
+  return saveServerLog(kind, { ...details, requestId: details.requestId ?? request?.requestId, diagnostic }, source, timestamp);
+}
+
+export function recordServerException(details: LogDetails, error?: unknown) {
+  recordServerLog("exception", { ...details, diagnostic: captureRuntimeDiagnostics(error) });
 }
 
 const recurrentErrors = new Map<string, number>();
-export function recordHandledException(operation: string, code: string, status?: number) {
+export function recordHandledException(operation: string, code: string, status?: number, error?: unknown) {
   const key = operation + ":" + code;
   const now = Date.now();
   if (now - (recurrentErrors.get(key) ?? -Infinity) < 30_000) return;
   if (recurrentErrors.size >= 128) recurrentErrors.clear();
   recurrentErrors.set(key, now);
-  recordServerLog("exception", { operation, code, status: status && status >= 100 && status <= 599 ? status : undefined });
+  recordServerException({ operation, code, status: status && status >= 100 && status <= 599 ? status : undefined }, error);
 }
 
 export function setRuntimeHttpActor(res: Response, user: { id: number; role: string }) {
@@ -94,10 +110,11 @@ export const auditSensitiveRead: RequestHandler = (_req, res, next) => {
   next();
 };
 
-export function classifyRuntimeHttpException(res: Response, code: string) {
+export function classifyRuntimeHttpException(res: Response, code: string, error?: unknown) {
   res.locals.runtimeExceptionCode = code;
+  res.locals.runtimeDiagnostic = captureRuntimeDiagnostics(error);
   if (res.headersSent && res.statusCode < 500) {
-    recordServerLog("exception", { operation: "reports.stream", code, ...res.locals.runtimeActor });
+    recordServerLog("exception", { operation: "reports.stream", code, diagnostic: res.locals.runtimeDiagnostic, ...res.locals.runtimeActor });
   }
 }
 
@@ -127,9 +144,11 @@ export const logHttpActivity: RequestHandler = (req, res, next) => {
       durationMs: performance.now() - started,
     };
     recordServerLog("action", details);
-    if (status >= 500) recordServerLog("exception", { ...details, code: res.locals.runtimeExceptionCode ?? "HTTP_SERVER_ERROR" });
+    if (status >= 500) recordServerLog("exception", {
+      ...details, code: res.locals.runtimeExceptionCode ?? "HTTP_SERVER_ERROR", diagnostic: res.locals.runtimeDiagnostic,
+    });
   });
-  runtimeRequestContext.run(requestId, next);
+  runtimeRequestContext.run({ requestId, userAgent: req.headers["user-agent"] }, next);
 };
 
 export function installProcessExceptionLog() {
@@ -143,6 +162,7 @@ export function installProcessExceptionLog() {
         code: runtimeErrorCode(error),
         fatal: true,
         eventKey: randomUUID(),
+        diagnostic: captureRuntimeDiagnostics(error, backendEnvironment),
       });
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeFileSync(join(directory, "fatal-exception.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });

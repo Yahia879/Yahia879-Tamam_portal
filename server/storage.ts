@@ -140,7 +140,7 @@ export async function storagePut(
       const url = `/uploads/${key}`;
       return { key, url };
     } catch (error) {
-      recordHandledException("onedrive.upload", "ONEDRIVE_UPLOAD_FALLBACK");
+      recordHandledException("onedrive.upload", "ONEDRIVE_UPLOAD_FALLBACK", undefined, error);
       console.error("OneDrive upload failed, falling back to local storage:", error);
     }
   }
@@ -195,7 +195,7 @@ export async function storageDelete(relKey: string): Promise<void> {
         console.log(`Successfully deleted file "${key}" from OneDrive.`);
       }
     } catch (error) {
-      recordHandledException("onedrive.delete", "ONEDRIVE_DELETE_FAILED");
+      recordHandledException("onedrive.delete", "ONEDRIVE_DELETE_FAILED", undefined, error);
       console.error("Error deleting file from OneDrive:", error);
     }
   }

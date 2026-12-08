@@ -56,14 +56,20 @@ export async function ensureAuditTables() {
         line_number INT UNSIGNED NULL,
         column_number INT UNSIGNED NULL,
         fatal TINYINT(1) NULL,
+        ${table === actionAndExceptionTables.exception ? "diagnostic JSON NULL," : ""}
         KEY by_time (event_at, id),
         KEY by_source (source, event_at, id),
         KEY by_user (user_id, event_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-      const [columns] = await database.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${table} WHERE Field = 'request_id'`);
-      if (!columns.length) {
+      const [columns] = await database.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${table} WHERE Field IN ('request_id', 'diagnostic')`);
+      if (!columns.some(column => column.Field === "request_id")) {
         await database.query(`ALTER TABLE ${table} ADD COLUMN request_id CHAR(36) CHARACTER SET ascii NULL,
           ADD KEY by_request (request_id)`).catch((error: { code?: string }) => {
+          if (error.code !== "ER_DUP_FIELDNAME") throw error;
+        });
+      }
+      if (table === actionAndExceptionTables.exception && !columns.some(column => column.Field === "diagnostic")) {
+        await database.query(`ALTER TABLE ${table} ADD COLUMN diagnostic JSON NULL`).catch((error: { code?: string }) => {
           if (error.code !== "ER_DUP_FIELDNAME") throw error;
         });
       }
@@ -101,10 +107,11 @@ export async function persistRuntimeEntries(entries: RuntimeLogEntry[]) {
       entry.eventKey ?? randomUUID(), entry.requestId ?? null, entry.source, entry.operation, entry.timestamp, entry.userId ?? null,
       entry.userRole ?? null, entry.code ?? null, entry.status ?? null, entry.durationMs ?? null,
       entry.line ?? null, entry.column ?? null, entry.fatal === undefined ? null : Number(entry.fatal),
+      ...(kind === "exception" ? [entry.diagnostic ? JSON.stringify(entry.diagnostic) : null] : []),
     ]);
     if (!rows.length) continue;
     await database.query(`INSERT INTO ${actionAndExceptionTables[kind]}
-      (event_key, request_id, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal)
+      (event_key, request_id, source, operation, event_at, user_id, user_role, error_code, status_code, duration_ms, line_number, column_number, fatal${kind === "exception" ? ", diagnostic" : ""})
       VALUES ? ON DUPLICATE KEY UPDATE id = id`, [rows]);
   }
 }
@@ -183,6 +190,7 @@ export async function readDatabaseRuntimeLogs(input: RuntimeLogListInput) {
     status: row.status_code ?? undefined, durationMs: row.duration_ms ?? undefined,
     code: row.error_code ?? undefined, line: row.line_number ?? undefined, column: row.column_number ?? undefined,
     fatal: row.fatal == null ? undefined : Boolean(row.fatal),
+    diagnostic: row.diagnostic == null ? undefined : jsonValue(row.diagnostic),
   }));
   return { ...page, entries };
 }

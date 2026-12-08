@@ -110,7 +110,7 @@ export async function notifyOwner(
 
     return true;
   } catch (error) {
-    recordHandledException("notification.owner", "NOTIFICATION_PROVIDER_UNREACHABLE");
+    recordHandledException("notification.owner", "NOTIFICATION_PROVIDER_UNREACHABLE", undefined, error);
     console.warn("[Notification] Error calling notification service:", error);
     return false;
   }

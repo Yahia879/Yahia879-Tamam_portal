@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { recordWebLog } from "@/lib/runtimeLog";
+import { recordWebException } from "@/lib/runtimeLog";
 import { runtimeErrorCode } from "@shared/runtime-log";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Component, ReactNode } from "react";
@@ -24,7 +24,7 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
-    recordWebLog("exception", { operation: "react.render", code: runtimeErrorCode(error) });
+    recordWebException({ operation: "react.render", code: runtimeErrorCode(error) }, error);
   }
 
   render() {

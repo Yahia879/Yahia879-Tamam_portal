@@ -494,7 +494,7 @@ router.get("/request/:requestId/pdf", auditSensitiveRead, async (req, res) => {
 
     doc.end();
   } catch (error) {
-    classifyRuntimeHttpException(res, "REQUEST_PDF_FAILED");
+    classifyRuntimeHttpException(res, "REQUEST_PDF_FAILED", error);
     console.error("خطأ في توليد PDF:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد التقرير" });
@@ -854,7 +854,7 @@ router.get("/reports/pdf", auditSensitiveRead, async (req, res) => {
 
     doc.end();
   } catch (error) {
-    classifyRuntimeHttpException(res, "REPORT_PDF_FAILED");
+    classifyRuntimeHttpException(res, "REPORT_PDF_FAILED", error);
     console.error("خطأ في توليد تقرير PDF الإحصائي:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد التقرير الإحصائي" });
@@ -991,7 +991,7 @@ router.get("/reports/excel", auditSensitiveRead, async (req, res) => {
     );
     res.send(csvContent);
   } catch (error) {
-    classifyRuntimeHttpException(res, "REPORT_EXCEL_FAILED");
+    classifyRuntimeHttpException(res, "REPORT_EXCEL_FAILED", error);
     console.error("خطأ في توليد تقرير Excel الإحصائي:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "فشل توليد تقرير Excel الإحصائي" });

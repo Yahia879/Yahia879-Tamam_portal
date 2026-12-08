@@ -25,7 +25,11 @@ export async function flushWebCentralLogs() {
   timer = undefined;
   if (sending || !queue.length) return;
   sending = true;
-  const entries = queue.splice(0, batchSize);
+  // An exception can include several stack frames. Keep bursts within the keepalive limit.
+  let budget = batchSize;
+  let count = 0;
+  while (budget > 0 && count < queue.length) budget -= queue[count++].kind === "exception" ? 4 : 1;
+  const entries = queue.splice(0, count);
   let retry = false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);

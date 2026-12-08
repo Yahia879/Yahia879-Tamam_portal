@@ -3,6 +3,7 @@ import { parse } from "cookie";
 import { jwtVerify } from "jose";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { cleanRuntimeDiagnostics } from "../../shared/runtime-diagnostics";
 import { runtimeRequestIdPattern } from "../../shared/runtime-log";
 import { COOKIE_NAME } from "../../shared/const";
 import { recordServerLog } from "./runtime-log";
@@ -19,6 +20,7 @@ const event = z.object({
   line: z.number().int().min(0).max(2_147_483_647).optional(),
   column: z.number().int().min(0).max(2_147_483_647).optional(),
   fatal: z.boolean().optional(),
+  diagnostic: z.unknown().optional(),
 });
 const batch = z.object({ source: z.enum(["web", "mobile"]), entries: z.array(event).min(1).max(32) });
 
@@ -71,10 +73,11 @@ export const ingestRuntimeLogs: RequestHandler = (req, res) => {
   const { source, entries } = values.data;
   void readActor(req.headers.cookie).then(actor => {
     let accepted = true;
-    for (const { eventKey, kind, timestamp, ...details } of entries) {
+    for (const { eventKey, kind, timestamp, diagnostic, ...details } of entries) {
       const key = createHash("sha256").update(source + ":" + eventKey).digest("hex").slice(0, 36);
       const received = Math.min(now, Math.max(now - 7 * 86_400_000, timestamp));
-      if (!recordServerLog(kind, { ...details, ...actor, eventKey: key }, source, received)) accepted = false;
+      const clean = kind === "exception" ? cleanRuntimeDiagnostics(diagnostic) : undefined;
+      if (!recordServerLog(kind, { ...details, ...actor, eventKey: key, diagnostic: clean }, source, received)) accepted = false;
     }
     res.sendStatus(accepted ? 202 : 503);
   }).catch(() => res.sendStatus(503));
