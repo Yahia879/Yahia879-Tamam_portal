@@ -1,11 +1,9 @@
 import type { RequestHandler } from "express";
-import { parse } from "cookie";
-import { jwtVerify } from "jose";
+import { readRuntimeCookieActor } from "./runtime-cookie-actor";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { cleanRuntimeDiagnostics } from "../../shared/runtime-diagnostics";
 import { runtimeRequestIdPattern } from "../../shared/runtime-log";
-import { COOKIE_NAME } from "../../shared/const";
 import { recordServerLog } from "./runtime-log";
 
 const event = z.object({
@@ -43,21 +41,6 @@ function allowed(sender: string, now: number) {
   return true;
 }
 
-async function readActor(cookieHeader?: string) {
-  if (!cookieHeader || !process.env.JWT_SECRET) return {};
-  const token = parse(cookieHeader)[COOKIE_NAME];
-  if (!token) return {};
-  try {
-    const { payload } = await jwtVerify(token, new TextEncoder().encode(process.env.JWT_SECRET), { algorithms: ["HS256"] });
-    const userId = Number(payload.userId);
-    if (!Number.isSafeInteger(userId) || userId <= 0) return {};
-    const userRole = typeof payload.role === "string" ? payload.role.slice(0, 80) : undefined;
-    return { userId, userRole };
-  } catch {
-    return {};
-  }
-}
-
 export const ingestRuntimeLogs: RequestHandler = (req, res) => {
   const now = Date.now();
   if (!allowed(req.ip ?? req.socket.remoteAddress ?? "local", now)) {
@@ -71,13 +54,14 @@ export const ingestRuntimeLogs: RequestHandler = (req, res) => {
     return;
   }
   const { source, entries } = values.data;
-  void readActor(req.headers.cookie).then(actor => {
+  void readRuntimeCookieActor(req.headers.cookie).then(actor => {
     let accepted = true;
     for (const { eventKey, kind, timestamp, diagnostic, ...details } of entries) {
       const key = createHash("sha256").update(source + ":" + eventKey).digest("hex").slice(0, 36);
       const received = Math.min(now, Math.max(now - 7 * 86_400_000, timestamp));
       const clean = kind === "exception" ? cleanRuntimeDiagnostics(diagnostic) : undefined;
-      if (!recordServerLog(kind, { ...details, ...actor, eventKey: key, diagnostic: clean }, source, received)) accepted = false;
+      const identity = actor && { userId: actor.id, userRole: actor.role };
+      if (!recordServerLog(kind, { ...details, ...identity, eventKey: key, diagnostic: clean }, source, received)) accepted = false;
     }
     res.sendStatus(accepted ? 202 : 503);
   }).catch(() => res.sendStatus(503));

@@ -1,7 +1,19 @@
 import type { RuntimeLogEntry } from "@shared/runtime-log";
 import { encodeRuntimeLogBatch } from "@shared/runtime-log-batch";
 
-const queue: RuntimeLogEntry[] = [];
+const queue: { entry: RuntimeLogEntry; session: number | null }[] = [];
+let sessionVersion = 0;
+let pendingSessionChanges = 0;
+
+export function captureWebLogSession() {
+  return pendingSessionChanges ? null : sessionVersion;
+}
+
+export function beginWebLogSessionChange() {
+  sessionVersion++;
+  pendingSessionChanges++;
+  return () => { pendingSessionChanges--; };
+}
 let timer: ReturnType<typeof setTimeout> | undefined;
 let sending = false;
 let retryMs = 1000;
@@ -14,9 +26,9 @@ function schedule(delay = retryMs) {
   if (!sending && timer === undefined) timer = setTimeout(() => void flushWebCentralLogs(), delay);
 }
 
-export function queueWebCentralLog(entry: RuntimeLogEntry) {
+export function queueWebCentralLog(entry: RuntimeLogEntry, session: number | null) {
   if (queue.length >= 256) queue.shift();
-  queue.push(entry);
+  queue.push({ entry, session });
   schedule();
 }
 
@@ -24,7 +36,12 @@ export async function flushWebCentralLogs() {
   clearTimeout(timer);
   timer = undefined;
   if (sending || !queue.length) return;
-  const { count, body } = encodeRuntimeLogBatch("web", queue);
+  const session = captureWebLogSession();
+  const withCredentials = (row: (typeof queue)[number]) => session !== null && row.session === session;
+  const authenticated = withCredentials(queue[0]);
+  const end = queue.findIndex(row => withCredentials(row) !== authenticated);
+  const batch = end === -1 ? queue : queue.slice(0, end);
+  const { count, body } = encodeRuntimeLogBatch("web", batch.map(row => row.entry));
   if (!count) {
     queue.shift();
     if (queue.length) schedule();
@@ -38,7 +55,7 @@ export async function flushWebCentralLogs() {
   try {
     const response = await fetch("/api/runtime-logs/events", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: authenticated ? "same-origin" : "omit",
       signal: controller.signal,
       keepalive: true,
       headers: { "Content-Type": "application/json" },

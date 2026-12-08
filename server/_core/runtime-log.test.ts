@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createServerRuntimeLogger } from "./runtime-log";
+import { classifyRuntimeHttpException, createServerRuntimeLogger } from "./runtime-log";
+import type { Response } from "express";
 import { paginateRuntimeLogs } from "../../shared/runtime-log-view";
 
 let directory: string;
@@ -60,6 +61,21 @@ it("keeps central file copies for every source when database persistence fails",
     expect(await readEntries("action.jsonl")).toMatchObject([{ source: "web", timestamp: 100 }]);
     expect(await readEntries("exception.jsonl")).toMatchObject([{ source: "mobile", timestamp: 200 }]);
   });
+});
+
+it("retains the catch location for I/O errors without JavaScript frames", () => {
+  const error = Object.assign(new Error("private file path"), { code: "ENOTDIR" });
+  error.stack = "Error: private file path";
+  const res = { locals: {} } as Response;
+
+  classifyRuntimeHttpException(res, "UPLOAD_STORAGE_FAILED", error);
+
+  expect(res.locals.runtimeDiagnostic).toMatchObject({
+    errorType: "Error",
+    systemCode: "ENOTDIR",
+    stack: expect.arrayContaining([expect.objectContaining({ file: expect.stringContaining("runtime-log.test") })]),
+  });
+  expect(JSON.stringify(res.locals.runtimeDiagnostic)).not.toContain("private file path");
 });
 
 it("filters legacy file-backed logs by the request ID", () => {

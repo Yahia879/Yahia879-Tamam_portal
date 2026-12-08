@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { toast } from "sonner";
 import {
   evaluateMawasimExceptionState,
@@ -96,7 +97,7 @@ export default function MawasimPortal() {
       if (exceptionFile) {
         const formDataForUpload = new FormData();
         formDataForUpload.append("file", exceptionFile);
-        const response = await fetch("/api/upload", {
+        const response = await uploadWithRuntimeLog("/api/upload", {
           method: "POST",
           body: formDataForUpload,
         });

@@ -54,7 +54,7 @@ import { isOneDriveConfigured, getAccessToken } from "../storage";
 import fs from "fs";
 import axios from "axios";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
-import { classifyRuntimeHttpException, installProcessExceptionLog, logHttpActivity, recordHandledException, recordServerException, recordServerLog } from "./runtime-log";
+import { classifyRuntimeHttpException, installProcessExceptionLog, logHttpActivity, recordHandledException, recordServerException } from "./runtime-log";
 import { runtimeErrorCode } from "../../shared/runtime-log";
 import { ingestRuntimeLogs } from "./audit-ingest";
 import { startRuntimeAudit } from "./audit-background";
@@ -172,9 +172,6 @@ async function startServer() {
       onError({ error, path, type, ctx }) {
         const status = getHTTPStatusCodeFromError(error);
         const knownProcedure = path && Object.hasOwn(appRouter._def.procedures, path);
-        if (type === "query" && status === 403 && knownProcedure && ctx?.user) {
-          recordServerLog("action", { operation: path, status, code: error.code, userId: ctx.user.id, userRole: ctx.user.role });
-        }
         if (status >= 500) {
           recordServerException({
             operation: knownProcedure ? path : "trpc.request",

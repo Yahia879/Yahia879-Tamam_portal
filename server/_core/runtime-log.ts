@@ -1,5 +1,5 @@
 import { numericRuntimeEntityId } from "./runtime-action-target";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { auditActor, runtimeRequestContext } from "./audit-context";
 import { randomUUID } from "node:crypto";
 import { appendAuditFile, runtimeLogDirectory } from "./audit-files";
 import { persistRuntimeEntries, requestRuntimeLogReplay } from "./audit-database";
@@ -69,11 +69,6 @@ const saveServerLog = createServerRuntimeLogger(runtimeLogDirectory(), undefined
   }
 });
 
-const runtimeRequestContext = new AsyncLocalStorage<{ requestId: string; userAgent?: string }>();
-export function currentRuntimeRequestId() {
-  return runtimeRequestContext.getStore()?.requestId;
-}
-
 const backendEnvironment: RuntimeEnvironment = {
   deviceType: "Server", os: type(), osVersion: release(), architecture: process.arch,
   runtime: "Node.js", runtimeVersion: process.versions.node, cpuCores: availableParallelism(),
@@ -92,8 +87,17 @@ export function recordServerLog(kind: LogKind, details: LogDetails, source: LogS
   return saveServerLog(kind, { ...details, requestId: details.requestId ?? request?.requestId, diagnostic }, source, timestamp);
 }
 
+function serverExceptionDiagnostics(error?: unknown) {
+  const diagnostic = captureRuntimeDiagnostics(error);
+  if (!(error instanceof Error) || diagnostic?.stack?.length) return diagnostic;
+  // Some Node I/O errors carry a native error code but no JavaScript frames.
+  // Capture where the server caught the error while preserving its original type and code.
+  const stack = captureRuntimeDiagnostics(new Error())?.stack?.slice(1);
+  return { ...diagnostic, stack };
+}
+
 export function recordServerException(details: LogDetails, error?: unknown) {
-  recordServerLog("exception", { ...details, diagnostic: captureRuntimeDiagnostics(error) });
+  recordServerLog("exception", { ...details, diagnostic: serverExceptionDiagnostics(error) });
 }
 
 const recurrentErrors = new Map<string, number>();
@@ -103,11 +107,21 @@ export function recordHandledException(operation: string, code: string, status?:
   if (now - (recurrentErrors.get(key) ?? -Infinity) < 30_000) return;
   if (recurrentErrors.size >= 128) recurrentErrors.clear();
   recurrentErrors.set(key, now);
-  recordServerException({ operation, code, status: status && status >= 100 && status <= 599 ? status : undefined }, error);
+  const actor = auditActor.getStore();
+  const httpActor = runtimeRequestContext.getStore()?.actor;
+  recordServerException({
+    operation, code,
+    status: status && status >= 100 && status <= 599 ? status : undefined,
+    userId: actor?.userId ?? httpActor?.userId,
+    userRole: actor?.role ?? httpActor?.userRole,
+  }, error);
 }
 
-export function setRuntimeHttpActor(res: Response, user: { id: number; role: string }) {
-  res.locals.runtimeActor = { userId: user.id, userRole: user.role };
+export function setRuntimeHttpActor(res: Response, user: { id: number; role?: string }) {
+  const actor = { userId: user.id, userRole: user.role };
+  res.locals.runtimeActor = actor;
+  const request = runtimeRequestContext.getStore();
+  if (request) request.actor = actor;
 }
 
 export const auditSensitiveRead: RequestHandler = (_req, res, next) => {
@@ -117,7 +131,7 @@ export const auditSensitiveRead: RequestHandler = (_req, res, next) => {
 
 export function classifyRuntimeHttpException(res: Response, code: string, error?: unknown) {
   res.locals.runtimeExceptionCode = code;
-  res.locals.runtimeDiagnostic = captureRuntimeDiagnostics(error);
+  res.locals.runtimeDiagnostic = serverExceptionDiagnostics(error);
   if (res.headersSent && res.statusCode < 500) {
     recordServerLog("exception", { operation: "reports.stream", code, diagnostic: res.locals.runtimeDiagnostic, ...res.locals.runtimeActor });
   }

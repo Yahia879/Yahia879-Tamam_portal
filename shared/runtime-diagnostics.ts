@@ -116,7 +116,7 @@ export function cleanRuntimeDiagnostics(input: unknown): RuntimeDiagnostics | un
     stack: stack.length ? stack : undefined,
     errorType: typeof raw.errorType === "string" && /^[A-Za-z]{1,24}Error$|^Error$|^DOMException$/.test(raw.errorType)
       ? raw.errorType : undefined,
-    systemCode: typeof raw.systemCode === "string" && /^(?:ER_|ERR_|E(?:AI_|CONN|HOST|NET|NOTFOUND|TIMED|PIPE|ACCES|NOENT|INVAL))[A-Z_0-9]{0,45}$/.test(raw.systemCode)
+    systemCode: typeof raw.systemCode === "string" && /^(?:ER_|ERR_|E(?:AI_|CONN|HOST|NET|NOTFOUND|NOTDIR|ISDIR|TIMED|PIPE|ACCES|NOENT|INVAL))[A-Z_0-9]{0,45}$/.test(raw.systemCode)
       ? raw.systemCode : undefined,
   };
   return Object.values(diagnostics).some(value => value !== undefined) ? diagnostics : undefined;

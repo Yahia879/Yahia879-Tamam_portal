@@ -1,6 +1,6 @@
 import { TRPCClientError, type TRPCLink } from "@trpc/client";
 import { observable } from "@trpc/server/observable";
-import { flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
+import { beginWebLogSessionChange, captureWebLogSession, flushWebCentralLogs, newWebLogKey, queueWebCentralLog } from "./sendRuntimeLogs";
 import { browserRuntimeEnvironment, captureRuntimeDiagnostics, cleanRuntimeEnvironment, installRuntimeStackLimit, runtimeFrame, type RuntimeFrame } from "@shared/runtime-diagnostics";
 import type { AppRouter } from "../../../server/routers";
 import {
@@ -70,7 +70,7 @@ async function flush() {
   }
 }
 
-export function recordWebLog(kind: LogKind, details: LogDetails) {
+export function recordWebLog(kind: LogKind, details: LogDetails, session = captureWebLogSession()) {
   if (pending[kind].length === limit) return;
   const entry = createRuntimeLogEntry("web", kind, {
     ...details,
@@ -86,11 +86,11 @@ export function recordWebLog(kind: LogKind, details: LogDetails) {
   });
   pending[kind].push(entry);
   scheduleWrite();
-  queueWebCentralLog(entry);
+  queueWebCentralLog(entry, session);
 }
 
-export function recordWebException(details: LogDetails, error?: unknown, fallback?: RuntimeFrame) {
-  recordWebLog("exception", { ...details, diagnostic: captureRuntimeDiagnostics(error, undefined, fallback) });
+export function recordWebException(details: LogDetails, error?: unknown, fallback?: RuntimeFrame, session = captureWebLogSession()) {
+  recordWebLog("exception", { ...details, diagnostic: captureRuntimeDiagnostics(error, undefined, fallback) }, session);
 }
 
 export function installWebRuntimeLog() {
@@ -126,13 +126,15 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
   () => ({ op, next }) =>
     observable(observer => {
       const started = performance.now();
+      const endSessionChange = op.path === "auth.login" || op.path === "auth.logout" ? beginWebLogSessionChange() : undefined;
+      const session = captureWebLogSession();
       const subscription = next(op).subscribe({
         next(value) {
           if (op.type === "mutation") {
             recordWebLog("action", {
               operation: op.path, status: 200, durationMs: performance.now() - started,
               requestId: requestIdFromResponse(value.context?.response),
-            });
+            }, session);
           }
           observer.next(value);
         },
@@ -148,22 +150,26 @@ export const runtimeLogLink: TRPCLink<AppRouter> =
             operation: op.path, status, durationMs: performance.now() - started,
             requestId: requestIdFromResponse(error.meta?.response),
           };
-          if (op.type === "mutation") recordWebLog("action", details);
+          if (op.type === "mutation" || status === 401 || status === 403 || (status ?? 0) >= 500) recordWebLog("action", details, session);
           if (status === undefined || status >= 500) {
             recordWebException({
               ...details,
               code: status === undefined ? "RPC_TRANSPORT_ERROR" : "RPC_SERVER_ERROR",
-            }, error);
+            }, error, undefined, session);
           }
           observer.error(error);
         },
         complete: () => observer.complete(),
       });
-      return () => subscription.unsubscribe();
+      return () => {
+        subscription.unsubscribe();
+        endSessionChange?.();
+      };
     });
 
 export async function uploadWithRuntimeLog(url: string, init: RequestInit) {
   const started = performance.now();
+  const session = captureWebLogSession();
   let status: number | undefined;
   let requestId: string | undefined;
   let failure: unknown;
@@ -178,9 +184,9 @@ export async function uploadWithRuntimeLog(url: string, init: RequestInit) {
   } finally {
     if (!init.signal?.aborted) {
       const details = { operation: "upload", status, requestId, durationMs: performance.now() - started };
-      recordWebLog("action", details);
+      recordWebLog("action", details, session);
       if (status === undefined || status >= 500) {
-        recordWebException({ ...details, code: status === undefined ? "UPLOAD_TRANSPORT_ERROR" : "UPLOAD_SERVER_ERROR" }, failure);
+        recordWebException({ ...details, code: status === undefined ? "UPLOAD_TRANSPORT_ERROR" : "UPLOAD_SERVER_ERROR" }, failure, undefined, session);
       }
     }
   }

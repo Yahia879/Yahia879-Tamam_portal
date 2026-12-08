@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { z } from "zod";
+import { recordHandledException } from "../_core/runtime-log";
 import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
 import { employees, mosques, roles, userRoleAssignments, users } from "../../drizzle/schema";
 import {
@@ -1020,6 +1021,7 @@ export const mawasimRouter = router({
           });
         }
       } catch (notifErr) {
+        recordHandledException("notification.mawasim.submit", "NOTIFICATION_FAILED", undefined, notifErr);
         console.error("Error sending Mawasim submit notifications:", notifErr);
       }
 
@@ -1193,6 +1195,7 @@ export const mawasimRouter = router({
         }
       }
     } catch (notifErr) {
+      recordHandledException("notification.mawasim.review", "NOTIFICATION_FAILED", undefined, notifErr);
       console.error("Error sending Mawasim review notifications:", notifErr);
     }
   }),
@@ -1288,6 +1291,7 @@ export const mawasimRouter = router({
           triggerId: "beneficiary_exception_submitted",
         });
       } catch (err) {
+        recordHandledException("notification.mawasim.exception.self", "NOTIFICATION_FAILED", undefined, err);
         console.error("Error sending self notification for mawasim exception:", err);
       }
 
@@ -1307,6 +1311,7 @@ export const mawasimRouter = router({
           });
         }
       } catch (err) {
+        recordHandledException("notification.mawasim.exception.admin", "NOTIFICATION_FAILED", undefined, err);
         console.error("Error sending admin notifications for mawasim exception:", err);
       }
 
@@ -1403,6 +1408,7 @@ export const mawasimRouter = router({
             });
           }
         } catch (err) {
+          recordHandledException("notification.mawasim.exception.review", "NOTIFICATION_FAILED", undefined, err);
           console.error("Error sending user notification for mawasim exception review:", err);
         }
       }

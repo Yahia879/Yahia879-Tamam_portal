@@ -19,8 +19,6 @@ const auditReadProcedures = new Set(["mawasim.exportRequests", "mawasim.workOrde
 
 const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type, getRawInput }) => {
   const auditRead = type === "query" && auditReadProcedures.has(path);
-  if (type !== "mutation" && !auditRead) return next();
-
   const started = performance.now();
   const result = await auditActor.run({
     userId: ctx.user?.id ?? null,
@@ -28,7 +26,8 @@ const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type, getRawIn
     source: clientLogSource(ctx.req?.headers?.["x-manara-client"]),
     operation: path,
   }, next);
-  if (auditRead && !result.ok) return result;
+  const status = result.ok ? 200 : getHTTPStatusCodeFromError(result.error);
+  if (type !== "mutation" && !auditRead && status !== 401 && status !== 403 && status < 500) return result;
 
   const durationMs = performance.now() - started;
   const output = result.ok ? result.data : undefined;
@@ -38,7 +37,7 @@ const loggedProcedure = t.procedure.use(async ({ ctx, next, path, type, getRawIn
   const target = await runtimeActionTarget(path, output, result.ok ? getRawInput : undefined, targetAccountId);
   recordServerLog("action", {
     operation: path,
-    status: result.ok ? 200 : getHTTPStatusCodeFromError(result.error),
+    status,
     durationMs,
     userId: actor?.id,
     userRole: actor?.role,

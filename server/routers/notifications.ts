@@ -14,6 +14,7 @@ import { notifyOwner } from "../_core/notification";
 import { TRPCError } from "@trpc/server";
 import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
+import { recordHandledException } from "../_core/runtime-log";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -155,6 +156,7 @@ export async function sendEmailNotification(
     console.log(`Email sent successfully to ${to}: ${info?.messageId || "ok"}`);
     return true;
   } catch (error) {
+    recordHandledException("notification.email", "NOTIFICATION_PROVIDER_FAILED", undefined, error);
     console.error("Error sending email notification:", error);
     return false;
   }
@@ -200,6 +202,7 @@ async function sendWhatsApp(phone: string, title: string, message: string): Prom
 
     const resText = await response.text();
     if (!response.ok) {
+      recordHandledException("notification.whatsapp", "NOTIFICATION_PROVIDER_REJECTED", response.status);
       console.error(`Failed to send WhatsApp message. Status: ${response.status}, Response: ${resText}`);
       return false;
     } else {
@@ -207,6 +210,7 @@ async function sendWhatsApp(phone: string, title: string, message: string): Prom
       return true;
     }
   } catch (error) {
+    recordHandledException("notification.whatsapp", "NOTIFICATION_PROVIDER_FAILED", undefined, error);
     console.error("Error sending WhatsApp message:", error);
     return false;
   }
@@ -2074,6 +2078,7 @@ async function runNotificationJobInBackground(
             }
           } catch (err) {
             job.failureCount++;
+            recordHandledException("notification.job.recipient", "NOTIFICATION_JOB_FAILED", undefined, err);
             console.error(`[NotificationJob ${jobId}] Error processing recipient ${user.id}:`, err);
           } finally {
             job.processedCount++;
@@ -2091,6 +2096,7 @@ async function runNotificationJobInBackground(
     job.completedAt = new Date();
     console.log(`[NotificationJob ${jobId}] Finished: ${job.successCount}/${job.totalRecipients} succeeded`);
   } catch (err: any) {
+    recordHandledException("notification.job", "NOTIFICATION_JOB_FAILED", undefined, err);
     console.error(`[NotificationJob ${jobId}] Fatal background job error:`, err);
     job.status = "failed";
     job.warnings.push(`خطأ غير متوقع: ${err?.message || err}`);

@@ -2,6 +2,8 @@ import { Router } from "express";
 import multer from "multer";
 import { storagePut } from "./storage";
 import { randomBytes } from "crypto";
+import { classifyRuntimeHttpException, setRuntimeHttpActor } from "./_core/runtime-log";
+import { readRuntimeCookieActor } from "./_core/runtime-cookie-actor";
 
 const router = Router();
 
@@ -66,7 +68,9 @@ const upload = multer({
   },
 }).single("file");
 
-router.post("/upload", (req, res) => {
+router.post("/upload", async (req, res) => {
+  const actor = await readRuntimeCookieActor(req.headers.cookie);
+  if (actor) setRuntimeHttpActor(res, actor);
   upload(req, res, async (err) => {
     // معالجة أخطاء multer (الحجم أو الفلتر)
     if (err instanceof multer.MulterError) {
@@ -98,6 +102,7 @@ router.post("/upload", (req, res) => {
 
       res.json({ url, key: fileKey });
     } catch (error) {
+      classifyRuntimeHttpException(res, "UPLOAD_STORAGE_FAILED", error);
       console.error("خطأ في معالجة الملف:", error);
       res.status(500).json({ error: "فشل معالجة الملف المرفوع" });
     }
