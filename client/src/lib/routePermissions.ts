@@ -2,7 +2,7 @@ import { custodyAccess, type CustodyUser } from "@shared/custodyPermissions";
 import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermissions";
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
-import { canManageMawasim } from "@shared/mawasim";
+import { canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
 import { RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION_IDS, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { isDashboardViewerUser } from "./dashboardViewer";
 import { informationDashboardTabs } from "@shared/informationDashboardPermissions";
@@ -642,6 +642,7 @@ export const EXEMPT_ROUTES = new Set([
 export const REQUESTER_ROUTES = new Set([
   "/requester",
   "/requester/dashboard",
+  "/requester/mawasim",
   "/requester/evaluations",
   "/my-mosques",
   "/requester/mosques/new",
@@ -693,8 +694,14 @@ export function hasRouteAccess(
   user?: CustodyUser,
 ): boolean {
   if (pathname.replace(/\/$/, "") === RUNTIME_LOG_PATH) return canOpenRuntimeLogs(userPermissions);
-  if (pathname.replace(/\/$/, "") === "/requester/mawasim") return false;
-  if (["/mawasim", "/requests/seasonal"].includes(pathname.replace(/\/$/, ""))) return canManageMawasim(userRole);
+  if (pathname.replace(/\/$/, "") === "/requester/mawasim") return userRole === "service_requester";
+  if (pathname.replace(/\/$/, "") === "/mawasim") return canViewMawasim(userRole, userPermissions);
+  if (/^\/mawasim\/requests\/\d+\/\d+\/print\/?$/.test(pathname)) {
+    return canViewMawasimRequests(userRole, userPermissions);
+  }
+  if (pathname.replace(/\/$/, "") === "/requests/seasonal") {
+    return userPermissions.includes("requests.create_seasonal_request") || canViewMawasim(userRole, userPermissions);
+  }
   if (pathname.replace(/\/$/, "") === "/board-executive") {
     return userPermissions.includes("board_chairman");
   }

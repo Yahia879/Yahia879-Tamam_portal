@@ -1,26 +1,47 @@
-import { useMemo, useState } from "react";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
+import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
+import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { exportStyledExcel, type ExcelColumnDef } from "@/lib/excelExportHelper";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import {
-  canManageMawasim, defaultSeasonalSettings, seasonalCapacity, seasonalServiceIds, seasonalServices, seasonalStatusLabels,
-  type SeasonalQuantities, type SeasonalService, type SeasonalSettings,
+  defaultSeasonalSettings,
+  filterAndSortSeasonalRequests,
+  formatSeasonalRequesterType,
+  getSeasonalCity,
+  getSeasonalGovernorate,
+  normalizeSeasonalReviewStatus,
+  seasonalCapacity,
+  seasonalMosqueLimit,
+  seasonalServiceIds,
+  seasonalServices,
+  seasonalStatusLabels,
+  summarizeSeasonalByGovernorateCity,
+  type SeasonalExtraServiceItem,
+  type SeasonalQuantities,
+  type SeasonalRequestSort,
+  type SeasonalService,
+  type SeasonalSettings,
 } from "@shared/mawasim";
 import {
   AlertCircle,
+  ArrowUpDown,
   BarChart3,
   Building2,
   Calendar,
@@ -28,7 +49,9 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Download,
   Droplets,
+  FileText,
   Image as ImageIcon,
   Inbox,
   Loader2,
@@ -38,24 +61,118 @@ import {
   Plus,
   Ruler,
   Save,
+  Search,
   Settings2,
   Sparkles,
   User,
   Users,
   Volume2,
+  Wallet,
   Wind,
   Wrench,
   X,
   XCircle,
 } from "lucide-react";
 
+const PAGE_SIZE = 10;
+
 type Dashboard = inferRouterOutputs<AppRouter>["mawasim"]["staff"];
 type Season = NonNullable<Dashboard["season"]>;
+type CompanyEmployee = Dashboard["employees"][number];
 type SeasonRequest = Dashboard["requests"][number];
-type RequestStatus = Exclude<SeasonRequest["status"], "scheduled" | "completed">;
+type RequestStatus = Exclude<SeasonRequest["status"], "completed">;
+type RequestSort = SeasonalRequestSort;
 
-function reviewStatus(status: SeasonRequest["status"]): RequestStatus {
-  return status === "scheduled" || status === "completed" ? "approved" : status;
+const reviewStatus = normalizeSeasonalReviewStatus;
+export const requestGovernorate = getSeasonalGovernorate;
+export const requestCity = getSeasonalCity;
+export const filterAndSortSeasonRequests = filterAndSortSeasonalRequests;
+
+function formatExcelQuantities(quantities: SeasonalQuantities | null | undefined): string {
+  if (!quantities) return "-";
+  const parts = seasonalServiceIds
+    .filter(service => (quantities[service] ?? 0) > 0)
+    .map(service => `${seasonalServices[service].label}: ${displayQuantity(service, quantities[service] ?? 0)} ${seasonalServices[service].unit}`);
+  return parts.length > 0 ? parts.join(" | ") : "-";
+}
+
+function formatExcelExtraServices(extraServices: SeasonalExtraServiceItem[] | null | undefined): string {
+  if (!extraServices || extraServices.length === 0) return "-";
+  return extraServices
+    .map(item => `${item.title} (${item.quantity} ${item.unit})${item.notes ? ` - ${item.notes}` : ""}`)
+    .join(" | ");
+}
+
+export function buildSeasonalExcelPayload(
+  requests: SeasonRequest[],
+  season?: Pick<Season, "title" | "hijriYear"> | null,
+) {
+  const columns: ExcelColumnDef[] = [
+    { header: "رقم الطلب", align: "center", minWidth: 12 },
+    { header: "تاريخ الطلب", align: "center", minWidth: 14 },
+    { header: "اسم المسجد", align: "right", minWidth: 24 },
+    { header: "المحافظة", align: "center", minWidth: 16 },
+    { header: "المدينة", align: "center", minWidth: 16 },
+    { header: "الحي", align: "center", minWidth: 16 },
+    { header: "العنوان", align: "right", minWidth: 26 },
+    { header: "اسم طالب الخدمة", align: "right", minWidth: 24 },
+    { header: "صفة طالب الخدمة", align: "center", minWidth: 18 },
+    { header: "رقم جوال طالب الخدمة", align: "center", minWidth: 18 },
+    { header: "البريد الإلكتروني لطالب الخدمة", align: "center", minWidth: 26 },
+    { header: "رقم الهوية الوطنية لطالب الخدمة", align: "center", minWidth: 20 },
+    { header: "مدينة طالب الخدمة", align: "center", minWidth: 16 },
+    { header: "الخدمات والكميات المطلوبة", align: "right", minWidth: 32 },
+    { header: "الكميات المعتمدة", align: "right", minWidth: 28 },
+    { header: "الخدمات الإضافية", align: "right", minWidth: 32 },
+    { header: "حالة الطلب", align: "center", minWidth: 16 },
+    { header: "الملاحظات", align: "right", minWidth: 30 },
+  ];
+
+  const rows = requests.map(req => {
+    const requesterName = req.applicantName?.trim() || req.contact?.name?.trim() || req.imamName?.trim() || "-";
+    const requesterTypeLabel = formatSeasonalRequesterType(req.applicantRequesterType) || "-";
+    const requesterPhone = req.applicantPhone?.trim() || req.contact?.phone?.trim() || req.imamPhone?.trim() || "-";
+    const requesterEmail = req.applicantEmail?.trim() || req.contact?.email?.trim() || req.imamEmail?.trim() || "-";
+    const requesterNationalId = req.applicantNationalId?.trim() || "-";
+    const requesterCity = req.applicantCity?.trim() || "-";
+    const dateValue = req.createdAt ? new Intl.DateTimeFormat("en-CA").format(new Date(req.createdAt)) : "-";
+    const notes = [
+      req.specialRequest ? `طلب خاص: ${req.specialRequest}` : "",
+      req.reviewNote ? `ملاحظة المراجعة: ${req.reviewNote}` : "",
+      req.contact?.reason ? `ملاحظة التسجيل: ${req.contact.reason}` : "",
+    ].filter(Boolean).join(" | ") || "-";
+
+    return [
+      `#${req.id}`,
+      dateValue,
+      req.mosqueName || "-",
+      requestGovernorate(req) || "-",
+      requestCity(req) || "-",
+      req.snapshot.district?.trim() || "-",
+      req.snapshot.address?.trim() || "-",
+      requesterName,
+      requesterTypeLabel,
+      requesterPhone,
+      requesterEmail,
+      requesterNationalId,
+      requesterCity,
+      formatExcelQuantities(req.requested),
+      formatExcelQuantities(req.approved),
+      formatExcelExtraServices(req.extraServices),
+      seasonalStatusLabels[req.status] ?? req.status,
+      notes,
+    ];
+  });
+
+  const dateTag = new Intl.DateTimeFormat("en-CA").format(new Date());
+  const yearTag = season?.hijriYear ? `_${season.hijriYear}` : "";
+
+  return {
+    sheetName: "طلبات الموسم",
+    fileName: `طلبات_برنامج_مواسم${yearTag}_${dateTag}.xlsx`,
+    columns,
+    rows,
+  };
 }
 
 const SERVICE_VISUALS: Record<
@@ -116,6 +233,10 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
     badge: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
     dot: "bg-amber-500",
   },
+  scheduled: {
+    badge: "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800",
+    dot: "bg-indigo-500",
+  },
   approved: {
     badge: "bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800",
     dot: "bg-sky-500",
@@ -127,48 +248,178 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
 };
 
 export default function MawasimStaff() {
-  const { user } = useAuth();
-  const canManage = canManageMawasim(user?.role);
+  const hasViewPerm = usePermission("mawasim.view");
+  const hasViewAssignedPerm = usePermission("mawasim.view_assigned");
+  const hasCreatePerm = usePermission("mawasim.create");
+  const hasManagePerm = usePermission("mawasim.manage");
+  const hasViewRequestsPerm = usePermission("mawasim.view_requests");
+  const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
+  const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm;
+  const canCreate = hasCreatePerm;
+  const canManage = hasManagePerm;
+  const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm;
+  const canApproveRequests = hasApproveRequestsPerm;
   const [seasonId, setSeasonId] = useState<number>();
   const [edit, setEdit] = useState<"new" | "saved">();
   const [expanded, setExpanded] = useState<number>();
   const [statusFilter, setStatusFilter] = useState<"all" | RequestStatus>("all");
+  const [governorateFilter, setGovernorateFilter] = useState<string>("all");
+  const [cityFilter, setCityFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
+  const [sortBy, setSortBy] = useState<RequestSort>("newest");
+  const [page, setPage, resetPage] = usePersistedPage("mawasim_requests_page");
+  const [isExporting, setIsExporting] = useState(false);
 
-  const dashboard = trpc.mawasim.staff.useQuery(seasonId ? { seasonId } : undefined, { enabled: canManage });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const isFirstFilterMount = useRef(true);
+  useEffect(() => {
+    if (isFirstFilterMount.current) {
+      isFirstFilterMount.current = false;
+      return;
+    }
+    resetPage();
+  }, [seasonId, debouncedSearch, statusFilter, governorateFilter, cityFilter, sortBy, resetPage]);
+
+  const utils = trpc.useUtils();
+  const dashboard = trpc.mawasim.staff.useQuery(
+    {
+      seasonId,
+      search: debouncedSearch || undefined,
+      status: statusFilter,
+      governorate: governorateFilter !== "all" ? governorateFilter : undefined,
+      city: cityFilter !== "all" ? cityFilter : undefined,
+      sortBy,
+      page,
+      limit: PAGE_SIZE,
+    },
+    { enabled: canView },
+  );
   const data = dashboard.data;
   const season = data?.season;
   const refresh = () => { void dashboard.refetch(); };
 
-  const byLocation = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const request of data?.requests ?? []) {
-      const location = request.snapshot.city + " · " + request.snapshot.district;
-      map.set(location, (map.get(location) ?? 0) + 1);
+  const governorateOptions = useMemo(() => {
+    if (data?.filterOptions?.governorates) return data.filterOptions.governorates;
+    const set = new Set<string>();
+    for (const row of data?.requests ?? []) {
+      const gov = requestGovernorate(row);
+      if (gov) set.add(gov);
     }
-    return map;
-  }, [data?.requests]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [data?.filterOptions?.governorates, data?.requests]);
+
+  const effectiveGovernorate = governorateFilter === "all" || governorateOptions.includes(governorateFilter)
+    ? governorateFilter
+    : "all";
+
+  const cityOptions = useMemo(() => {
+    if (data?.filterOptions?.cities) return data.filterOptions.cities;
+    const set = new Set<string>();
+    for (const row of data?.requests ?? []) {
+      if (effectiveGovernorate !== "all" && requestGovernorate(row) !== effectiveGovernorate) continue;
+      const city = requestCity(row);
+      if (city) set.add(city);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [data?.filterOptions?.cities, data?.requests, effectiveGovernorate]);
+
+  const effectiveCity = cityFilter === "all" || cityOptions.includes(cityFilter)
+    ? cityFilter
+    : "all";
+
+  const hasActiveFilters = statusFilter !== "all"
+    || effectiveGovernorate !== "all"
+    || effectiveCity !== "all"
+    || searchQuery.trim() !== ""
+    || sortBy !== "newest";
+
+  const byLocation = useMemo(
+    () => data?.locationDistribution ?? summarizeSeasonalByGovernorateCity(data?.requests ?? []),
+    [data?.locationDistribution, data?.requests],
+  );
 
   const requestStats = useMemo(() => {
+    if (data?.stats) return data.stats;
     const list = data?.requests ?? [];
     return {
       total: list.length,
       submitted: list.filter(row => row.status === "submitted").length,
+      scheduled: list.filter(row => row.status === "scheduled").length,
       approved: list.filter(row => reviewStatus(row.status) === "approved").length,
       rejected: list.filter(row => row.status === "rejected").length,
     };
-  }, [data?.requests]);
+  }, [data?.requests, data?.stats]);
 
-  const filteredRequests = useMemo(() => {
-    const list = data?.requests ?? [];
-    if (statusFilter === "all") return list;
-    return list.filter(row => reviewStatus(row.status) === statusFilter);
-  }, [data?.requests, statusFilter]);
+  const localFilteredRequests = useMemo(
+    () => filterAndSortSeasonRequests(data?.requests ?? [], {
+      statusFilter,
+      governorateFilter: effectiveGovernorate,
+      cityFilter: effectiveCity,
+      searchQuery,
+      sortBy,
+    }),
+    [data?.requests, statusFilter, effectiveGovernorate, effectiveCity, searchQuery, sortBy],
+  );
+
+  const hasBackendPagination = Boolean(data?.pagination);
+  const totalFilteredItems = data?.pagination?.total ?? localFilteredRequests.length;
+  const totalPages = data?.pagination?.totalPages ?? Math.max(1, Math.ceil(totalFilteredItems / PAGE_SIZE));
+  const currentPage = Math.min(data?.pagination?.page ?? page, totalPages);
+  const filteredRequests = hasBackendPagination
+    ? (data?.requests ?? [])
+    : localFilteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const handlePageChange = (newPage: number) => {
+    if (newPage >= 1 && newPage <= totalPages && newPage !== currentPage) {
+      setPage(newPage);
+    }
+  };
 
   const enabledServicesCount = season
     ? seasonalServiceIds.filter(service => season.settings.services[service].enabled).length
     : 0;
 
-  if (!canManage) {
+  async function handleExportExcel() {
+    if (isExporting || totalFilteredItems === 0) return;
+    setIsExporting(true);
+    try {
+      let rowsToExport = filteredRequests;
+      if (hasBackendPagination && totalFilteredItems > filteredRequests.length) {
+        const fetched = await utils.mawasim.exportRequests.fetch({
+          seasonId: season?.id,
+          search: debouncedSearch || undefined,
+          status: statusFilter,
+          governorate: effectiveGovernorate !== "all" ? effectiveGovernorate : undefined,
+          city: effectiveCity !== "all" ? effectiveCity : undefined,
+          sortBy,
+        });
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          rowsToExport = fetched;
+        }
+      }
+      const payload = buildSeasonalExcelPayload(rowsToExport, season);
+      await exportStyledExcel({
+        ...payload,
+        includeIndex: true,
+        showTotalRow: false,
+      });
+      toast.success("تم تصدير ملف Excel بنجاح");
+    } catch (error) {
+      console.error("Failed to export seasonal requests:", error);
+      toast.error("حدث خطأ أثناء تصدير ملف Excel");
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
+  if (!canView) {
     return (
       <DashboardLayout>
         <div dir="rtl" className="mx-auto max-w-2xl p-6">
@@ -185,9 +436,9 @@ export default function MawasimStaff() {
 
   return (
     <DashboardLayout tabletNavigation>
-      <div dir="rtl" className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+      <div dir="rtl" className="mx-auto min-w-0 max-w-7xl max-w-full overflow-x-hidden space-y-6 p-3 sm:p-6">
         {/* Hero Header */}
-        <header className="relative overflow-hidden rounded-2xl border border-teal-700/20 bg-gradient-to-l from-teal-700 via-teal-600 to-emerald-700 p-5 text-white shadow-md sm:p-7">
+        <header className="relative overflow-hidden rounded-2xl border border-teal-700/20 bg-gradient-to-l from-teal-700 via-teal-600 to-emerald-700 p-4 text-white shadow-md sm:p-7">
           <div className="pointer-events-none absolute -left-12 -top-12 size-48 rounded-full bg-white/10 blur-2xl" />
           <div className="pointer-events-none absolute -bottom-16 left-24 size-56 rounded-full bg-amber-300/15 blur-3xl" />
           <div className="relative flex flex-wrap items-center justify-between gap-4">
@@ -207,18 +458,20 @@ export default function MawasimStaff() {
                 </p>
               </div>
             </div>
-            <Button
-              onClick={() => setEdit(edit === "new" ? undefined : "new")}
-              className={cn(
-                "h-10 gap-2 rounded-xl px-4 font-bold shadow-sm transition-all cursor-pointer",
-                edit === "new"
-                  ? "bg-white/20 text-white hover:bg-white/30 border border-white/30"
-                  : "bg-white text-teal-900 hover:bg-white/95"
-              )}
-            >
-              {edit === "new" ? <X className="size-4" /> : <Plus className="size-4" />}
-              <span>{edit === "new" ? "إغلاق النموذج" : "إضافة موسم"}</span>
-            </Button>
+            {canCreate && (
+              <Button
+                onClick={() => setEdit(edit === "new" ? undefined : "new")}
+                className={cn(
+                  "h-10 w-full sm:w-auto justify-center gap-2 rounded-xl px-4 font-bold shadow-sm transition-all cursor-pointer",
+                  edit === "new"
+                    ? "bg-white/20 text-white hover:bg-white/30 border border-white/30"
+                    : "bg-white text-teal-900 hover:bg-white/95"
+                )}
+              >
+                {edit === "new" ? <X className="size-4" /> : <Plus className="size-4" />}
+                <span>{edit === "new" ? "إغلاق النموذج" : "إضافة موسم"}</span>
+              </Button>
+            )}
           </div>
         </header>
 
@@ -242,8 +495,9 @@ export default function MawasimStaff() {
         )}
 
         {/* New Season Form */}
-        {edit === "new" && (
+        {canCreate && edit === "new" && (
           <SeasonEditor
+            employees={data?.employees ?? []}
             onCancel={() => setEdit(undefined)}
             onSave={id => {
               setSeasonId(id);
@@ -254,20 +508,28 @@ export default function MawasimStaff() {
         )}
 
         {/* No Seasons Empty State */}
-        {data && !season && edit !== "new" && (
+        {data && !season && (!canCreate || edit !== "new") && (
           <Card className="border-dashed border-border/80 bg-card/60">
             <CardContent className="flex flex-col items-center justify-center py-14 text-center">
               <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <CalendarDays className="size-7" />
               </div>
-              <h2 className="text-base font-bold text-foreground">لا توجد مواسم محفوظة بعد</h2>
+              <h2 className="text-base font-bold text-foreground">
+                {!hasViewPerm && hasViewAssignedPerm ? "لا توجد مواسم مسندة لك كمدير بعد" : "لا توجد مواسم محفوظة بعد"}
+              </h2>
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
-                ابدأ بإنشاء موسم جديد وتحديد الخدمات والسعات المتاحة لتأهيل المساجد.
+                {canCreate
+                  ? "ابدأ بإنشاء موسم جديد وتحديد الخدمات والسعات المتاحة لتأهيل المساجد."
+                  : !hasViewPerm && hasViewAssignedPerm
+                    ? "لم يتم إسناد أي موسم لك كمدير حتى الآن."
+                    : "لم يتم إنشاء أي موسم حتى الآن."}
               </p>
-              <Button className="mt-5 gap-2 rounded-xl" onClick={() => setEdit("new")}>
-                <Plus className="size-4" />
-                إضافة أول موسم
-              </Button>
+              {canCreate && (
+                <Button className="mt-5 gap-2 rounded-xl" onClick={() => setEdit("new")}>
+                  <Plus className="size-4" />
+                  إضافة أول موسم
+                </Button>
+              )}
             </CardContent>
           </Card>
         )}
@@ -335,27 +597,37 @@ export default function MawasimStaff() {
                       <Sparkles className="size-3.5 text-amber-500" />
                       {enabledServicesCount} خدمات مفعّلة
                     </Badge>
+
+                    {season.managerName && (
+                      <Badge variant="outline" className="h-auto min-h-8 max-w-full gap-1.5 rounded-lg px-3 py-1 text-xs font-medium text-muted-foreground">
+                        <User className="size-3.5 shrink-0 text-primary" />
+                        <span className="truncate">مدير الموسم: {season.managerName}</span>
+                      </Badge>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 border-t pt-3 lg:border-t-0 lg:pt-0">
-                  <Button
-                    variant={edit === "saved" ? "default" : "outline"}
-                    onClick={() => setEdit(edit === "saved" ? undefined : "saved")}
-                    className="h-9 gap-2 rounded-xl font-semibold cursor-pointer"
-                  >
-                    {edit === "saved" ? <X className="size-4" /> : <Settings2 className="size-4" />}
-                    <span>{edit === "saved" ? "إغلاق الإعدادات" : "إعدادات الموسم"}</span>
-                  </Button>
-                </div>
+                {canManage && (
+                  <div className="flex w-full flex-wrap items-center gap-2 border-t pt-3 lg:w-auto lg:border-t-0 lg:pt-0">
+                    <Button
+                      variant={edit === "saved" ? "default" : "outline"}
+                      onClick={() => setEdit(edit === "saved" ? undefined : "saved")}
+                      className="h-9 w-full sm:w-auto justify-center gap-2 rounded-xl font-semibold cursor-pointer"
+                    >
+                      {edit === "saved" ? <X className="size-4" /> : <Settings2 className="size-4" />}
+                      <span>{edit === "saved" ? "إغلاق الإعدادات" : "إعدادات الموسم"}</span>
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
             {/* Saved Season Editor */}
-            {edit === "saved" && (
+            {canManage && edit === "saved" && (
               <SeasonEditor
                 key={season.id}
                 season={season}
+                employees={data?.employees ?? []}
                 onCancel={() => setEdit(undefined)}
                 onSave={() => {
                   setEdit(undefined);
@@ -419,7 +691,9 @@ export default function MawasimStaff() {
                     return (
                       <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
                         <Sparkles className="mb-2 size-7 text-muted-foreground/50" />
-                        لم يتم تفعيل سعات للخدمات في هذا الموسم بعد. افتح «إعدادات الموسم» لضبط السعات.
+                        {canManage
+                          ? "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد. افتح «إعدادات الموسم» لضبط السعات."
+                          : "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد."}
                       </div>
                     );
                   }
@@ -493,76 +767,312 @@ export default function MawasimStaff() {
                     </div>
                   );
                 })()}
-
-                {byLocation.size > 0 && (
-                  <div className="border-t border-border/50 bg-muted/15 px-5 py-4">
-                    <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold text-foreground">
-                      <MapPin className="size-3.5 text-primary" />
-                      توزيع المساجد حسب المدينة والحي
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {Array.from(byLocation, ([location, count]) => (
-                        <span
-                          key={location}
-                          className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-background px-3 py-1 text-xs font-medium text-foreground shadow-2xs"
-                        >
-                          <span>{location}</span>
-                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
-                            {count}
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </CardContent>
             </Card>
 
-            {/* Season Requests List */}
-            <section className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="text-lg font-bold text-foreground">
-                    طلبات الموسم
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    مراجعة الطلبات الموسمية واعتماد الكميات وحجز السعة
-                  </p>
-                </div>
+            {/* Season Extra Services Expenses Card */}
+            {canViewRequests && (() => {
+              const extraExpenses = data.extraExpenses ?? { totalHalalas: 0, approvedHalalas: 0, pendingHalalas: 0, items: [] };
+              return (
+                <Card className="overflow-hidden border-border/60 shadow-xs">
+                  <CardHeader className="border-b border-border/50 bg-muted/25 px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                          <Wallet className="size-4" />
+                        </div>
+                        <div>
+                          <CardTitle className="text-base font-bold">مصارف الموسم الإضافية</CardTitle>
+                          <CardDescription className="text-xs">
+                            الخدمات الإضافية المرفقة مع الطلبات (مثل الصوتيات أو الفرش أو الاحتياجات الخاصة) ومسجّلة كمصرف على الموسم
+                          </CardDescription>
+                        </div>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    {extraExpenses.items.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center py-8 px-4 text-center text-sm text-muted-foreground">
+                        <Wallet className="mb-2 size-6 text-muted-foreground/50" />
+                        لا توجد خدمات إضافية مسجلة كمصرف على هذا الموسم حتى الآن.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[44rem] text-start text-sm">
+                          <thead>
+                            <tr className="border-b bg-muted/30 text-xs font-semibold text-muted-foreground">
+                              <th scope="col" className="px-5 py-3 text-start">الخدمة الإضافية</th>
+                              <th scope="col" className="px-3 py-3 text-start">الطلب والمسجد</th>
+                              <th scope="col" className="px-3 py-3 text-start">الكمية</th>
+                              <th scope="col" className="px-3 py-3 text-start">حالة الطلب</th>
+                              <th scope="col" className="px-5 py-3 text-start">ملاحظات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/50">
+                            {extraExpenses.items.map(entry => {
+                              const st = reviewStatus(entry.requestStatus);
+                              return (
+                                <tr key={`${entry.requestId}-${entry.id}`} className="transition-colors hover:bg-muted/25">
+                                  <th scope="row" className="px-5 py-3 text-start font-semibold text-foreground">
+                                    {entry.title}
+                                  </th>
+                                  <td className="px-3 py-3 text-xs">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSearchQuery(String(entry.requestId));
+                                        setExpanded(entry.requestId);
+                                      }}
+                                      className="font-semibold text-primary hover:underline cursor-pointer text-start"
+                                    >
+                                      #{entry.requestId} · {entry.mosqueName}
+                                    </button>
+                                  </td>
+                                  <td className="px-3 py-3 text-xs tabular-nums text-muted-foreground">
+                                    {entry.quantity} {entry.unit}
+                                  </td>
+                                  <td className="px-3 py-3">
+                                    <Badge variant="outline" className={cn("rounded-full text-[11px]", STATUS_STYLES[st].badge)}>
+                                      {seasonalStatusLabels[st]}
+                                    </Badge>
+                                  </td>
+                                  <td className="px-5 py-3 text-xs text-muted-foreground">
+                                    {entry.notes || "—"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })()}
 
-                {data.requests.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {([
-                      ["all", "الكل", data.requests.length],
-                      ["submitted", seasonalStatusLabels.submitted, requestStats.submitted],
-                      ["approved", seasonalStatusLabels.approved, requestStats.approved],
-                      ["rejected", seasonalStatusLabels.rejected, requestStats.rejected],
-                    ] as const).map(([key, label, count]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setStatusFilter(key)}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer",
-                          statusFilter === key
-                            ? "border-primary bg-primary text-primary-foreground shadow-2xs"
-                            : "border-border/70 bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                        )}
+            {byLocation.length > 0 && (
+              <Card className="rounded-3xl border-border/60 shadow-xs p-5 sm:p-6">
+                <CardHeader className="p-0 mb-5 text-right">
+                  <CardTitle className="flex items-center gap-2 text-base sm:text-lg font-bold">
+                    <MapPin className="size-5 text-emerald-500 shrink-0" />
+                    <span>توزيع طلبات برنامج مواسم</span>
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    توزيع الطلبات المسجلة في الموسم المحدد حسب المحافظة والمدينة
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-0 space-y-4">
+                  <div className="overflow-x-auto pb-1">
+                    <div className="h-72 min-w-[340px]" dir="ltr">
+                      <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={byLocation} margin={{ top: 10, right: 16, left: 8, bottom: 24 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis
+                          dataKey="name"
+                          stroke="#64748b"
+                          fontSize={12}
+                          tickLine={false}
+                          interval={0}
+                          height={44}
+                        />
+                        <YAxis stroke="#64748b" fontSize={12} tickLine={false} allowDecimals={false} />
+                        <Tooltip
+                          formatter={(value: any) => [`${value} طلب`, "عدد الطلبات"]}
+                          contentStyle={{
+                            borderRadius: "14px",
+                            backgroundColor: "#ffffff",
+                            borderColor: "#cbd5e1",
+                            boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.15)",
+                            color: "#0f172a",
+                            padding: "10px 14px",
+                            textAlign: "right",
+                            direction: "rtl",
+                          }}
+                          itemStyle={{ color: "#0f172a", fontWeight: "bold", fontSize: "13px" }}
+                          labelStyle={{ color: "#475569", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}
+                        />
+                        <Bar dataKey="value" name="عدد الطلبات" fill="#10b981" barSize={46} radius={[10, 10, 0, 0]} />
+                      </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-3 border-t border-border/50">
+                    {byLocation.map((item) => (
+                      <span
+                        key={item.name}
+                        className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-muted/30 px-3 py-1 text-xs font-medium text-foreground"
                       >
-                        <span>{label}</span>
-                        <span
+                        <span>{item.name}</span>
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                          {item.value}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Season Requests List */}
+            {canViewRequests && (
+              <section className="space-y-4">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-foreground">
+                      طلبات الموسم
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {canApproveRequests
+                        ? "مراجعة الطلبات الموسمية واعتماد الكميات وحجز السعة"
+                        : "عرض الطلبات الموسمية ومتابعة حالاتها"}
+                    </p>
+                  </div>
+
+                {(requestStats.total > 0 || hasActiveFilters) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {([
+                        ["all", "الكل", requestStats.total],
+                        ["submitted", seasonalStatusLabels.submitted, requestStats.submitted],
+                        ["scheduled", seasonalStatusLabels.scheduled, requestStats.scheduled ?? 0],
+                        ["approved", seasonalStatusLabels.approved, requestStats.approved],
+                        ["rejected", seasonalStatusLabels.rejected, requestStats.rejected],
+                      ] as const).map(([key, label, count]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setStatusFilter(key)}
                           className={cn(
-                            "rounded-full px-1.5 py-0.2 text-[10px] tabular-nums",
-                            statusFilter === key ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                            "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer",
+                            statusFilter === key
+                              ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                              : "border-border/70 bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
                           )}
                         >
-                          {count}
-                        </span>
-                      </button>
-                    ))}
+                          <span>{label}</span>
+                          <span
+                            className={cn(
+                              "rounded-full px-1.5 py-0.2 text-[10px] tabular-nums",
+                              statusFilter === key ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                            )}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isExporting || totalFilteredItems === 0}
+                      onClick={handleExportExcel}
+                      className="h-8 w-full sm:w-auto justify-center gap-1.5 rounded-xl border-[#1a5f4a]/30 bg-transparent px-3 text-xs font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 hover:text-[#1a5f4a] cursor-pointer"
+                    >
+                      {isExporting ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                      <span dir="rtl">تصدير إلى Excel</span>
+                    </Button>
                   </div>
                 )}
               </div>
+
+              {(requestStats.total > 0 || hasActiveFilters) && (
+                <div className="grid gap-2.5 rounded-2xl border border-border/60 bg-card p-3 sm:grid-cols-2 lg:grid-cols-12">
+                  <div className="relative sm:col-span-2 lg:col-span-4">
+                    <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={searchQuery}
+                      onChange={event => setSearchQuery(event.target.value)}
+                      placeholder="ابحث باسم المسجد أو المحافظة أو المدينة..."
+                      className="h-9 rounded-xl bg-background pr-9 text-xs sm:text-sm"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-3">
+                    <Select
+                      value={effectiveGovernorate}
+                      onValueChange={val => {
+                        setGovernorateFilter(val);
+                        setCityFilter("all");
+                      }}
+                    >
+                      <SelectTrigger aria-label="تصفية حسب المحافظة" className="h-9 w-full rounded-xl bg-background text-xs">
+                        <SelectValue placeholder="كل المحافظات" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">كل المحافظات</SelectItem>
+                        {governorateOptions.map(gov => (
+                          <SelectItem key={gov} value={gov}>
+                            {gov}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <Select
+                      value={effectiveCity}
+                      onValueChange={setCityFilter}
+                    >
+                      <SelectTrigger aria-label="تصفية حسب المدينة" className="h-9 w-full rounded-xl bg-background text-xs">
+                        <SelectValue placeholder="كل المدن" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">كل المدن</SelectItem>
+                        {cityOptions.map(city => (
+                          <SelectItem key={city} value={city}>
+                            {city}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className={cn(hasActiveFilters ? "lg:col-span-2" : "lg:col-span-3")}>
+                    <Select value={sortBy} onValueChange={val => setSortBy(val as RequestSort)}>
+                      <SelectTrigger aria-label="ترتيب الطلبات" className="h-9 w-full rounded-xl bg-background text-xs">
+                        <ArrowUpDown className="ml-1.5 size-3.5 shrink-0 text-muted-foreground" />
+                        <SelectValue placeholder="الترتيب" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="newest">الأحدث أولاً</SelectItem>
+                        <SelectItem value="governorate_asc">المحافظة (أ - ي)</SelectItem>
+                        <SelectItem value="governorate_desc">المحافظة (ي - أ)</SelectItem>
+                        <SelectItem value="city_asc">المدينة (أ - ي)</SelectItem>
+                        <SelectItem value="city_desc">المدينة (ي - أ)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {hasActiveFilters && (
+                    <div className="sm:col-span-2 lg:col-span-1 flex items-center justify-end">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setStatusFilter("all");
+                          setGovernorateFilter("all");
+                          setCityFilter("all");
+                          setSearchQuery("");
+                          setSortBy("newest");
+                        }}
+                        className="h-9 w-full gap-1 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                        <span>مسح</span>
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {filteredRequests.length === 0 ? (
                 <Card className="border-dashed border-border/80 bg-card/60">
@@ -571,10 +1081,10 @@ export default function MawasimStaff() {
                       <Inbox className="size-6" />
                     </div>
                     <p className="text-sm font-semibold text-foreground">
-                      {data.requests.length === 0 ? "لا توجد طلبات في هذا الموسم بعد" : "لا توجد طلبات تطابق الفلتر المحدد"}
+                      {requestStats.total === 0 ? "لا توجد طلبات في هذا الموسم بعد" : "لا توجد طلبات تطابق الفلتر المحدد"}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {data.requests.length === 0
+                      {requestStats.total === 0
                         ? "يمكنك تسجيل طلب موسمي جديد من صفحة إدارة الطلبات عبر زر «طلب موسمي»."
                         : "اختر حالة أخرى أو اضغط على «الكل» لعرض جميع طلبات الموسم."}
                     </p>
@@ -598,16 +1108,16 @@ export default function MawasimStaff() {
                       >
                         <CardContent className="p-4 sm:p-5">
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex items-start gap-3 min-w-0">
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
                               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                                 <Building2 className="size-5" />
                               </div>
-                              <div className="min-w-0 space-y-1">
+                              <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-bold text-muted-foreground">
                                     #{request.id}
                                   </span>
-                                  <h3 className="truncate text-base font-bold text-foreground">
+                                  <h3 className="break-words text-base font-bold text-foreground">
                                     {request.mosqueName}
                                   </h3>
                                   <Badge variant="outline" className={cn("gap-1.5 rounded-full text-xs font-semibold", statusStyle.badge)}>
@@ -618,14 +1128,14 @@ export default function MawasimStaff() {
                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                                   <span className="inline-flex items-center gap-1">
                                     <MapPin className="size-3.5 text-primary/70" />
-                                    {request.snapshot.city} · {request.snapshot.district}
+                                    {[requestGovernorate(request), requestCity(request), request.snapshot.district].filter(Boolean).join(" · ")}
                                   </span>
                                   <span className="inline-flex items-center gap-1">
                                     <Users className="size-3.5 text-primary/70" />
                                     {request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ
                                   </span>
                                 </div>
-                                {requestedServices.length > 0 && (
+                                {(requestedServices.length > 0 || (request.extraServices && request.extraServices.length > 0)) && (
                                   <div className="flex flex-wrap gap-1.5 pt-1">
                                     {requestedServices.map(service => (
                                       <Badge
@@ -636,27 +1146,54 @@ export default function MawasimStaff() {
                                         {seasonalServices[service].label} ({displayQuantity(service, request.requested[service] ?? 0)} {seasonalServices[service].unit})
                                       </Badge>
                                     ))}
+                                    {request.extraServices?.map(extra => (
+                                      <Badge
+                                        key={extra.id}
+                                        variant="outline"
+                                        className="rounded-md border-amber-200 bg-amber-50/80 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                      >
+                                        + {extra.title} ({extra.quantity} {extra.unit})
+                                      </Badge>
+                                    ))}
                                   </div>
                                 )}
                               </div>
                             </div>
 
-                            <Button
-                              variant={isOpen ? "secondary" : "outline"}
-                              size="sm"
-                              aria-expanded={isOpen}
-                              onClick={() => setExpanded(isOpen ? undefined : request.id)}
-                              className="shrink-0 gap-1.5 rounded-xl font-semibold cursor-pointer self-start sm:self-center"
-                            >
-                              <span>{isOpen ? "إخفاء التفاصيل" : "عرض التفاصيل"}</span>
-                              <ChevronDown className={cn("size-4 transition-transform duration-200", isOpen && "rotate-180")} />
-                            </Button>
+                            <div className="flex w-full sm:w-auto flex-wrap items-center justify-end sm:justify-start gap-2 shrink-0 self-stretch sm:self-center">
+                              {request.scheduledFor && (
+                                <Button
+                                  asChild
+                                  size="sm"
+                                  variant="outline"
+                                  className="gap-1.5 rounded-xl border-[#1a5f4a]/35 font-semibold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
+                                >
+                                  <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
+                                    <FileText className="size-4" />
+                                    <span>أمر العمل</span>
+                                  </Link>
+                                </Button>
+                              )}
+                              <Button
+                                variant={isOpen ? "secondary" : "outline"}
+                                size="sm"
+                                aria-expanded={isOpen}
+                                onClick={() => setExpanded(isOpen ? undefined : request.id)}
+                                className="gap-1.5 rounded-xl font-semibold cursor-pointer"
+                              >
+                                <span>{isOpen ? "إخفاء التفاصيل" : "عرض التفاصيل"}</span>
+                                <ChevronDown className={cn("size-4 transition-transform duration-200", isOpen && "rotate-180")} />
+                              </Button>
+                            </div>
                           </div>
 
                           {isOpen && (
                             <RequestDetails
-                              key={request.id + request.status}
+                              key={request.id + request.status + (request.scheduledFor ?? "")}
                               request={request}
+                              season={season}
+                              employees={data?.employees ?? []}
+                              canApprove={canApproveRequests}
                               refresh={refresh}
                             />
                           )}
@@ -664,9 +1201,21 @@ export default function MawasimStaff() {
                       </Card>
                     );
                   })}
+
+                  <EnhancedPagination
+                    page={currentPage}
+                    totalPages={totalPages}
+                    onPageChange={handlePageChange}
+                    totalItems={totalFilteredItems}
+                    itemsPerPage={PAGE_SIZE}
+                    itemName="طلب"
+                    itemNamePlural="طلبات"
+                    className="rounded-2xl border border-border/60"
+                  />
                 </div>
               )}
-            </section>
+              </section>
+            )}
           </>
         )}
       </div>
@@ -704,19 +1253,38 @@ function StatCard({
   );
 }
 
-function SeasonEditor({
+export function SeasonEditor({
   season,
+  employees = [],
   onSave,
   onCancel,
 }: {
   season?: Season;
+  employees?: CompanyEmployee[];
   onSave: (id: number) => void;
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(season?.title ?? "");
   const [year, setYear] = useState(season?.hijriYear ?? 1448);
+  const [managerId, setManagerId] = useState<number | null>(season?.managerId ?? null);
   const [open, setOpen] = useState(season?.isOpen ?? false);
   const [settings, setSettings] = useState<SeasonalSettings>(season?.settings ?? defaultSeasonalSettings);
+
+  const managerOptions = useMemo(() => {
+    const list = [...employees];
+    if (season?.managerId && !list.some(emp => emp.id === season.managerId)) {
+      list.unshift({
+        id: season.managerId,
+        name: season.managerName?.trim() || `موظف #${season.managerId}`,
+        email: null,
+        role: "",
+        roleNameAr: null,
+        position: null,
+        department: null,
+      });
+    }
+    return list;
+  }, [employees, season?.managerId, season?.managerName]);
 
   const save = trpc.mawasim.saveSeason.useMutation({
     onSuccess: data => {
@@ -772,7 +1340,7 @@ function SeasonEditor({
       <form
         onSubmit={event => {
           event.preventDefault();
-          save.mutate({ id: season?.id, title, hijriYear: year, isOpen: open, settings });
+          save.mutate({ id: season?.id, title, hijriYear: year, managerId, isOpen: open, settings });
         }}
       >
         <CardContent className="space-y-6 p-5 sm:p-6">
@@ -785,7 +1353,7 @@ function SeasonEditor({
               <span>البيانات الأساسية وحالة التسجيل</span>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <MawasimField label="اسم الموسم">
                 <Input
                   required
@@ -813,11 +1381,32 @@ function SeasonEditor({
                   </span>
                 </div>
               </MawasimField>
+              <MawasimField label="تعيين مدير للموسم">
+                <Select
+                  value={managerId ? String(managerId) : ""}
+                  onValueChange={val => setManagerId(val === "none" || !val ? null : Number(val))}
+                >
+                  <SelectTrigger aria-label="تعيين مدير للموسم" className="h-10 w-full rounded-xl bg-background">
+                    <SelectValue placeholder="اختر مدير الموسم" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">بدون مدير محدد</SelectItem>
+                    {managerOptions.map(emp => {
+                      const detail = emp.position?.trim() || emp.roleNameAr?.trim() || emp.email?.trim() || "";
+                      return (
+                        <SelectItem key={emp.id} value={String(emp.id)}>
+                          {detail ? `${emp.name} — ${detail}` : emp.name}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </MawasimField>
             </div>
 
             <div
               className={cn(
-                "flex items-center justify-between gap-4 rounded-xl border p-4 transition-colors",
+                "flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border p-4 transition-colors",
                 open
                   ? "border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30"
                   : "border-border/70 bg-muted/30"
@@ -984,7 +1573,7 @@ function SeasonEditor({
                 ? "فعّل خدمة واحدة على الأقل قبل فتح التسجيل."
                 : `جاهز للحفظ مع ${enabledCount} ${enabledCount === 1 ? "خدمة مفعّلة" : "خدمات مفعّلة"}.`}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex w-full sm:w-auto flex-wrap items-center justify-end gap-2 [&>button]:flex-1 sm:[&>button]:flex-initial">
               <Button
                 type="button"
                 variant="outline"
@@ -1039,31 +1628,69 @@ function Quantities({
   );
 }
 
-function RequestDetails({
+export function RequestDetails({
   request,
+  season,
+  employees = [],
+  canApprove,
   refresh,
 }: {
   request: SeasonRequest;
+  season: Season;
+  employees?: CompanyEmployee[];
+  canApprove: boolean;
   refresh: () => void;
 }) {
   const [showPhotos, setShowPhotos] = useState(false);
+  const hasPhotos = Boolean(request.hasPhotos);
   const { men, women } = request.snapshot;
+  const defaultAssigneeId = request.assignedTo ?? season.managerId ?? null;
+  const [scheduledFor, setScheduledFor] = useState(request.scheduledFor ?? "");
+  const [assignedTo, setAssignedTo] = useState<number | null>(defaultAssigneeId);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [approved, setApproved] = useState(request.requested);
   const [note, setNote] = useState("");
   const key = { seasonId: request.seasonId, requestId: request.id };
-  const photos = trpc.mawasim.photos.useQuery(key, { enabled: showPhotos });
-  const options = {
+  const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
+
+  const assigneeOptions = useMemo(() => {
+    const list = [...employees];
+    if (defaultAssigneeId && !list.some(emp => emp.id === defaultAssigneeId)) {
+      const fallbackName =
+        (request.assignedTo === defaultAssigneeId ? request.assignee : null) ??
+        (season.managerId === defaultAssigneeId ? season.managerName : null) ??
+        `موظف #${defaultAssigneeId}`;
+      list.unshift({
+        id: defaultAssigneeId,
+        name: fallbackName,
+        email: null,
+        role: "",
+        roleNameAr: null,
+        position: null,
+        department: null,
+      });
+    }
+    return list;
+  }, [employees, defaultAssigneeId, request.assignedTo, request.assignee, season.managerId, season.managerName]);
+
+  const review = trpc.mawasim.review.useMutation({
     onSuccess: () => {
       toast.success("تم تحديث حالة الطلب بنجاح.");
+      setShowScheduleModal(false);
       refresh();
     },
     onError: (error: { message: string }) => toast.error(error.message),
-  };
-  const review = trpc.mawasim.review.useMutation(options);
+  });
 
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
   );
+
+  const openScheduleApproveModal = () => {
+    setScheduledFor(request.scheduledFor ?? "");
+    setAssignedTo(request.assignedTo ?? season.managerId ?? null);
+    setShowScheduleModal(true);
+  };
 
   return (
     <div className="mt-4 space-y-4 border-t border-border/60 pt-4">
@@ -1074,8 +1701,8 @@ function RequestDetails({
             <MapPin className="size-4 text-primary" />
             <span>بيانات الموقع والقياسات</span>
           </div>
-          <p className="text-muted-foreground">
-            {request.snapshot.address} · {request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ
+          <p className="break-words text-muted-foreground">
+            {[requestGovernorate(request), requestCity(request), request.snapshot.district, request.snapshot.address].filter(Boolean).join(" · ")} · {request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ
           </p>
           {men && (
             <>
@@ -1091,18 +1718,20 @@ function RequestDetails({
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setShowPhotos(!showPhotos)}
-                  className="h-8 gap-1.5 rounded-lg text-xs cursor-pointer"
-                >
-                  <ImageIcon className="size-3.5" />
-                  {showPhotos ? "إخفاء الصور" : "عرض صور المصليات"}
-                </Button>
-              </div>
+              {hasPhotos && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowPhotos(!showPhotos)}
+                    className="h-8 gap-1.5 rounded-lg text-xs cursor-pointer"
+                  >
+                    <ImageIcon className="size-3.5" />
+                    {showPhotos ? "إخفاء الصور" : "عرض صور المصليات"}
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1120,7 +1749,7 @@ function RequestDetails({
                 {request.contact.phone}
               </span>
             )}
-            {request.contact.email && <span>{request.contact.email}</span>}
+            {request.contact.email && <span className="break-all">{request.contact.email}</span>}
           </div>
           {request.contact.reason && (
             <p className="text-xs text-muted-foreground">
@@ -1138,9 +1767,23 @@ function RequestDetails({
             </p>
           )}
           {request.scheduledFor && (
-            <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-              موعد التنفيذ المحفوظ سابقًا: {request.scheduledFor} · المكلّف: {request.assignee}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-2.5 py-2 text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/30 dark:text-indigo-200">
+              <span>
+                <strong>موعد التنفيذ المجدول:</strong> {request.scheduledFor}
+                {request.assignee ? ` · المكلّف: ${request.assignee}` : ""}
+              </span>
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 rounded-lg border-[#1a5f4a]/35 bg-background px-2.5 text-[11px] font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
+              >
+                <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
+                  <FileText className="size-3.5" />
+                  <span>أمر العمل</span>
+                </Link>
+              </Button>
+            </div>
           )}
           {request.execution && (
             <p className="text-xs text-emerald-700 dark:text-emerald-300">
@@ -1154,16 +1797,16 @@ function RequestDetails({
       </div>
 
       {/* Photos Viewer */}
-      {showPhotos && photos.isLoading && (
+      {hasPhotos && showPhotos && photos.isLoading && (
         <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
           جارٍ تحميل الصور…
         </p>
       )}
-      {showPhotos && photos.error && (
+      {hasPhotos && showPhotos && photos.error && (
         <p role="alert" className="text-xs text-destructive">{photos.error.message}</p>
       )}
-      {showPhotos && photos.data && (
+      {hasPhotos && showPhotos && photos.data && (
         <div className="grid gap-3 sm:grid-cols-2">
           {photos.data.menPhoto && (
             <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
@@ -1187,13 +1830,28 @@ function RequestDetails({
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {activeServices.map(service => {
               const meta = seasonalServices[service];
+              const requestedAmount = request.requested[service] ?? 0;
+              const ceiling = seasonalMosqueLimit(service, season.settings, request.snapshot.worshippers);
+              const exceedsCeiling = Number.isFinite(ceiling) && requestedAmount > ceiling;
               return (
                 <div key={service} className="rounded-lg border border-border/50 bg-muted/20 p-2.5 text-xs">
-                  <p className="font-bold text-foreground">{meta.label}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <p className="font-bold text-foreground">{meta.label}</p>
+                    {exceedsCeiling && (
+                      <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                        يتجاوز سقف المسجد
+                      </Badge>
+                    )}
+                  </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
                     <span>
-                      المطلوب: <strong className="text-foreground">{displayQuantity(service, request.requested[service] ?? 0)}</strong> {meta.unit}
+                      المطلوب: <strong className="text-foreground">{displayQuantity(service, requestedAmount)}</strong> {meta.unit}
                     </span>
+                    {Number.isFinite(ceiling) && (
+                      <span>
+                        سقف المسجد: <strong className="text-foreground">{displayQuantity(service, ceiling)}</strong> {meta.unit}
+                      </span>
+                    )}
                     {request.approved && (
                       <span>
                         المعتمد: <strong className="text-sky-700 dark:text-sky-400">{displayQuantity(service, request.approved[service] ?? 0)}</strong>
@@ -1212,18 +1870,41 @@ function RequestDetails({
         </div>
       )}
 
+      {/* Extra Services & Season Expense Summary */}
+      {request.extraServices && request.extraServices.length > 0 && (
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+              <Wallet className="size-3.5 text-amber-600 dark:text-amber-400" />
+              <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
+            </h4>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {request.extraServices.map(item => (
+              <div key={item.id} className="rounded-lg border border-amber-200/70 bg-background p-2.5 text-xs dark:border-amber-900/50">
+                <p className="font-bold text-foreground">{item.title}</p>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                  <span>
+                    الكمية: <strong className="text-foreground tabular-nums">{item.quantity} {item.unit}</strong>
+                  </span>
+                </div>
+                {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Review Actions */}
-      {!["completed", "rejected"].includes(request.status) && (
+      {canApprove && !["approved", "completed", "rejected"].includes(request.status) && (
         <section className="space-y-3 rounded-xl border border-border/70 bg-muted/15 p-4">
           <h4 className="text-sm font-bold text-foreground">مراجعة الطلب والاعتماد وحجز السعة</h4>
-          {request.status === "submitted" && (
-            <Quantities
-              value={approved}
-              onChange={setApproved}
-              services={seasonalServiceIds.filter(service => (service !== "carpet" || men) &&
-                (request.requested[service] || request.specialRequest))}
-            />
-          )}
+          <Quantities
+            value={approved}
+            onChange={setApproved}
+            services={seasonalServiceIds.filter(service => (service !== "carpet" || men) &&
+              (request.requested[service] || request.specialRequest))}
+          />
           <MawasimField label="ملاحظة المراجعة أو سبب الاعتذار">
             <Textarea
               maxLength={2000}
@@ -1234,17 +1915,17 @@ function RequestDetails({
             />
           </MawasimField>
           <div className="flex flex-wrap gap-2">
-            {request.status === "submitted" && (
-              <Button
-                disabled={review.isPending}
-                onClick={() => review.mutate({ ...key, approved, note })}
-                className="gap-1.5 rounded-xl cursor-pointer"
-              >
-                <CheckCircle2 className="size-4" />
-                اعتماد الكميات
-              </Button>
-            )}
             <Button
+              type="button"
+              disabled={review.isPending}
+              onClick={openScheduleApproveModal}
+              className="gap-1.5 rounded-xl cursor-pointer"
+            >
+              <CheckCircle2 className="size-4" />
+              اعتماد الكميات
+            </Button>
+            <Button
+              type="button"
               variant="outline"
               disabled={!note.trim() || review.isPending}
               onClick={() => review.mutate({ ...key, approved: null, note })}
@@ -1256,6 +1937,78 @@ function RequestDetails({
           </div>
         </section>
       )}
+
+      {/* Modal جدولة موعد التنفيذ عند الضغط على اعتماد الكميات */}
+      <Dialog open={showScheduleModal} onOpenChange={setShowScheduleModal}>
+        <DialogContent dir="rtl" className="sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-4 sm:p-6">
+          <DialogHeader className="ps-8 text-right">
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
+              <Calendar className="size-4 text-primary" />
+              <span>1. جدولة موعد التنفيذ (مطلوبة قبل الاعتماد)</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              حدد تاريخ موعد التنفيذ والموظف المكلّف بالتنفيذ لاستكمال اعتماد طلب {request.mosqueName}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <MawasimField label="تاريخ موعد التنفيذ">
+              <Input
+                type="date"
+                required
+                value={scheduledFor}
+                onChange={event => setScheduledFor(event.target.value)}
+                className="h-10 rounded-xl bg-background tabular-nums"
+              />
+            </MawasimField>
+
+            <MawasimField label="المكلّف بالتنفيذ (اختياري)">
+              <Select
+                value={assignedTo ? String(assignedTo) : ""}
+                onValueChange={val => setAssignedTo(val === "none" || !val ? null : Number(val))}
+              >
+                <SelectTrigger aria-label="المكلّف بالتنفيذ" className="h-10 w-full rounded-xl bg-background">
+                  <SelectValue placeholder="اختر الموظف المكلّف بالتنفيذ" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">بدون تكليف محدد</SelectItem>
+                  {assigneeOptions.map(emp => (
+                    <SelectItem key={emp.id} value={String(emp.id)}>
+                      {emp.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </MawasimField>
+          </div>
+
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2 sm:justify-start [&>button]:w-full sm:[&>button]:w-auto">
+            <Button
+              type="button"
+              disabled={!scheduledFor || review.isPending}
+              onClick={() => review.mutate({
+                ...key,
+                approved,
+                note,
+                scheduledFor,
+                assignedTo,
+              })}
+              className="gap-1.5 rounded-xl cursor-pointer"
+            >
+              {review.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+              <span>تأكيد الجدولة واعتماد الطلب</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowScheduleModal(false)}
+              className="rounded-xl cursor-pointer"
+            >
+              إلغاء
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

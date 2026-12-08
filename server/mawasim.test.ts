@@ -9,16 +9,26 @@ import {
   summarizeSeasonalCapacity,
 } from "../shared/mawasim";
 
+const userRoleRef = { current: "super_admin" };
+
 vi.mock("./db", () => ({ getDb: async () => null }));
+vi.mock("./permissions", () => ({
+  checkPermission: async (_userId: number, _perm: string) => {
+    return ["super_admin", "system_admin"].includes(userRoleRef.current);
+  },
+}));
 
 const imam = { role: "service_requester", status: "active", requesterType: "imam" };
 const men = { lengthCm: 400, widthCm: 500 };
 const women = { lengthCm: 220, widthCm: 350 };
 const snapshot = { city: "المدينة", district: "الحي", address: "الشارع", worshippers: 20, men, women };
 
-const caller = (role: string, status = "active", deletedAt: Date | null = null) => mawasimRouter.createCaller({
-  user: { id: 1, role, status, deletedAt }, req: {}, res: {},
-} as TrpcContext);
+const caller = (role: string, status = "active", deletedAt: Date | null = null) => {
+  userRoleRef.current = role;
+  return mawasimRouter.createCaller({
+    user: { id: 1, role, status, deletedAt }, req: {}, res: {},
+  } as TrpcContext);
+};
 
 describe("Mawasim season rules", () => {
   it("converts funding into floor-rounded service capacity and respects a smaller physical limit", () => {
@@ -82,11 +92,13 @@ describe("Mawasim access and submission", () => {
     pledge: true as const,
   };
 
-  it.each(["system_admin", "projects_office", "project_manager", "field_team", "service_requester"])(
-    "hides Mawasim from %s and blocks direct access",
+  it.each(["projects_office", "project_manager", "field_team"])(
+    "hides Mawasim from non-admin role %s and blocks direct access by default",
     async role => {
       expect(getMenuGroupsFromPermissions(["*"], role).flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(false);
       expect(hasRouteAccess("/mawasim", role, ["*"], true)).toBe(false);
+      expect(hasRouteAccess("/mawasim/requests/10/12/print", role, ["*"], true)).toBe(false);
+      expect(hasRouteAccess("/mawasim/requests/10/12/print", role, ["mawasim.view_requests"], true)).toBe(true);
       expect(hasRouteAccess("/requests/seasonal", role, ["*"], true)).toBe(false);
       const api = caller(role);
       const results = await Promise.allSettled([
@@ -99,16 +111,59 @@ describe("Mawasim access and submission", () => {
     },
   );
 
+  it("blocks service_requester from admin Mawasim management routes and procedures", async () => {
+    expect(getMenuGroupsFromPermissions(["*"], "service_requester").flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(false);
+    expect(hasRouteAccess("/mawasim", "service_requester", ["*"], true)).toBe(false);
+    expect(hasRouteAccess("/requests/seasonal", "service_requester", ["*"], true)).toBe(false);
+    expect(hasRouteAccess("/requester/mawasim", "service_requester", [], false)).toBe(true);
+    const api = caller("service_requester");
+    const results = await Promise.allSettled([
+      api.staff(),
+      api.searchMosques(),
+      api.photos(request),
+      api.review({ ...request, approved: { water: 1 }, note: "" }),
+      api.submit({
+        ...submission,
+        onBehalf: { name: "Tester", phone: "0500000000", reason: "تقديم بالنيابة" },
+      }),
+    ]);
+    for (const result of results) {
+      expect(result).toMatchObject({ status: "rejected", reason: { code: "FORBIDDEN" } });
+    }
+  });
+
+  it.each(["super_admin", "system_admin"])(
+    "shows Mawasim for admin role %s when permissions granted and hides when revoked",
+    role => {
+      expect(getMenuGroupsFromPermissions(["mawasim.view"], role).flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(true);
+      expect(hasRouteAccess("/mawasim", role, ["mawasim.view"], false)).toBe(true);
+      expect(hasRouteAccess("/requests/seasonal/", role, ["mawasim.view"], false)).toBe(true);
+
+      expect(getMenuGroupsFromPermissions([], role).flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(false);
+      expect(hasRouteAccess("/mawasim", role, [], false)).toBe(false);
+      expect(hasRouteAccess("/requests/seasonal/", role, [], false)).toBe(false);
+    },
+  );
+
+  it("shows Mawasim and grants access to staff role once granted mawasim.view or mawasim.manage", () => {
+    expect(getMenuGroupsFromPermissions(["mawasim.view"], "projects_office").flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(true);
+    expect(hasRouteAccess("/mawasim", "projects_office", ["mawasim.view"], false)).toBe(true);
+    expect(hasRouteAccess("/requests/seasonal", "projects_office", ["mawasim.view"], false)).toBe(true);
+
+    expect(getMenuGroupsFromPermissions(["mawasim.manage"], "projects_office").flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(true);
+    expect(hasRouteAccess("/mawasim", "projects_office", ["mawasim.manage"], false)).toBe(true);
+  });
+
   it("accepts a water-only request without prayer hall data or applicant details", async () => {
-    expect(getMenuGroupsFromPermissions([], "super_admin").flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(true);
-    expect(hasRouteAccess("/mawasim", "super_admin", [], false)).toBe(true);
-    expect(hasRouteAccess("/requests/seasonal/", "super_admin", [], false)).toBe(true);
+    expect(getMenuGroupsFromPermissions(["mawasim.view"], "super_admin").flatMap(group => group.items).some(item => item.path === "/mawasim")).toBe(true);
+    expect(hasRouteAccess("/mawasim", "super_admin", ["mawasim.view"], false)).toBe(true);
+    expect(hasRouteAccess("/requests/seasonal/", "super_admin", ["mawasim.view"], false)).toBe(true);
     const api = caller("super_admin");
     await expect(api.submit(submission)).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     await expect(api.submit({ ...submission, pledge: false as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
-  it("requires men\u2019s prayer hall measurements and a photo for carpet cleaning", async () => {
+  it("requires men\u2019s prayer hall measurements for carpet cleaning without requiring photos", async () => {
     const api = caller("super_admin");
     const carpet = { ...submission, requested: { carpet: carpetArea(men) } };
     await expect(api.submit(carpet)).rejects.toMatchObject({
@@ -116,9 +171,6 @@ describe("Mawasim access and submission", () => {
     });
     const measured = { ...carpet, snapshot: { ...submission.snapshot, men } };
     await expect(api.submit(measured)).rejects.toMatchObject({
-      code: "BAD_REQUEST", message: "أرفق صورة مصلى الرجال لطلب غسيل الفرش.",
-    });
-    await expect(api.submit({ ...measured, menPhoto: "data:image/jpeg;base64,/9j/" })).rejects.toMatchObject({
       code: "INTERNAL_SERVER_ERROR",
     });
   });

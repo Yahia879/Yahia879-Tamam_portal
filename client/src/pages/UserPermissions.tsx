@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
+import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS, MAWASIM_SUB_PERMISSION_IDS } from "@shared/mawasimPermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, calendarPermissionOverrides } from "@shared/calendarPermissions";
@@ -149,6 +150,7 @@ import {
 
 
   Calendar,
+  Clock,
 
 
 
@@ -684,6 +686,7 @@ export default function UserPermissions() {
   const isChecked = (permissionId: string): boolean => {
     if (CALENDAR_PERMISSION_IDS.includes(permissionId) && permissionId !== "appointments.view_own" &&
         (overrides["appointments.view_own"] ?? rolePermissions?.includes("appointments.view_own"))) return false;
+    if (isMawasimSubPermission(permissionId) && !isChecked("mawasim.view") && !isChecked("mawasim.view_assigned")) return false;
     if (sectionPermissionPrerequisites(permissionId).some(required => !isChecked(required))) return false;
 
 
@@ -794,8 +797,20 @@ export default function UserPermissions() {
       return;
     }
     const requiredView = sectionPermissionPrerequisite(permId);
+    if (isMawasimSubPermission(permId) && !isChecked(permId) && !isChecked("mawasim.view") && !isChecked("mawasim.view_assigned")) {
+      toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+      return;
+    }
     if (requiredView && !isChecked(permId) && !isChecked(requiredView)) {
-      toast.warning(permId.startsWith("beneficiary_evaluations.") ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً" : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً");
+      toast.warning(
+        permId === "mawasim.approve_requests"
+          ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
+          : permId.startsWith("mawasim.")
+            ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"
+            : permId.startsWith("beneficiary_evaluations.")
+              ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً"
+              : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً"
+      );
       return;
     }
     if (!isChecked(permId) && confirmLinkedPermissions([permId], isChecked, permissions => {
@@ -814,6 +829,14 @@ export default function UserPermissions() {
 
 
 
+
+    // منع تفعيل أي صلاحية فرعية لمواسم إذا كانت صلاحيتا العرض معطلتين
+    if (isMawasimSubPermission(permId)) {
+      if (!isChecked("mawasim.view") && !isChecked("mawasim.view_assigned")) {
+        toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+        return;
+      }
+    }
 
     // منع تفعيل أي صلاحية فرعية للمساجد إذا كانت صلاحية العرض معطلة
 
@@ -2880,6 +2903,12 @@ export default function UserPermissions() {
 
 
         sectionPermissionDependents(permId).forEach(cascadeRevoke);
+        if (permId === "mawasim.view" || permId === "mawasim.view_assigned") {
+          const otherView = permId === "mawasim.view" ? "mawasim.view_assigned" : "mawasim.view";
+          if (!isChecked(otherView)) {
+            MAWASIM_SUB_PERMISSION_IDS.forEach(cascadeRevoke);
+          }
+        }
         if (permId === "mosques.view") cascadeRevoke("mosques.");
 
 
@@ -4028,7 +4057,8 @@ export default function UserPermissions() {
 
 
       permissionId,
-      granted: granted && sectionPermissionPrerequisites(permissionId).every(isChecked),
+      granted: granted && sectionPermissionPrerequisites(permissionId).every(isChecked) &&
+        (!isMawasimSubPermission(permissionId) || isChecked("mawasim.view") || isChecked("mawasim.view_assigned")),
 
 
 
@@ -4162,7 +4192,7 @@ export default function UserPermissions() {
 
       },
 
-
+      mawasim: Object.fromEntries(MAWASIM_PERMISSIONS.map(p => [p.action, p.nameAr])),
 
       mosques: {
 
@@ -4234,6 +4264,7 @@ export default function UserPermissions() {
 
 
         create_quick_request: "إنشاء طلب سريع",
+        create_seasonal_request: "إنشاء طلب لبرنامج مواسم",
 
 
 
@@ -5690,7 +5721,7 @@ export default function UserPermissions() {
 
 
 
-      title: "الرئيسية",
+      title: "لوحات المعلومات",
 
 
 
@@ -5763,7 +5794,7 @@ export default function UserPermissions() {
 
       modules: [
 
-
+        { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: MAWASIM_PERMISSIONS.map(p => p.action) },
 
         { id: "mosques", nameAr: "المساجد", icon: Building2, perms: MOSQUE_PERMISSIONS.map(p => p.action) },
 
@@ -5789,7 +5820,7 @@ export default function UserPermissions() {
 
 
 
-          perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request"]
+          perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request", "create_seasonal_request"]
 
 
 
@@ -7904,6 +7935,8 @@ export default function UserPermissions() {
 (perm.id.startsWith("board_leadership.bank_transfers_") && !isChecked("board_chairman")) ||
 
 
+
+                              (isMawasimSubPermission(perm.id) && !isChecked("mawasim.view") && !isChecked("mawasim.view_assigned")) ||
 
                               (perm.id.startsWith("mosques.") && perm.id !== "mosques.view" && !isChecked("mosques.view")) ||
 

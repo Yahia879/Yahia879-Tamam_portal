@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
+import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, toggleCalendarPermission } from "@shared/calendarPermissions";
@@ -42,6 +43,7 @@ import {
   FileBarChart,
   LayoutGrid,
   Zap,
+  Clock,
   Map,
   Calendar,
   ClipboardCheck,
@@ -76,7 +78,7 @@ import DashboardLayout from "../components/DashboardLayout";
 // مأخوذ من superAdminGroups في RolePermissions.tsx لتوحيد الواجهات بالكامل
 const superAdminGroups = [
   {
-    title: "الرئيسية",
+    title: "لوحات المعلومات",
     modules: [
       {
         id: "information_dashboard",
@@ -109,9 +111,10 @@ const superAdminGroups = [
   {
     title: "المساجد والطلبات",
     modules: [
+      { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: MAWASIM_PERMISSIONS.map(p => p.action) },
       { id: "mosques", nameAr: "المساجد", icon: Building2, perms: MOSQUE_PERMISSIONS.map(p => p.action) },
       { id: "mosque_map", nameAr: "خريطة المساجد", icon: Map, perms: ["view", "view_details"] },
-      { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request"] },
+      { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request", "create_seasonal_request"] },
       { id: "sedana_requests", nameAr: "طلبات سدانة", icon: Sparkles, perms: ["view", "desk_review", "manage"] },
       { id: "escalation", nameAr: "التصعيد الإداري", icon: AlertTriangle, perms: ["delayed_requests", "delayed_beneficiaries"] },
       { id: "pending_reports", nameAr: "تقارير الطلبات", icon: FileText, perms: REQUEST_REPORT_PERMISSIONS.map(p => p.action) },
@@ -510,6 +513,7 @@ const getDescriptiveLabel = (moduleId: string, action: string) => {
       final_reports_sign: "توقيع التقارير الختامية",
       progress_reports_sign: "توقيع تقارير الإنجاز",
     },
+    mawasim: Object.fromEntries(MAWASIM_PERMISSIONS.map(p => [p.action, p.nameAr])),
     mosques: {
       view: "عرض المساجد",
       create: "إضافة مسجد",
@@ -531,7 +535,8 @@ const getDescriptiveLabel = (moduleId: string, action: string) => {
       manage_as_field_team: "ادارة الطلبات كفريق ميداني",
       manage_as_quick_response: "ادارة الطلبات كفريق استجابة سريعة",
       upload_final_report: "رفع التقرير الختامي",
-      create_quick_request: "إنشاء طلب سريع"
+      create_quick_request: "إنشاء طلب سريع",
+      create_seasonal_request: "إنشاء طلب لبرنامج مواسم",
     },
     escalation: {
       delayed_requests: "الطلبات المتأخرة",
@@ -1033,7 +1038,7 @@ export default function RoleEdit() {
     }
 
     let finalPerms = custodyPermissionSelection(quotationPermissionSelection(contractPermissionSelection(sectionPermissionSelection(selectedPerms))))
-      .filter(p => !["mosques", "mosque_map", "mosques_map", "escalation.view", "escalation"].includes(p));
+      .filter(p => !["mosques", "mosque_map", "mosques_map", "escalation.view", "escalation", "mawasim"].includes(p));
 
     if (finalPerms.length === 0) {
       toast.error("يرجى تحديد صلاحية واحدة على الأقل");
@@ -1067,8 +1072,20 @@ export default function RoleEdit() {
       return;
     }
     const requiredView = sectionPermissionPrerequisite(permId);
+    if (isMawasimSubPermission(permId) && !selectedPerms.includes(permId) && !hasMawasimSeasonViewPermission(selectedPerms)) {
+      toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+      return;
+    }
     if (requiredView && !selectedPerms.includes(permId) && !selectedPerms.includes(requiredView)) {
-      toast.warning(permId.startsWith("beneficiary_evaluations.") ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً" : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً");
+      toast.warning(
+        permId === "mawasim.approve_requests"
+          ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
+          : permId.startsWith("mawasim.")
+            ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"
+            : permId.startsWith("beneficiary_evaluations.")
+              ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً"
+              : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً"
+      );
       return;
     }
     if (!selectedPerms.includes(permId) && confirmLinkedPermissions([permId], id => selectedPerms.includes(id), permissions => {
@@ -1091,6 +1108,14 @@ export default function RoleEdit() {
       });
       setShowDisbursementModal(true);
       return;
+    }
+
+    // منع تفعيل أي صلاحية فرعية لمواسم إذا كانت صلاحيتا العرض معطلتين
+    if (isMawasimSubPermission(permId)) {
+      if (!hasMawasimSeasonViewPermission(selectedPerms)) {
+        toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+        return;
+      }
     }
 
     // منع تفعيل أي صلاحية فرعية للمساجد إذا كانت صلاحية العرض معطلة
@@ -1426,6 +1451,9 @@ export default function RoleEdit() {
         let next = prev.filter(id => id !== permId);
         const dependents = sectionPermissionDependents(permId);
         next = next.filter(id => !dependents.includes(id));
+        if ((permId === "mawasim.view" || permId === "mawasim.view_assigned") && !hasMawasimSeasonViewPermission(next)) {
+          next = next.filter(id => !isMawasimSubPermission(id));
+        }
         if (permId === "mosques.view") {
           next = next.filter(id => !id.startsWith("mosques."));
         }
@@ -2027,6 +2055,7 @@ export default function RoleEdit() {
                               (perm.id === "board_leadership.remind" && !selectedPerms.includes("board_chairman")) ||
                               (perm.id === "board_leadership.bank_transfers" && !selectedPerms.includes("board_chairman")) ||
                               (perm.id.startsWith("board_leadership.bank_transfers_") && !selectedPerms.includes("board_chairman")) ||
+                              (isMawasimSubPermission(perm.id) && !hasMawasimSeasonViewPermission(selectedPerms)) ||
                               (perm.id.startsWith("mosques.") && perm.id !== "mosques.view" && !selectedPerms.includes("mosques.view")) ||
                               (perm.id.startsWith("mosque_map.") && perm.id !== "mosque_map.view" && !selectedPerms.includes("mosque_map.view")) ||
                               (perm.id.startsWith("suppliers.") && perm.id !== "suppliers.view" && !selectedPerms.includes("suppliers.view")) ||

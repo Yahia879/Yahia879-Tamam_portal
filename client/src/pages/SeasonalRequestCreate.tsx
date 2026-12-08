@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { useAnyPermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
 import MawasimRequestForm, { type MawasimMosque } from "@/components/MawasimRequestForm";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
-import { canManageMawasim } from "@shared/mawasim";
+import { formatSeasonalRequesterType, MAWASIM_PERMISSION_IDS } from "@shared/mawasim";
 import {
   AlertCircle,
   ArrowRight,
@@ -20,15 +20,58 @@ import {
   Check,
   ChevronsUpDown,
   Loader2,
+  Mail,
   MapPin,
   MoonStar,
+  Phone,
+  User,
   Users,
 } from "lucide-react";
 
+export function LinkedRequesterSummary({
+  linkedRequester,
+}: {
+  linkedRequester: MawasimMosque["linkedRequester"];
+}) {
+  if (!linkedRequester) return null;
+  const typeLabel = formatSeasonalRequesterType(linkedRequester.requesterType);
+
+  return (
+    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3 text-xs space-y-1.5 dark:border-emerald-900/50 dark:bg-emerald-950/25">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900 dark:text-emerald-200">
+          <User className="size-4 text-emerald-700 dark:text-emerald-400" />
+          بيانات المستفيد المرتبط بالمسجد
+        </span>
+        {typeLabel && (
+          <Badge variant="outline" className="border-emerald-300 bg-background/80 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:text-emerald-300">
+            {typeLabel}
+          </Badge>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-foreground">
+        <span className="font-semibold break-words">{linkedRequester.name}</span>
+        {linkedRequester.phone && (
+          <span className="inline-flex items-center gap-1 text-muted-foreground" dir="ltr">
+            <Phone className="size-3.5 shrink-0 text-emerald-700/80 dark:text-emerald-400" />
+            {linkedRequester.phone}
+          </span>
+        )}
+        {linkedRequester.email && (
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-muted-foreground break-all" dir="ltr">
+            <Mail className="size-3.5 shrink-0 text-emerald-700/80 dark:text-emerald-400" />
+            <span className="break-all">{linkedRequester.email}</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function SeasonalRequestCreate() {
-  const { user } = useAuth();
   const [, navigate] = useLocation();
-  const canCreate = canManageMawasim(user?.role);
+  const canAccessMawasim = useAnyPermission(MAWASIM_PERMISSION_IDS);
+  const canCreate = useAnyPermission(["requests.create_seasonal_request", ...MAWASIM_PERMISSION_IDS]);
 
   const [seasonId, setSeasonId] = useState<number>();
   const [mosqueOpen, setMosqueOpen] = useState(false);
@@ -71,7 +114,7 @@ export default function SeasonalRequestCreate() {
           <Card className="border-destructive/30 bg-destructive/5">
             <CardContent className="flex items-center gap-3 p-6 text-destructive">
               <AlertCircle className="size-5 shrink-0" />
-              <p className="text-sm font-medium">ليس لديك صلاحية إنشاء طلب موسمي.</p>
+              <p className="text-sm font-medium">ليس لديك صلاحية الوصول إلى برنامج مواسم.</p>
             </CardContent>
           </Card>
         </div>
@@ -81,7 +124,7 @@ export default function SeasonalRequestCreate() {
 
   return (
     <DashboardLayout tabletNavigation>
-      <div dir="rtl" className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
+      <div dir="rtl" className="mx-auto min-w-0 max-w-5xl max-w-full overflow-x-hidden space-y-6 p-3 sm:p-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -99,7 +142,7 @@ export default function SeasonalRequestCreate() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-xl font-extrabold text-foreground sm:text-2xl">
-                  طلب موسمي
+                  برنامج مواسم
                 </h1>
                 <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
                   <MoonStar className="ml-1 size-3" />
@@ -111,13 +154,6 @@ export default function SeasonalRequestCreate() {
               </p>
             </div>
           </div>
-
-          <Link href="/mawasim">
-            <Button variant="outline" className="h-9 gap-2 rounded-xl text-xs font-semibold cursor-pointer">
-              <CalendarDays className="size-4 text-primary" />
-              إدارة مواسم
-            </Button>
-          </Link>
         </div>
 
         {/* Loading State */}
@@ -149,14 +185,16 @@ export default function SeasonalRequestCreate() {
               </div>
               <h2 className="text-base font-bold text-foreground">لا يوجد موسم مفتوح للتسجيل حالياً</h2>
               <p className="mt-1 max-w-md text-xs text-muted-foreground sm:text-sm">
-                يجب إنشاء موسم وتفعيل خيار «فتح التسجيل» من صفحة إدارة مواسم قبل تقديم طلب موسمي.
+                يجب إنشاء موسم وتفعيل خيار «فتح التسجيل» من صفحة إدارة مواسم قبل التقديم عبر برنامج مواسم.
               </p>
-              <Link href="/mawasim" className="mt-4">
-                <Button className="gap-2 rounded-xl cursor-pointer">
-                  <MoonStar className="size-4" />
-                  الانتقال إلى إعدادات مواسم
-                </Button>
-              </Link>
+              {canAccessMawasim && (
+                <Link href="/mawasim" className="mt-4">
+                  <Button className="gap-2 rounded-xl cursor-pointer">
+                    <MoonStar className="size-4" />
+                    الانتقال إلى إعدادات مواسم
+                  </Button>
+                </Link>
+              )}
             </CardContent>
           </Card>
         )}
@@ -165,8 +203,8 @@ export default function SeasonalRequestCreate() {
         {!staffQuery.isLoading && activeSeason && (
           <>
             <Card className="border-border/60 shadow-xs">
-              <CardHeader className="border-b border-border/50 bg-muted/20 px-5 py-4">
-                <div className="flex items-center gap-3">
+              <CardHeader className="border-b border-border/50 bg-muted/20 px-4 py-4 sm:px-5">
+                <div className="flex min-w-0 items-center gap-3">
                   <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
                     <Building2 className="size-5" />
                   </div>
@@ -178,9 +216,9 @@ export default function SeasonalRequestCreate() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="grid gap-4 p-5 sm:grid-cols-2">
+              <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
                 {/* Season Dropdown */}
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <label className="block text-sm font-medium text-foreground">الموسم</label>
                   <Select
                     value={String(activeSeason.id)}
@@ -189,7 +227,7 @@ export default function SeasonalRequestCreate() {
                       setSelectedMosqueId(undefined);
                     }}
                   >
-                    <SelectTrigger className="h-10 w-full rounded-xl bg-background font-semibold">
+                    <SelectTrigger className="h-10 w-full min-w-0 rounded-xl bg-background font-semibold [&>span]:truncate">
                       <SelectValue placeholder="اختر الموسم" />
                     </SelectTrigger>
                     <SelectContent>
@@ -203,7 +241,7 @@ export default function SeasonalRequestCreate() {
                 </div>
 
                 {/* Searchable Mosque Dropdown */}
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <label className="block text-sm font-medium text-foreground">
                     المسجد المعتمد ({mosques.length.toLocaleString("ar-SA")})
                   </label>
@@ -216,7 +254,7 @@ export default function SeasonalRequestCreate() {
                         aria-expanded={mosqueOpen}
                         aria-required="true"
                         aria-describedby={selectedMosque ? undefined : mosqueHintId}
-                        className="h-10 w-full justify-between rounded-xl bg-background px-3 font-normal cursor-pointer"
+                        className="h-10 w-full min-w-0 justify-between rounded-xl bg-background px-3 font-normal cursor-pointer"
                       >
                         <span className="truncate">
                           {selectedMosque
@@ -226,7 +264,7 @@ export default function SeasonalRequestCreate() {
                         <ChevronsUpDown className="mr-2 size-4 shrink-0 opacity-50" />
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start" dir="rtl">
+                    <PopoverContent className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] p-0" align="start" dir="rtl">
                       <Command>
                         <CommandInput placeholder="ابحث باسم المسجد أو المدينة أو الحي..." className="h-10" />
                         <CommandList className="max-h-72">
@@ -267,21 +305,34 @@ export default function SeasonalRequestCreate() {
 
                 {/* Selected Mosque Preview Strip */}
                 {selectedMosque && (
-                  <div className="sm:col-span-2 flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-foreground">
-                      <Building2 className="size-4 text-primary" />
-                      {selectedMosque.name}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-muted-foreground">
-                      <MapPin className="size-3.5 text-primary/80" />
-                      {selectedMosque.city}
-                      {selectedMosque.district ? ` · ${selectedMosque.district}` : ""}
-                    </span>
-                    {selectedMosque.capacity ? (
-                      <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        <Users className="size-3.5 text-primary/80" />
-                        السعة: {selectedMosque.capacity.toLocaleString("ar-SA")} مصلٍ
+                  <div className="sm:col-span-2 space-y-2">
+                    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-foreground">
+                        <Building2 className="size-4 text-primary" />
+                        {selectedMosque.name}
                       </span>
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <MapPin className="size-3.5 text-primary/80" />
+                        {selectedMosque.city}
+                        {selectedMosque.district ? ` · ${selectedMosque.district}` : ""}
+                      </span>
+                      {selectedMosque.capacity ? (
+                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          <Users className="size-3.5 text-primary/80" />
+                          السعة: {selectedMosque.capacity.toLocaleString("ar-SA")} مصلٍ
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {selectedMosque.linkedRequester ? (
+                      <LinkedRequesterSummary linkedRequester={selectedMosque.linkedRequester} />
+                    ) : selectedMosque.linkedRequester === null ? (
+                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                        <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>
+                          لا يوجد حساب طالب خدمة نشط مرتبط بهذا المسجد حاليًا؛ سيتم حفظ الطلب وربطه برقم المسجد مع الاحتفاظ ببيانات المُدخل للمراجعة.
+                        </span>
+                      </div>
                     ) : null}
                   </div>
                 )}
@@ -295,7 +346,8 @@ export default function SeasonalRequestCreate() {
                 season={activeSeason}
                 mosque={selectedMosque}
                 capacity={data.capacity}
-                onSubmitted={() => navigate("/mawasim")}
+                allowExtraServices
+                onSubmitted={() => navigate("/requests")}
               />
             )}
           </>

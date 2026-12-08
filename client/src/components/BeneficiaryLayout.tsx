@@ -39,7 +39,7 @@ import RequesterPendingOutboundModal from "@/components/sedana/RequesterPendingO
 
 interface BeneficiaryLayoutProps {
   children: React.ReactNode;
-  activeTab?: "dashboard" | "requests" | "mosques" | "evaluations" | "new-request" | "sedana" | "support";
+  activeTab?: "dashboard" | "requests" | "mosques" | "evaluations" | "mawasim" | "new-request" | "sedana" | "support";
   title?: string;
   subtitle?: string;
   headerActions?: React.ReactNode;
@@ -219,7 +219,6 @@ export default function BeneficiaryLayout({
                     </Link>
                   );
                 }
-
 
                 if (item.isPrimary) {
                   return (

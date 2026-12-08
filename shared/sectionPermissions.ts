@@ -4,6 +4,7 @@ import { calendarPermissionSelection, RETIRED_CALENDAR_PERMISSIONS } from "./cal
 import { linkedPermissionPrerequisites, LINKED_PERMISSION_TARGETS } from "./linkedPermissionDependencies";
 import { progressInvoicePermissionSelection, PROGRESS_INVOICE_PERMISSION_IDS } from "./progressInvoicePermissions";
 import { progressReportPermissionSelection, PROGRESS_REPORT_PERMISSION_IDS } from "./progressReportPermissions";
+import { hasMawasimSeasonViewPermission, isMawasimSubPermission } from "./mawasimPermissions";
 import { projectPermissionSelection, PROJECT_PERMISSION_IDS } from "./projectPermissions";
 import { LEGACY_RUNTIME_LOG_PERMISSION_ID } from "./runtimeLogPermission";
 
@@ -11,7 +12,14 @@ export const RETIRED_SECTION_PERMISSIONS = [LEGACY_RUNTIME_LOG_PERMISSION_ID, "f
 export function sectionPermissionSelection(permissions: string[]) {
   const normalized = projectPermissionSelection(progressReportPermissionSelection(progressInvoicePermissionSelection(permissions)));
   const selected = requestReportPermissionSelection(beneficiaryPermissionSelection(calendarPermissionSelection(normalized)))
-    .filter(p => !RETIRED_SECTION_PERMISSIONS.includes(p) && p !== "requests" && p !== "sedana_requests" && sectionPermissionPrerequisites(p).every(required => normalized.includes(required)));
+    .filter(p =>
+      !RETIRED_SECTION_PERMISSIONS.includes(p) &&
+      p !== "requests" &&
+      p !== "sedana_requests" &&
+      p !== "mawasim" &&
+      (!isMawasimSubPermission(p) || hasMawasimSeasonViewPermission(normalized)) &&
+      sectionPermissionPrerequisites(p).every(required => normalized.includes(required)),
+    );
   return selected.filter(p => p !== "escalation" || selected.includes("escalation.delayed_requests") || selected.includes("escalation.delayed_beneficiaries"));
 }
 export function sectionPermissionPrerequisite(permission: string): string | null {
@@ -19,6 +27,7 @@ export function sectionPermissionPrerequisite(permission: string): string | null
   if (permission !== "projects.view" && PROJECT_PERMISSION_IDS.includes(permission)) return "projects.view";
   if (permission !== "progress_reports.view" && PROGRESS_REPORT_PERMISSION_IDS.includes(permission)) return "progress_reports.view";
   if (permission.startsWith("progress_invoices.") && permission !== "progress_invoices.view") return "progress_invoices.view";
+  if (permission === "mawasim.approve_requests") return "mawasim.view_requests";
   return BENEFICIARY_LOG_ACTIONS.includes(permission) ? "beneficiary_evaluations.evaluations_log" : requestReportInterventionPrerequisite(permission);
 }
 export function sectionPermissionDependents(permission: string): string[] {
@@ -28,6 +37,7 @@ export function sectionPermissionDependents(permission: string): string[] {
     ...(permission === "projects.financials" ? ["projects.edit_support_and_fees", "projects.add_receipt_voucher"] : []),
     ...(permission === "progress_reports.view" ? PROGRESS_REPORT_PERMISSION_IDS.filter(id => id !== permission) : []),
     ...(permission === "progress_invoices.view" ? PROGRESS_INVOICE_PERMISSION_IDS.filter(id => id !== permission) : []),
+    ...(permission === "mawasim.view_requests" ? ["mawasim.approve_requests"] : []),
     ...(permission === "beneficiary_evaluations.evaluations_log" ? BENEFICIARY_LOG_ACTIONS : report ? [report] : []),
     ...LINKED_PERMISSION_TARGETS.filter(target => linkedPermissionPrerequisites(target).includes(permission)),
   ];

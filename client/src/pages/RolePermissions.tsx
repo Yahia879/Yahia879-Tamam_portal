@@ -1,6 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS, isRuntimeLogPermission } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
+import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
 import { CALENDAR_PERMISSIONS, CALENDAR_PERMISSION_IDS, toggleCalendarPermission } from "@shared/calendarPermissions";
@@ -41,6 +42,7 @@ import {
   FileBarChart,
   LayoutGrid,
   Zap,
+  Clock,
   Map,
   Calendar,
   ClipboardCheck,
@@ -162,8 +164,20 @@ export default function RolePermissions() {
       return;
     }
     const requiredView = sectionPermissionPrerequisite(permId);
+    if (isMawasimSubPermission(permId) && !selectedPerms.includes(permId) && !hasMawasimSeasonViewPermission(selectedPerms)) {
+      toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+      return;
+    }
     if (requiredView && !selectedPerms.includes(permId) && !selectedPerms.includes(requiredView)) {
-      toast.warning(permId.startsWith("beneficiary_evaluations.") ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً" : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً");
+      toast.warning(
+        permId === "mawasim.approve_requests"
+          ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
+          : permId.startsWith("mawasim.")
+            ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"
+            : permId.startsWith("beneficiary_evaluations.")
+              ? "يجب تفعيل صلاحية سجل استبيانات التقييم أولاً"
+              : "يجب تفعيل صلاحية عرض هذا النوع من التقارير أولاً"
+      );
       return;
     }
     if (!selectedPerms.includes(permId) && confirmLinkedPermissions([permId], id => selectedPerms.includes(id), permissions => {
@@ -187,6 +201,14 @@ export default function RolePermissions() {
       setShowDisbursementModal(true);
       return;
     }
+    // منع تفعيل أي صلاحية فرعية لمواسم إذا كانت صلاحيتا العرض معطلتين
+    if (isMawasimSubPermission(permId)) {
+      if (!hasMawasimSeasonViewPermission(selectedPerms)) {
+        toast.warning("يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً");
+        return;
+      }
+    }
+
     // منع تفعيل أي صلاحية فرعية للمساجد إذا كانت صلاحية العرض معطلة
     if (permId.startsWith("mosques.") && permId !== "mosques.view") {
       if (!selectedPerms.includes("mosques.view")) {
@@ -519,6 +541,9 @@ export default function RolePermissions() {
         let next = prev.filter(id => id !== permId);
         const dependents = sectionPermissionDependents(permId);
         next = next.filter(id => !dependents.includes(id));
+        if ((permId === "mawasim.view" || permId === "mawasim.view_assigned") && !hasMawasimSeasonViewPermission(next)) {
+          next = next.filter(id => !isMawasimSubPermission(id));
+        }
         // عند إلغاء تفعيل صلاحية 'عرض المساجد'، نقوم تلقائياً بإلغاء تفعيل كافة صلاحيات المساجد الأخرى
         if (permId === "mosques.view") {
           next = next.filter(id => !id.startsWith("mosques."));
@@ -1503,9 +1528,10 @@ export default function RolePermissions() {
     {
       title: "المساجد والطلبات",
       modules: [
+        { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: MAWASIM_PERMISSIONS.map(p => p.action) },
         { id: "mosques", nameAr: "المساجد", icon: Building2, perms: MOSQUE_PERMISSIONS.map(p => p.action) },
         { id: "mosque_map", nameAr: "خريطة المساجد", icon: Map, perms: ["view", "view_details"] },
-        { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "requests.manage_as_quick_response", "upload_final_report", "create_quick_request"] },
+        { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "requests.manage_as_quick_response", "upload_final_report", "create_quick_request", "create_seasonal_request"] },
         { id: "sedana_requests", nameAr: "طلبات سدانة", icon: Sparkles, perms: ["view", "desk_review", "manage"] },
         { id: "escalation", nameAr: "التصعيد الإداري", icon: AlertTriangle, perms: ["delayed_requests", "delayed_beneficiaries"] },
         { id: "appointments", nameAr: "تقويم المواعيد", icon: Calendar, perms: CALENDAR_PERMISSIONS.map(p => p.action) },
@@ -1705,7 +1731,7 @@ export default function RolePermissions() {
   // هيكل الصلاحيات الكامل لـ المدير العام (Categorized)
   const superAdminGroups = [
     {
-      title: "الرئيسية",
+      title: "لوحات المعلومات",
       modules: [
         {
           id: "information_dashboard",
@@ -1738,9 +1764,10 @@ export default function RolePermissions() {
     {
       title: "المساجد والطلبات",
       modules: [
+        { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: MAWASIM_PERMISSIONS.map(p => p.action) },
         { id: "mosques", nameAr: "المساجد", icon: Building2, perms: MOSQUE_PERMISSIONS.map(p => p.action) },
         { id: "mosque_map", nameAr: "خريطة المساجد", icon: Map, perms: ["view", "view_details"] },
-        { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request"] },
+        { id: "requests", nameAr: "الطلبات", icon: Zap, perms: ["view", "create", "view_details", "add_review_note", "transfer_to_beneficiary", "manage_as_field_team", "manage_as_quick_response", "upload_final_report", "create_quick_request", "create_seasonal_request"] },
         { id: "sedana_requests", nameAr: "طلبات سدانة", icon: Sparkles, perms: ["view", "desk_review", "manage"] },
         { id: "escalation", nameAr: "التصعيد الإداري", icon: AlertTriangle, perms: ["delayed_requests", "delayed_beneficiaries"] },
         { id: "pending_reports", nameAr: "تقارير الطلبات", icon: FileText, perms: REQUEST_REPORT_PERMISSIONS.map(p => p.action) },
@@ -2203,6 +2230,7 @@ export default function RolePermissions() {
         final_reports_sign: "توقيع التقارير الختامية",
         progress_reports_sign: "توقيع تقارير الإنجاز",
       },
+      mawasim: Object.fromEntries(MAWASIM_PERMISSIONS.map(p => [p.action, p.nameAr])),
       mosques: {
         view: "عرض المساجد",
         create: "إضافة مسجد",
@@ -2225,6 +2253,7 @@ export default function RolePermissions() {
         manage_as_quick_response: "ادارة الطلبات كفريق استجابة سريعة",
         upload_final_report: "رفع التقرير الختامي",
         create_quick_request: "إنشاء طلب سريع",
+        create_seasonal_request: "إنشاء طلب لبرنامج مواسم",
       },
       escalation: {
         delayed_requests: "الطلبات المتأخرة",
@@ -2579,6 +2608,7 @@ export default function RolePermissions() {
     {
       title: "المساجد والطلبات",
       subsections: [
+        { id: "mawasim", nameAr: "مواسم" },
         { id: "mosques", nameAr: "المساجد" },
         { id: "mosques_map", nameAr: "خريطة المساجد" },
         { id: "requests", nameAr: "الطلبات" },
@@ -2700,7 +2730,7 @@ export default function RolePermissions() {
   const isPermissionGranted = (permId: string) => {
     if (isRuntimeLogPermission(permId)) return selectedPerms.includes(permId);
     if (permId.startsWith("projects.") || permId.startsWith("progress_reports.") || permId.startsWith("progress_invoices.") || permId.startsWith("board_analytics.") || permId.startsWith("information_dashboard.")) return validSelectedPerms.includes(permId);
-    if (permId.startsWith("mosques.")) return validSelectedPerms.includes(permId);
+    if (permId.startsWith("mawasim.") || permId.startsWith("mosques.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("requester_") || permId.startsWith("escalation.") || permId.startsWith("requests.") || permId.startsWith("sedana_requests.") || permId.startsWith("pending_reports.") || permId.startsWith("beneficiary_evaluations.") || permId.startsWith("appointments.")) return validSelectedPerms.includes(permId);
     const isInventory =
       permId.startsWith("sedana_quotations") ||
@@ -2828,7 +2858,7 @@ export default function RolePermissions() {
                       // إظهار خيار "مواعيد الخاصة بي" فقط عند تخصيص الفريق الميداني
                       return true;
                     });
-                    const activePerms = isSuperAdmin && module.id !== RUNTIME_LOG_MODULE.id && !module.id.startsWith("requester_") && !["projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
+                    const activePerms = isSuperAdmin && module.id !== RUNTIME_LOG_MODULE.id && !module.id.startsWith("requester_") && !["mawasim", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
                       ? modulePerms.filter((p: any) => {
                         const isInventory =
                           p.id.startsWith("sedana_quotations") ||
@@ -2862,7 +2892,7 @@ export default function RolePermissions() {
                               <CardTitle className="text-lg sm:text-xl font-bold truncate">{module.nameAr}</CardTitle>
                             </div>
                             <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto mt-1 sm:mt-0">
-                              {modulePerms.length > 0 && (!isSuperAdmin || module.id === RUNTIME_LOG_MODULE.id || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
+                              {modulePerms.length > 0 && (!isSuperAdmin || module.id === RUNTIME_LOG_MODULE.id || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["mawasim", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
                                 <Button
                                   variant="ghost"
                                   size="sm"
@@ -2898,6 +2928,7 @@ export default function RolePermissions() {
                                   (perm.id === "board_leadership.remind" && !selectedPerms.includes("board_chairman")) ||
                                   (perm.id === "board_leadership.bank_transfers" && !selectedPerms.includes("board_chairman")) ||
                                   (perm.id.startsWith("board_leadership.bank_transfers_") && !selectedPerms.includes("board_chairman")) ||
+                                (isMawasimSubPermission(perm.id) && !hasMawasimSeasonViewPermission(selectedPerms)) ||
                                 (perm.id.startsWith("mosques.") && perm.id !== "mosques.view" && !selectedPerms.includes("mosques.view")) ||
                                 (perm.id.startsWith("mosque_map.") && perm.id !== "mosque_map.view" && !selectedPerms.includes("mosque_map.view")) ||
                                 (perm.id.startsWith("suppliers.") && perm.id !== "suppliers.view" && !selectedPerms.includes("suppliers.view")) ||

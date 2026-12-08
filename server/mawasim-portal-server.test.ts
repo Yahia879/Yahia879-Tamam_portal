@@ -1,0 +1,1108 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mosques, users } from "../drizzle/schema";
+import { defaultSeasonalSettings } from "../shared/mawasim";
+import type { TrpcContext } from "./_core/context";
+import { mawasimRouter } from "./routers/mawasim";
+
+const state = vi.hoisted(() => ({
+  seasons: [] as any[],
+  allRequests: [] as any[],
+  requesterActiveRequests: [] as any[],
+  mawasimExceptions: [] as any[],
+  grants: [] as any[],
+  eligibleMosques: [] as any[],
+  previousSnapshots: [] as any[],
+  usageRows: [] as any[],
+  submitMosque: null as any,
+  submitGrants: [] as any[],
+  candidateUsers: [] as any[],
+  lockedRequestRow: null as any,
+  allowAdmin: false,
+  grantedPermissions: null as string[] | null,
+  insertedValues: [] as any[],
+  insertedExceptions: [] as any[],
+  updatedMosques: [] as any[],
+  updatedExceptions: [] as any[],
+}));
+
+function makeSelectChain(table: any, columns: any) {
+  let hasJoin = false;
+  let isForUpdate = false;
+  const resolveRows = () => {
+    if (table === mawasimSeasons) return state.seasons;
+    if (table === mawasimGrants) return isForUpdate ? state.submitGrants : state.grants;
+    if (table === mosques) return isForUpdate ? (state.submitMosque ? [state.submitMosque] : []) : state.eligibleMosques;
+    if (table === users) return state.candidateUsers;
+    if (table === mawasimExceptions) return state.mawasimExceptions;
+    if (table === mawasimRequests) {
+      if (hasJoin) return state.allRequests;
+      if (columns && "menPhoto" in columns) return state.previousSnapshots;
+      if (columns && "createdAt" in columns) return state.requesterActiveRequests;
+      return state.usageRows;
+    }
+    return [];
+  };
+  const chain: any = {
+    innerJoin: () => {
+      hasJoin = true;
+      return chain;
+    },
+    leftJoin: () => {
+      hasJoin = true;
+      return chain;
+    },
+    where: () => chain,
+    orderBy: () => chain,
+    limit: () => chain,
+    for: () => {
+      isForUpdate = true;
+      return chain;
+    },
+    then: (resolve: any, reject?: any) => Promise.resolve(resolveRows()).then(resolve, reject),
+  };
+  return chain;
+}
+
+function makeDb(inTx = false) {
+  return {
+    select: (columns?: any) => ({
+      from: (table: any) => {
+        const chain = makeSelectChain(table, columns);
+        if (inTx) {
+          const origWhere = chain.where;
+          chain.where = () => {
+            const c = origWhere();
+            c.for = () => {
+              return chain;
+            };
+            // Mark submit lookup vs portal lookup inside tx
+            return {
+              ...c,
+              for: () =>
+                Promise.resolve(
+                  table === mawasimSeasons
+                    ? (state.seasons[0] ? [state.seasons[0]] : [])
+                    : table === mawasimRequests && state.lockedRequestRow
+                      ? [state.lockedRequestRow]
+                      : [],
+                ),
+              then: (resolve: any, reject?: any) => {
+                if (table === mosques) {
+                  return Promise.resolve(state.submitMosque ? [state.submitMosque] : []).then(resolve, reject);
+                }
+                if (table === mawasimGrants) {
+                  return Promise.resolve(state.submitGrants).then(resolve, reject);
+                }
+                return c.then(resolve, reject);
+              },
+            };
+          };
+        }
+        return chain;
+      },
+    }),
+    insert: (table?: any) => ({
+      values: (vals: any) => {
+        if (table === mawasimExceptions) {
+          state.insertedExceptions.push(vals);
+        } else {
+          state.insertedValues.push(vals);
+        }
+        return {
+          $returningId: async () => [{ id: 700 }],
+        };
+      },
+    }),
+    update: (table: any) => ({
+      set: (vals: any) => ({
+        where: () => {
+          if (table === mawasimExceptions) {
+            state.updatedExceptions.push(vals);
+          } else {
+            state.updatedMosques.push({ table, vals });
+          }
+          return Promise.resolve();
+        },
+      }),
+    }),
+    transaction: async (fn: (tx: any) => Promise<any>) => fn(makeDb(true)),
+  };
+}
+
+vi.mock("./db", () => ({
+  getDb: async () => makeDb(false),
+}));
+
+vi.mock("./permissions", () => ({
+  checkPermission: async (_userId: number, perm: string) =>
+    state.grantedPermissions ? state.grantedPermissions.includes(perm) : state.allowAdmin,
+}));
+
+const notifMocks = vi.hoisted(() => ({
+  createNotification: vi.fn(async () => undefined),
+  sendEmailNotification: vi.fn(async () => undefined),
+}));
+
+vi.mock("./routers/notifications", () => notifMocks);
+
+function buildSettings() {
+  const settings = defaultSeasonalSettings();
+  return {
+    ...settings,
+    services: {
+      ...settings.services,
+      carpet: { enabled: true, budgetHalalas: 500_000, unitPriceHalalas: 500, perMosqueLimit: 20_000, capacity: 100_000 },
+      water: { enabled: true, budgetHalalas: 500_000, unitPriceHalalas: 1000, perMosqueLimit: 100, capacity: 500 },
+    },
+  };
+}
+
+function callerFor(overrides: Partial<NonNullable<TrpcContext["user"]>>) {
+  return mawasimRouter.createCaller({
+    user: {
+      id: 42,
+      name: "الشيخ أحمد",
+      email: "imam@mosque.sa",
+      phone: "0551234567",
+      role: "service_requester",
+      status: "active",
+      requesterType: "imam",
+      deletedAt: null,
+      ...overrides,
+    },
+    req: {},
+    res: {},
+  } as TrpcContext);
+}
+
+const baseSubmission = {
+  seasonId: 10,
+  mosqueId: 201,
+  snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+  requested: { water: 15 },
+  pledge: true as const,
+};
+
+describe("Mawasim requester portal & submit server enforcement", () => {
+  beforeEach(() => {
+    const season = { id: 10, hijriYear: 1448, title: "رمضان 1448", isOpen: true, settings: buildSettings() };
+    state.seasons = [season];
+    state.allRequests = [
+      {
+        id: 1,
+        seasonId: 10,
+        mosqueId: 201,
+        mosqueName: "مسجد النور",
+        requested: { water: 10 },
+        approved: null,
+        status: "submitted",
+        reviewNote: null,
+        createdAt: new Date("2026-03-01T00:00:00Z"),
+        seasonTitle: "رمضان 1448",
+        hijriYear: 1448,
+      },
+    ];
+    state.grants = [];
+    state.eligibleMosques = [
+      { id: 201, name: "مسجد النور", city: "المدينة", district: "العوالي", address: "الشارع العام" },
+    ];
+    state.previousSnapshots = [];
+    state.usageRows = [];
+    state.submitMosque = {
+      id: 201,
+      name: "مسجد النور",
+      city: "المدينة",
+      district: "العوالي",
+      address: "الشارع العام",
+      capacity: 50,
+      area: null,
+      hasPrayerHall: false,
+      registeredBy: 42,
+      imamEmail: "imam@mosque.sa",
+      imamPhone: "0551234567",
+    };
+    state.submitGrants = [];
+    state.candidateUsers = [];
+    state.allowAdmin = false;
+    state.requesterActiveRequests = [];
+    state.mawasimExceptions = [];
+    state.insertedValues = [];
+    state.insertedExceptions = [];
+    state.updatedMosques = [];
+    state.updatedExceptions = [];
+  });
+
+  it("blocks non-requesters from calling portal and returns sanitized season limits + linked mosques for service_requester", async () => {
+    const staffApi = callerFor({ id: 1, role: "projects_office" });
+    await expect(staffApi.portal()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const reqApi = callerFor({});
+    const data = await reqApi.portal();
+    expect(data.hasOpenSeason).toBe(true);
+    expect(data.eligible).toHaveLength(1);
+    expect(data.eligible[0].name).toBe("مسجد النور");
+    expect((data.season?.settings.services.water as any).budgetHalalas).toBeUndefined();
+    expect(data.season?.settings.services.water).toEqual({ enabled: true, perMosqueLimit: 100 });
+    expect(data.allRequests).toHaveLength(1);
+  });
+
+  it("forbids submitting for another person's ungranted mosque", async () => {
+    state.submitMosque = {
+      id: 999,
+      name: "مسجد الغير",
+      registeredBy: 999,
+      imamEmail: "other@mosque.sa",
+      imamPhone: "0599999999",
+    };
+    state.submitGrants = [];
+
+    const reqApi = callerFor({});
+    await expect(reqApi.submit({ ...baseSubmission, mosqueId: 999 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(state.insertedValues).toHaveLength(0);
+  });
+
+  it("allows linked imam/muezzin or granted requester to submit and binds applicantId to ctx.user.id", async () => {
+    const reqApi = callerFor({ id: 42, requesterType: "muezzin" });
+    const created = await reqApi.submit(baseSubmission);
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues).toHaveLength(1);
+    expect(state.insertedValues[0]).toMatchObject({
+      seasonId: 10,
+      mosqueId: 201,
+      applicantId: 42,
+      submittedBy: 42,
+      mosqueName: "مسجد النور",
+    });
+
+    // Granted 'other' requester for unowned mosque
+    state.submitMosque = {
+      id: 305,
+      name: "مسجد الرحمة",
+      registeredBy: 888,
+      imamEmail: "other@mosque.sa",
+      imamPhone: "0599999999",
+    };
+    state.submitGrants = [{ id: 55 }];
+    const grantedApi = callerFor({ id: 77, requesterType: "other" });
+    await grantedApi.submit({ ...baseSubmission, mosqueId: 305 });
+    expect(state.insertedValues[1]).toMatchObject({
+      mosqueId: 305,
+      applicantId: 77,
+      submittedBy: 77,
+    });
+  });
+
+  it("links admin-created seasonal requests to the selected mosque's service_requester while preserving submittedBy", async () => {
+    state.allowAdmin = true;
+    state.submitMosque = {
+      id: 201,
+      name: "مسجد النور",
+      registeredBy: 99,
+      imamName: "الشيخ صالح",
+      imamEmail: "imam201@mosque.sa",
+      imamPhone: "0557778888",
+    };
+    state.candidateUsers = [
+      { id: 99, name: "متبرع مسجل", email: "donor@example.com", phone: "0501111111", requesterType: "donor" },
+      { id: 42, name: "الإمام صالح", email: "imam201@mosque.sa", phone: "0557778888", requesterType: "imam" },
+    ];
+
+    const adminApi = callerFor({
+      id: 1,
+      name: "مدير النظام",
+      email: "admin@tamam.sa",
+      phone: "0500000001",
+      role: "super_admin",
+      requesterType: null,
+    });
+    const created = await adminApi.submit(baseSubmission);
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues).toHaveLength(1);
+    expect(state.insertedValues[0]).toMatchObject({
+      mosqueId: 201,
+      applicantId: 42,
+      submittedBy: 1,
+      contact: {
+        name: "الإمام صالح",
+        phone: "0557778888",
+        email: "imam201@mosque.sa",
+      },
+    });
+  });
+
+  it("handles admin submission gracefully when the selected mosque has no linked requester account yet", async () => {
+    state.allowAdmin = true;
+    state.submitMosque = {
+      id: 404,
+      name: "مسجد قيد الربط",
+      registeredBy: 1,
+      imamName: "إمام المسجد",
+      imamEmail: null,
+      imamPhone: "0553334444",
+    };
+    state.candidateUsers = [];
+
+    const adminApi = callerFor({
+      id: 1,
+      name: "مدير النظام",
+      email: "admin@tamam.sa",
+      phone: "0500000001",
+      role: "super_admin",
+      requesterType: null,
+    });
+    const created = await adminApi.submit({ ...baseSubmission, mosqueId: 404 });
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues[0]).toMatchObject({
+      mosqueId: 404,
+      applicantId: null,
+      submittedBy: 1,
+      contact: {
+        name: "إمام المسجد",
+        phone: "0553334444",
+      },
+    });
+  });
+
+  it("includes resolved linkedRequester metadata in searchMosques for staff", async () => {
+    state.allowAdmin = true;
+    state.eligibleMosques = [
+      { id: 201, name: "مسجد النور", city: "المدينة", district: "العوالي", address: "الشارع", capacity: 100, registeredBy: 42, imamEmail: null, imamPhone: null },
+      { id: 202, name: "مسجد بلا حساب", city: "المدينة", district: "الحرة", address: "شارع 2", capacity: 80, registeredBy: 1, imamEmail: null, imamPhone: null },
+    ];
+    state.candidateUsers = [
+      { id: 42, name: "الشيخ أحمد", email: "imam@mosque.sa", phone: "0551234567", requesterType: "imam" },
+    ];
+
+    const adminApi = callerFor({ id: 1, role: "super_admin" });
+    const rows = await adminApi.searchMosques();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].linkedRequester).toMatchObject({ id: 42, name: "الشيخ أحمد" });
+    expect(rows[1].linkedRequester).toBeNull();
+  });
+
+  it("syncs edited mosque details back to the mosque master record on seasonal submission", async () => {
+    const reqApi = callerFor({ id: 42, requesterType: "imam" });
+    await reqApi.submit({
+      ...baseSubmission,
+      snapshot: {
+        city: "أبها",
+        district: "المنسك",
+        address: "شارع الملك عبدالعزيز",
+        worshippers: 320,
+        men: null,
+        women: null,
+      },
+    });
+    expect(state.updatedMosques).toHaveLength(1);
+    expect(state.updatedMosques[0]).toMatchObject({
+      table: mosques,
+      vals: {
+        city: "أبها",
+        district: "المنسك",
+        address: "شارع الملك عبدالعزيز",
+        capacity: 320,
+      },
+    });
+  });
+
+  it("allows submitting quantities exceeding mosque ceiling to record actual need", async () => {
+    const reqApi = callerFor({ id: 42, requesterType: "imam" });
+    // Season perMosqueLimit for water is 100; requester submits 250 cartons.
+    const created = await reqApi.submit({
+      ...baseSubmission,
+      requested: { water: 250 },
+    });
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues[0]).toMatchObject({
+      mosqueId: 201,
+      requested: { water: 250 },
+    });
+  });
+
+  it("allows submitting carpet cleaning request without attached photos", async () => {
+    const reqApi = callerFor({ id: 42, requesterType: "imam" });
+    const created = await reqApi.submit({
+      seasonId: 10,
+      mosqueId: 201,
+      snapshot: {
+        city: "المدينة",
+        district: "العوالي",
+        address: "الشارع العام",
+        worshippers: 50,
+        men: { lengthCm: 1000, widthCm: 500 },
+        women: null,
+      },
+      requested: { carpet: 5000 },
+      pledge: true,
+    });
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues[0]).toMatchObject({
+      requested: { carpet: 5000 },
+      menPhoto: null,
+      womenPhoto: null,
+    });
+  });
+
+  it("syncs only modified mosque fields and recalculates area even when mosque.area was already set", async () => {
+    state.submitMosque = {
+      id: 201,
+      name: "مسجد النور",
+      city: "المدينة",
+      district: "العوالي",
+      address: "الشارع العام",
+      capacity: 50,
+      area: "500.00",
+      hasPrayerHall: false,
+      menLengthCm: 2500,
+      menWidthCm: 2000,
+      womenLengthCm: null,
+      womenWidthCm: null,
+      registeredBy: 42,
+      imamEmail: "imam@mosque.sa",
+      imamPhone: "0551234567",
+    };
+
+    const reqApi = callerFor({ id: 42, requesterType: "imam" });
+    await reqApi.submit({
+      seasonId: 10,
+      mosqueId: 201,
+      snapshot: {
+        city: "المدينة",
+        district: "حي النخيل",
+        address: "الشارع العام",
+        worshippers: 50,
+        men: { lengthCm: 5000, widthCm: 6000 },
+        women: { lengthCm: 5000, widthCm: 5000 },
+      },
+      requested: { carpet: 550000 },
+      pledge: true,
+    });
+
+    expect(state.updatedMosques).toHaveLength(1);
+    expect(state.updatedMosques[0].vals).toEqual({
+      district: "حي النخيل",
+      menLengthCm: 5000,
+      menWidthCm: 6000,
+      area: "3000.00",
+      hasPrayerHall: true,
+      womenLengthCm: 5000,
+      womenWidthCm: 5000,
+    });
+
+    // Re-submitting identical data triggers zero mosque column updates
+    state.updatedMosques = [];
+    state.submitMosque = {
+      ...state.submitMosque,
+      district: "حي النخيل",
+      menLengthCm: 5000,
+      menWidthCm: 6000,
+      area: "3000.00",
+      hasPrayerHall: true,
+      womenLengthCm: 5000,
+      womenWidthCm: 5000,
+    };
+
+    await reqApi.submit({
+      seasonId: 10,
+      mosqueId: 201,
+      snapshot: {
+        city: "المدينة",
+        district: "حي النخيل",
+        address: "الشارع العام",
+        worshippers: 50,
+        men: { lengthCm: 5000, widthCm: 6000 },
+        women: { lengthCm: 5000, widthCm: 5000 },
+      },
+      requested: { carpet: 550000 },
+      pledge: true,
+    });
+
+    expect(state.updatedMosques).toHaveLength(0);
+  });
+
+  it("blocks a second active Mawasim request unless an isolated Mawasim exception is submitted and approved", async () => {
+    const activeReq = {
+      id: 88,
+      status: "submitted",
+      createdAt: new Date("2026-03-01T10:00:00Z"),
+      mosqueName: "مسجد النور",
+    };
+    state.requesterActiveRequests = [activeReq];
+    state.mawasimExceptions = [];
+
+    const reqApi = callerFor({ id: 42, requesterType: "imam" });
+
+    // Blocked when active Mawasim request exists without an approved Mawasim exception
+    await expect(reqApi.submit(baseSubmission)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+
+    // Submitting Mawasim exception stores into mawasim_exceptions linked to activeRequestId
+    await expect(
+      reqApi.submitException({
+        reason: "نحتاج طلباً موسمياً إضافياً بسبب زيادة عدد المصلين",
+        attachment: null,
+      }),
+    ).resolves.toEqual({ success: true });
+    expect(state.insertedExceptions).toHaveLength(1);
+    expect(state.insertedExceptions[0]).toMatchObject({
+      userId: 42,
+      activeRequestId: 88,
+      status: "pending",
+    });
+
+    // Duplicate exception while pending is rejected
+    state.mawasimExceptions = [
+      {
+        id: 15,
+        userId: 42,
+        activeRequestId: 88,
+        consumedByRequestId: null,
+        status: "pending",
+        reason: "مبرر إضافي",
+        createdAt: new Date("2026-03-01T11:00:00Z"),
+      },
+    ];
+    await expect(
+      reqApi.submitException({ reason: "محاولة أخرى أثناء المراجعة", attachment: null }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Admin reviews and approves Mawasim exception via mawasim.reviewException
+    const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    await expect(adminApi.reviewException({ id: 15, status: "approved" })).resolves.toEqual({ success: true });
+    expect(state.updatedExceptions[0]).toMatchObject({ status: "approved", reviewedBy: 1 });
+
+    // Approved unconsumed Mawasim exception unlocks the second submission and gets consumed atomically
+    state.mawasimExceptions = [
+      {
+        ...state.mawasimExceptions[0],
+        status: "approved",
+      },
+    ];
+    const secondCreated = await reqApi.submit(baseSubmission);
+    expect(secondCreated).toEqual({ id: 700 });
+    expect(state.updatedExceptions).toContainEqual({ consumedByRequestId: 700 });
+  });
+
+  it("summarizes Mawasim requests by governorate and city and filters/paginates staff queries", async () => {
+    const { filterAndSortSeasonalRequests, summarizeSeasonalByGovernorateCity } = await import("../shared/mawasim");
+    const sampleRows = [
+      { id: 1, mosqueName: "جامع الفاروق", governorate: "منطقة عسير", mosqueCity: "أبها", status: "submitted", snapshot: { city: "أبها", district: "النصب" } },
+      { id: 2, mosqueName: "مسجد النور", governorate: "منطقة عسير", mosqueCity: "أبها", status: "approved", snapshot: { city: "أبها", district: "السلامة" } },
+      { id: 3, mosqueName: "مسجد الخير", governorate: "منطقة عسير", mosqueCity: "كمكم", status: "submitted", snapshot: { city: "كمكم", district: "منمن" } },
+    ];
+    expect(summarizeSeasonalByGovernorateCity(sampleRows)).toEqual([
+      { name: "منطقة عسير · أبها", value: 2 },
+      { name: "منطقة عسير · كمكم", value: 1 },
+    ]);
+    expect(
+      filterAndSortSeasonalRequests(sampleRows, {
+        statusFilter: "submitted",
+        governorateFilter: "منطقة عسير",
+        cityFilter: "أبها",
+        searchQuery: "النصب",
+        sortBy: "newest",
+      }).map(r => r.id),
+    ).toEqual([1]);
+  });
+
+  it("returns company employees in mawasim.staff and saves/validates season managerId", async () => {
+    state.allowAdmin = true;
+    state.allRequests = [];
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "موسم رمضان 1448", managerId: 22, managerName: "سعيد الشهري", isOpen: false, settings: buildSettings() },
+    ];
+    state.candidateUsers = [
+      { id: 25, name: "أحمد المالكي", email: "ahmad@example.com", role: "project_manager", roleNameAr: "مدير مشروع", position: "مدير تنفيذ", department: "المشاريع" },
+      { id: 22, name: "سعيد الشهري", email: "saeed@example.com", role: "projects_office", roleNameAr: "مكتب المشاريع", position: null, department: null },
+      { id: 99, name: "مستفيد خارجي", email: "req@example.com", role: "service_requester", roleNameAr: null, position: null, department: null },
+    ];
+
+    const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    const staffResult = await adminApi.staff();
+    expect(staffResult.employees.map(emp => emp.name)).toEqual(["أحمد المالكي", "سعيد الشهري"]);
+    expect(staffResult.season?.managerName).toBe("سعيد الشهري");
+
+    // Rejects selecting a service_requester (even if SQL where was bypassed in mock, role filter catches it)
+    state.candidateUsers = [
+      { id: 99, name: "مستفيد خارجي", email: "req@example.com", role: "service_requester" },
+    ];
+    await expect(
+      adminApi.saveSeason({
+        hijriYear: 1448,
+        title: "موسم جديد",
+        managerId: 99,
+        isOpen: false,
+        settings: buildSettings(),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Accepts a company employee as managerId
+    state.candidateUsers = [
+      { id: 25, name: "أحمد المالكي", email: "ahmad@example.com", role: "project_manager" },
+    ];
+    const created = await adminApi.saveSeason({
+      hijriYear: 1449,
+      title: "موسم 1449",
+      managerId: 25,
+      isOpen: false,
+      settings: buildSettings(),
+    });
+    expect(created).toEqual({ id: 700 });
+    expect(state.insertedValues.at(-1)).toMatchObject({
+      title: "موسم 1449",
+      managerId: 25,
+    });
+  });
+
+  it("restricts mawasim.view_assigned to seasons assigned to the user as manager", async () => {
+    state.allRequests = [];
+    state.candidateUsers = [];
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "موسم المسند لي", managerId: 25, managerName: "أحمد", isOpen: true, settings: buildSettings() },
+      { id: 11, hijriYear: 1449, title: "موسم مدير آخر", managerId: 30, managerName: "سعيد", isOpen: true, settings: buildSettings() },
+    ];
+
+    try {
+      const managerCaller = callerFor({ id: 25, role: "project_manager", requesterType: null });
+
+      // Only mawasim.view_assigned + mawasim.manage (no mawasim.view)
+      state.grantedPermissions = ["mawasim.view_assigned", "mawasim.manage"];
+      const assignedView = await managerCaller.staff();
+      expect(assignedView.seasons.map(s => s.id)).toEqual([10]);
+      expect(assignedView.season?.id).toBe(10);
+
+      // Explicitly querying another manager's season returns null without leaking data
+      const otherSeasonAttempt = await managerCaller.staff({ seasonId: 11 });
+      expect(otherSeasonAttempt.seasons.map(s => s.id)).toEqual([10]);
+      expect(otherSeasonAttempt.season).toBeNull();
+
+      // Editing another manager's season is forbidden even with mawasim.manage
+      state.seasons = [
+        { id: 11, hijriYear: 1449, title: "موسم مدير آخر", managerId: 30, managerName: "سعيد", isOpen: false, settings: buildSettings() },
+      ];
+      await expect(
+        managerCaller.saveSeason({ id: 11, hijriYear: 1449, title: "تعديل غير مصرح", isOpen: false, settings: buildSettings() }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // mawasim.view shows all seasons
+      state.seasons = [
+        { id: 10, hijriYear: 1448, title: "موسم المسند لي", managerId: 25, managerName: "أحمد", isOpen: true, settings: buildSettings() },
+        { id: 11, hijriYear: 1449, title: "موسم مدير آخر", managerId: 30, managerName: "سعيد", isOpen: true, settings: buildSettings() },
+      ];
+      state.grantedPermissions = ["mawasim.view"];
+      const allView = await managerCaller.staff();
+      expect(allView.seasons.map(s => s.id)).toEqual([10, 11]);
+    } finally {
+      state.grantedPermissions = null;
+    }
+  });
+
+  it("enriches exportRequests with registered service requester full details and title when linked by mosque", async () => {
+    state.allowAdmin = true;
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: null, managerName: null, isOpen: true, settings: buildSettings() },
+    ];
+    state.allRequests = [
+      {
+        id: 77,
+        seasonId: 10,
+        mosqueId: 201,
+        mosqueName: "مسجد النور",
+        requested: { water: 10 },
+        approved: null,
+        execution: null,
+        status: "submitted",
+        snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+        contact: { name: "جهة التواصل", phone: "0550000000" },
+        applicantName: null,
+        applicantPhone: null,
+        applicantEmail: null,
+        applicantNationalId: null,
+        applicantCity: null,
+        applicantRequesterType: null,
+        governorate: "منطقة المدينة",
+        mosqueCity: "المدينة",
+        imamName: "إمام المسجد",
+        imamPhone: "0551234567",
+        imamEmail: "imam@mosque.sa",
+        mosqueRegisteredBy: 42,
+        hasPhotos: false,
+      },
+    ];
+    state.candidateUsers = [
+      {
+        id: 42,
+        name: "محمد السالم",
+        email: "imam@mosque.sa",
+        phone: "0551234567",
+        nationalId: "1098765432",
+        city: "المدينة المنورة",
+        requesterType: "imam",
+      },
+    ];
+
+    const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    const exported = await adminApi.exportRequests({ seasonId: 10 });
+    expect(exported).toHaveLength(1);
+    expect(exported[0]).toMatchObject({
+      applicantName: "محمد السالم",
+      applicantPhone: "0551234567",
+      applicantEmail: "imam@mosque.sa",
+      applicantNationalId: "1098765432",
+      applicantCity: "المدينة المنورة",
+      applicantRequesterType: "imam",
+    });
+  });
+
+  it("enforces execution scheduling before approval and transitions submitted -> scheduled -> approved", async () => {
+    state.allowAdmin = true;
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 1, isOpen: true, settings: buildSettings() },
+    ];
+    state.usageRows = [];
+    state.candidateUsers = [
+      { id: 25, name: "أحمد المالكي", role: "project_manager" },
+    ];
+    state.lockedRequestRow = {
+      id: 90,
+      seasonId: 10,
+      mosqueId: 201,
+      status: "submitted",
+      scheduledFor: null,
+      assignedTo: null,
+      requested: { water: 10 },
+      approved: null,
+      specialRequest: null,
+      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+
+    try {
+      const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+
+      // Cannot approve before scheduling execution date
+      await expect(
+        adminApi.review({ seasonId: 10, requestId: 90, approved: { water: 10 }, note: "اعتماد مباشر" }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // Scheduling sets scheduledFor, assignedTo, and moves status to "scheduled"
+      const scheduledRes = await adminApi.schedule({
+        seasonId: 10,
+        requestId: 90,
+        scheduledFor: "2026-04-20",
+        assignedTo: 25,
+      });
+      expect(scheduledRes).toEqual({ success: true });
+      expect(state.updatedMosques.at(-1)).toMatchObject({
+        table: mawasimRequests,
+        vals: { scheduledFor: "2026-04-20", assignedTo: 25, status: "scheduled" },
+      });
+
+      // After scheduling (or directly providing scheduledFor + assignedTo in modal), review approval succeeds
+      await expect(
+        adminApi.review({
+          seasonId: 10,
+          requestId: 90,
+          approved: { water: 10 },
+          note: "تم الاعتماد مع الجدولة",
+          scheduledFor: "2026-04-21",
+          assignedTo: 25,
+        }),
+      ).resolves.toBeUndefined();
+      expect(state.updatedMosques.at(-1)).toMatchObject({
+        table: mawasimRequests,
+        vals: {
+          status: "approved",
+          approved: { water: 10 },
+          reviewedBy: 1,
+          scheduledFor: "2026-04-21",
+          assignedTo: 25,
+        },
+      });
+    } finally {
+      state.lockedRequestRow = null;
+    }
+  });
+
+  it("dispatches Mawasim beneficiary, general role, and exclusive season manager arrival notifications on submit and review", async () => {
+    notifMocks.createNotification.mockClear();
+    state.allowAdmin = true;
+    state.allRequests = [];
+    state.requesterActiveRequests = [];
+    state.mawasimExceptions = [];
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 25, isOpen: true, settings: buildSettings() },
+      { id: 11, hijriYear: 1449, title: "رمضان 1449", managerId: 99, isOpen: true, settings: buildSettings() },
+    ];
+    state.candidateUsers = [
+      { id: 25, name: "أحمد المالكي", role: "project_manager" },
+      { id: 99, name: "مدير موسم آخر", role: "project_manager" },
+    ];
+
+    const reqApi = callerFor({ id: 42, role: "service_requester", requesterType: "imam" });
+    await reqApi.submit(baseSubmission);
+
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 42,
+        triggerId: "beneficiary_mawasim_request_submitted",
+        relatedType: "mawasim_request",
+        relatedId: 700,
+      }),
+    );
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 25,
+        triggerId: "mawasim_request_submitted",
+        relatedType: "mawasim_request",
+        relatedId: 700,
+      }),
+    );
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 99,
+        triggerId: "mawasim_request_submitted",
+        relatedType: "mawasim_request",
+        relatedId: 700,
+      }),
+    );
+    const managerSpecificCalls = notifMocks.createNotification.mock.calls
+      .map(args => args[0])
+      .filter((call: any) => call.triggerId === "mawasim_season_manager_request_submitted");
+    expect(managerSpecificCalls).toHaveLength(1);
+    expect(managerSpecificCalls[0]).toEqual(
+      expect.objectContaining({
+        userId: 25,
+        triggerId: "mawasim_season_manager_request_submitted",
+        relatedType: "mawasim_request",
+        relatedId: 700,
+      }),
+    );
+
+    notifMocks.createNotification.mockClear();
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: null, isOpen: true, settings: buildSettings() },
+    ];
+    await reqApi.submit(baseSubmission);
+    expect(
+      notifMocks.createNotification.mock.calls.some(
+        (args: any[]) => args[0]?.triggerId === "mawasim_season_manager_request_submitted",
+      ),
+    ).toBe(false);
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 25,
+        triggerId: "mawasim_request_submitted",
+        relatedId: 700,
+      }),
+    );
+
+    notifMocks.createNotification.mockClear();
+    state.lockedRequestRow = {
+      id: 91,
+      seasonId: 10,
+      mosqueId: 201,
+      mosqueName: "مسجد النور",
+      applicantId: 42,
+      status: "submitted",
+      scheduledFor: null,
+      assignedTo: null,
+      requested: { water: 10 },
+      approved: null,
+      specialRequest: null,
+      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+
+    try {
+      const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+      await adminApi.review({
+        seasonId: 10,
+        requestId: 91,
+        approved: { water: 10 },
+        note: "اعتماد كامل الكمية",
+        scheduledFor: "2026-04-22",
+        assignedTo: 25,
+      });
+      expect(notifMocks.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 42,
+          triggerId: "beneficiary_mawasim_request_approved",
+          relatedId: 91,
+        }),
+      );
+
+      notifMocks.createNotification.mockClear();
+      await adminApi.review({
+        seasonId: 10,
+        requestId: 91,
+        approved: null,
+        note: "اكتمال السعة المتاحة",
+      });
+      expect(notifMocks.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 42,
+          triggerId: "beneficiary_mawasim_request_rejected",
+          relatedId: 91,
+          message: expect.stringContaining("اكتمال السعة المتاحة"),
+        }),
+      );
+    } finally {
+      state.lockedRequestRow = null;
+    }
+  });
+
+  it("allows staff to attach extra services (audio/carpet/other) even when disabled and aggregates them as season expenses", async () => {
+    state.allowAdmin = true;
+    state.insertedValues = [];
+    state.allRequests = [
+      {
+        id: 1,
+        seasonId: 10,
+        mosqueName: "مسجد السلام",
+        status: "approved",
+        requested: { water: 5 },
+        extraServices: [
+          { id: "ex-1", category: "audio", title: "ضبط الصوتيات / صوتيات", quantity: 1, unit: "مسجد", costHalalas: 150_000 },
+        ],
+        snapshot: { city: "أبها", district: "المنسك", address: "طريق الملك فهد", worshippers: 100 },
+        governorate: "عسير",
+        mosqueCity: "أبها",
+        contact: { name: "خالد", phone: "0500000001" },
+        scheduledFor: "2026-04-10",
+        createdAt: new Date("2026-04-01T10:00:00Z"),
+      },
+      {
+        id: 2,
+        seasonId: 10,
+        mosqueName: "جامع الهدى",
+        status: "submitted",
+        requested: {},
+        extraServices: [
+          { id: "ex-2", category: "carpet", title: "غسيل أو تأمين الفرش", quantity: 200, unit: "م²", costHalalas: 250_000 },
+        ],
+        snapshot: { city: "أبها", district: "شمسان", address: "حي شمسان", worshippers: 150 },
+        governorate: "عسير",
+        mosqueCity: "أبها",
+        contact: { name: "سعيد", phone: "0500000002" },
+        scheduledFor: null,
+        createdAt: new Date("2026-04-02T10:00:00Z"),
+      },
+      {
+        id: 3,
+        seasonId: 10,
+        mosqueName: "مسجد مرفوض",
+        status: "rejected",
+        requested: { water: 5 },
+        extraServices: [
+          { id: "ex-3", category: "other", title: "خدمة مرفوضة", quantity: 1, unit: "خدمة", costHalalas: 99_900 },
+        ],
+        snapshot: { city: "أبها", district: "البديع", address: "البديع", worshippers: 80 },
+        governorate: "عسير",
+        mosqueCity: "أبها",
+        contact: { name: "نايف", phone: "0500000003" },
+        scheduledFor: null,
+        createdAt: new Date("2026-04-03T10:00:00Z"),
+      },
+    ];
+    state.seasons = [
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 25, isOpen: true, settings: buildSettings() },
+    ];
+    state.candidateUsers = [{ id: 25, name: "أحمد المالكي", role: "project_manager" }];
+
+    // Requester cannot attach extraServices directly
+    const reqApi = callerFor({ id: 42, role: "service_requester", requesterType: "imam" });
+    await expect(
+      reqApi.submit({
+        ...baseSubmission,
+        extraServices: [
+          { id: "ex-forbidden", category: "audio", title: "صوتيات", quantity: 1, unit: "مسجد", costHalalas: 50_000 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    // Staff cannot attach a service that is already enabled in the season or custom "other"
+    await expect(
+      adminApi.submit({
+        ...baseSubmission,
+        extraServices: [
+          { id: "ex-enabled", category: "carpet", title: "غسيل الفرش", quantity: 100, unit: "م²", costHalalas: 0 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      adminApi.submit({
+        ...baseSubmission,
+        extraServices: [
+          { id: "ex-other", category: "other", title: "خدمة أخرى", quantity: 1, unit: "خدمة", costHalalas: 0 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Staff/admin can submit with ONLY an extra service (even when audio is not enabled in the season)
+    await adminApi.submit({
+      ...baseSubmission,
+      requested: {},
+      extraServices: [
+        {
+          id: "ex-audio-1",
+          category: "audio",
+          title: "توفير وضبط سماعات الصوتيات",
+          quantity: 1,
+          unit: "مسجد",
+          costHalalas: 180_000,
+          notes: "بناءً على احتياج المسجد",
+        },
+      ],
+    });
+    expect(state.insertedValues.at(-1)?.extraServices).toEqual([
+      expect.objectContaining({
+        id: "ex-audio-1",
+        category: "audio",
+        title: "توفير وضبط سماعات الصوتيات",
+        costHalalas: 180_000,
+      }),
+    ]);
+
+    // Staff dashboard aggregates active extra service expenses (excluding rejected)
+    const dashboard = await adminApi.staff({ seasonId: 10 });
+    expect(dashboard.extraExpenses.totalHalalas).toBe(400_000);
+    expect(dashboard.extraExpenses.approvedHalalas).toBe(150_000);
+    expect(dashboard.extraExpenses.pendingHalalas).toBe(250_000);
+    expect(dashboard.extraExpenses.items.map(i => i.requestId)).toEqual([1, 2]);
+
+    // Approving a request that has ONLY extraServices succeeds and updates extraServices cost if adjusted
+    state.lockedRequestRow = {
+      id: 95,
+      seasonId: 10,
+      mosqueId: 201,
+      mosqueName: "مسجد النور",
+      applicantId: 42,
+      status: "submitted",
+      scheduledFor: null,
+      assignedTo: null,
+      requested: {},
+      extraServices: [
+        { id: "ex-audio-1", category: "audio", title: "توفير وضبط سماعات الصوتيات", quantity: 1, unit: "مسجد", costHalalas: 180_000 },
+      ],
+      approved: null,
+      specialRequest: null,
+      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+    try {
+      await adminApi.review({
+        seasonId: 10,
+        requestId: 95,
+        approved: {},
+        extraServices: [
+          { id: "ex-audio-1", category: "audio", title: "توفير وضبط سماعات الصوتيات", quantity: 1, unit: "مسجد", costHalalas: 200_000 },
+        ],
+        note: "اعتماد الخدمة الإضافية للصوتيات",
+        scheduledFor: "2026-04-25",
+        assignedTo: 25,
+      });
+    } finally {
+      state.lockedRequestRow = null;
+    }
+  });
+});
