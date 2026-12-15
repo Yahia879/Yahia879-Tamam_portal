@@ -1,3 +1,4 @@
+import { canManageDonationBalance } from "@shared/mosqueRequests";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useLocation } from "wouter";
 import { ArrowRight, ArrowRightLeft, Lock, FileText, Clock, Users, Paperclip, MessageSquare, Building2, Calendar, User, XCircle, Zap, PauseCircle, CheckCircle, CheckCircle2, AlertCircle, Calculator, RotateCcw, Download, ChevronDown, ChevronUp, Eye, X, Star, Camera, FolderKanban, Play, Loader2, HeartHandshake, Printer, Phone, Mail, Tag, Pencil, Info, StickyNote, Plus, UserPlus, UserCheck, ShieldCheck, ShieldAlert, AlertTriangle, ShoppingCart, FileSignature, Layers, Edit, Trash2 } from "lucide-react";
@@ -24,7 +25,7 @@ import { ProgressStepper } from "@/components/ProgressStepper";
 import { RequestDetailsModal } from "@/components/RequestDetailsModal";
 import { getActiveAction, getCompletedSteps, getProgressPercentage } from "@/lib/requestActions";
 import { BASE_ROLE_PERMISSIONS, hasRouteAccess } from "@/lib/routePermissions";
-import { WORKFLOW_STEPS, SEDANA_WORKFLOW, PROGRAM_LABELS, STATUS_LABELS, STAGE_LABELS, ROLE_LABELS, getStageLabel, AUDIT_ACTION_LABELS, TECHNICAL_EVAL_OPTIONS, TECHNICAL_EVAL_OPTION_LABELS, getWorkflowForRequest, canTransitionStage } from "../../../shared/constants";
+import { WORKFLOW_STEPS, SEDANA_WORKFLOW, PROGRAM_LABELS, STATUS_LABELS, STAGE_LABELS, ROLE_LABELS, getStageLabel, AUDIT_ACTION_LABELS, TECHNICAL_EVAL_OPTIONS, TECHNICAL_EVAL_OPTION_LABELS, getWorkflowForRequest, canTransitionStage, isStageRevertable } from "../../../shared/constants";
 import { ProgramIcon } from "@/components/ProgramIcon";
 import { MultiMosquesIcon } from "@/components/MultiMosquesIcon";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
@@ -902,7 +903,13 @@ export default function RequestDetailsNew() {
 
   // حالات ونماذج سير عمل إغلاق الطلب (بموافقة المدير التنفيذي)
   const [showCloseRequestModal, setShowCloseRequestModal] = useState(false);
-  const [adminClosureType, setAdminClosureType] = useState<'apology' | 'rejection' | 'other'>('apology');
+  const [adminClosureType, setAdminClosureType] = useState<'apology' | 'rejection' | 'other' | 'external_payment'>('apology');
+  const [externalPaymentProof, setExternalPaymentProof] = useState("");
+  const adminClosureCategories = [...CLOSURE_CATEGORIES, {
+    id: 'external_payment' as const,
+    label: isEn ? "Direct payment outside the portal" : "سداد مباشر خارج البوابة",
+    desc: isEn ? "Document payment to the supplier for executive review" : "توثيق السداد للمورد للمراجعة عند الاعتماد",
+  }];
   const [adminClosureReason, setAdminClosureReason] = useState("");
   const [showConfirmCloseModal, setShowConfirmCloseModal] = useState(false);
   const [showRejectCloseModal, setShowRejectCloseModal] = useState(false);
@@ -929,6 +936,7 @@ export default function RequestDetailsNew() {
       setShowCloseRequestModal(false);
       setAdminClosureType('apology');
       setAdminClosureReason("");
+      setExternalPaymentProof("");
       utils.requests.getById.invalidate({ id: requestId });
       utils.requests.search.invalidate();
       utils.requests.getPendingClosureCount.invalidate();
@@ -1054,18 +1062,16 @@ export default function RequestDetailsNew() {
     },
   });
 
-  // المراحل التي يُسمح فيها بالرجوع (قبل التعاقد) — محصورة بالمدير العام فقط (super_admin)
+  // المراحل التي يُسمح فيها بالرجوع (قبل التعاقد، وفي سدانة قبل التشغيل والتنفيذ) — محصورة بالمدير العام فقط (super_admin)
   const canRevertStage = useMemo(() => {
     if (!request || user?.role !== 'super_admin') return false;
-    const isQuickResponseExecution = request.requestTrack === 'quick_response' && request.currentStage === 'execution';
-    const isDonationExecutionRevertable =
-      request.technicalEvalDecision === 'convert_to_donation' &&
-      request.currentStage === 'execution' &&
-      !disbursementStatus?.hasDisbursementRequest;
-
-    const isExecutionRevertable = isQuickResponseExecution || isDonationExecutionRevertable;
-    const nonRevertableStages = ['submitted', 'contracting', ...(isExecutionRevertable ? [] : ['execution']), 'handover', 'closed'];
-    return !nonRevertableStages.includes(request.currentStage);
+    return isStageRevertable({
+      currentStage: request.currentStage,
+      programType: request.programType,
+      requestTrack: request.requestTrack,
+      technicalEvalDecision: request.technicalEvalDecision,
+      hasDonationDisbursementRequest: Boolean(disbursementStatus?.hasDisbursementRequest),
+    });
   }, [request, user?.role, disbursementStatus?.hasDisbursementRequest]);
 
   // ====== إدارة الزيارة الميدانية وتعديل الجدولة وحذف التقرير ======
@@ -1305,6 +1311,23 @@ export default function RequestDetailsNew() {
         </Card>
       </div>
     );
+  }
+
+  const donationOpportunity = request.donationOpportunity;
+  const donationBalance = Number(donationOpportunity?.collectedAmount || 0);
+  const transferTargets = request.siblingMosqueRequests.filter((sibling) =>
+    sibling.isActive && sibling.closureStatus !== "pending_confirmation" &&
+    (!sibling.donationOpportunity || sibling.donationOpportunity.status === "active")
+  );
+  const canTransferDonation = canManageDonationBalance(user?.role) &&
+    donationOpportunity?.status !== "completed" && donationBalance > 0 && transferTargets.length > 0;
+
+  function openDonationTransfer() {
+    setTransferTargetRequestId("");
+    setTransferAmount(String(donationBalance));
+    setTransferReason("");
+    setTransferCloseSource(false);
+    setShowTransferDonationModal(true);
   }
 
   // تحديد ما إذا كان المستخدم مستفيداً
@@ -2062,6 +2085,22 @@ export default function RequestDetailsNew() {
             </div>
           );
         })()}
+        {donationOpportunity && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3" dir={isEn ? "ltr" : "rtl"}>
+            <div className="text-sm">
+              <div className="font-semibold">{donationOpportunity.title}</div>
+              <div className="text-muted-foreground">
+                {isEn ? "Collected balance" : "الرصيد المجمّع"} {donationBalance.toLocaleString()} {isEn ? "SAR" : "ر.س"}
+              </div>
+            </div>
+            {canTransferDonation && (
+              <Button variant="outline" size="sm" onClick={openDonationTransfer}>
+                <ArrowRightLeft className="h-4 w-4" />
+                {isEn ? "Transfer donation balance" : "ترحيل رصيد التبرع"}
+              </Button>
+            )}
+          </div>
+        )}
         {showQuickRequestLayout ? (
           <div className="space-y-6 max-w-4xl mx-auto" dir={isEn ? "ltr" : "rtl"}>
             <ActiveActionCard
@@ -5531,43 +5570,30 @@ export default function RequestDetailsNew() {
           </div>
 
           {/* تنبيه إذا كانت فرصة التبرع تحتوي على رصيد مجمّع */}
-          {(request as any)?.donationOpportunity?.status === "active" && Number((request as any).donationOpportunity.collectedAmount || 0) > 0 && (() => {
-            const opp = (request as any).donationOpportunity;
-            const collected = Number(opp.collectedAmount || 0);
-            const activeSiblings = (((request as any).siblingMosqueRequests || []) as any[]).filter((s) => s.isActive);
-            return (
-              <div className="p-3 bg-pink-50 dark:bg-pink-950/30 border border-pink-200 dark:border-pink-800 rounded-xl text-xs space-y-2 text-right" dir="rtl">
-                <p className="font-bold text-pink-900 dark:text-pink-200 flex items-center gap-1.5">
-                  <HeartHandshake className="w-4 h-4 text-pink-600" />
-                  <span>هذا الطلب مرتبط بفرصة تبرع نشطة ({opp.title})</span>
-                </p>
-                <div className="space-y-1.5">
-                  <p className="text-pink-800 dark:text-pink-300">
-                    يوجد رصيد تبرعات مجمّع بقيمة <strong>{collected.toLocaleString()} ر.س</strong>. يُنصح بترحيله لطلب آخر لنفس المسجد قبل اعتماد الإغلاق النهائي.
-                  </p>
-                  {activeSiblings.length > 0 && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs border-pink-400 text-pink-800 bg-white dark:bg-slate-900 font-bold gap-1"
-                      onClick={() => {
-                        setShowCloseRequestModal(false);
-                        setTransferTargetRequestId(String(activeSiblings[0].id));
-                        setTransferAmount(String(collected));
-                        setTransferReason("");
-                        setTransferCloseSource(true);
-                        setShowTransferDonationModal(true);
-                      }}
-                    >
-                      <ArrowRightLeft className="w-3.5 h-3.5" />
-                      <span>ترحيل المبلغ أولاً لطلب آخر للمسجد</span>
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
+          {request.siblingMosqueRequests.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => {
+              setShowCloseRequestModal(false);
+              setShowSiblingRequestsModal(true);
+            }}>
+              <Building2 className="h-4 w-4" />
+              {isEn ? "Other requests for this mosque" : "طلبات المسجد الأخرى"}
+            </Button>
+          )}
+
+          {donationOpportunity?.status !== "completed" && donationBalance > 0 && (
+            <div className="space-y-2 rounded-xl border border-amber-300 p-3 text-sm">
+              <p>{isEn ? "Settle the donation balance before final approval." : "يجب تسوية رصيد التبرعات قبل اعتماد الإغلاق النهائي."}</p>
+              {canTransferDonation && (
+                <Button variant="outline" size="sm" onClick={() => {
+                  setShowCloseRequestModal(false);
+                  openDonationTransfer();
+                }}>
+                  <ArrowRightLeft className="h-4 w-4" />
+                  {isEn ? "Transfer donation balance" : "ترحيل رصيد التبرع"}
+                </Button>
+              )}
+            </div>
+          )}
 
           {/* تفاصيل وخيارات إغلاق الطلب (اعتذار / رفض / أسباب أخرى) */}
           <div className="space-y-4 text-right" dir="rtl">
@@ -5576,8 +5602,8 @@ export default function RequestDetailsNew() {
               <label className="block text-xs font-bold text-foreground mb-2">
                 {isEn ? "Closure Type & Classification" : "نوع وتصنيف الإغلاق"} <span className="text-red-500">*</span>
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {CLOSURE_CATEGORIES.map((cat) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {adminClosureCategories.map((cat) => {
                   const isSelected = adminClosureType === cat.id;
                   return (
                     <button
@@ -5609,6 +5635,20 @@ export default function RequestDetailsNew() {
               </div>
             </div>
 
+            {adminClosureType === "external_payment" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="external-payment-proof">
+                  {isEn ? "Payment proof reference or link" : "مرجع أو رابط إثبات السداد"} *
+                </Label>
+                <Input
+                  id="external-payment-proof"
+                  value={externalPaymentProof}
+                  maxLength={500}
+                  onChange={(event) => setExternalPaymentProof(event.target.value)}
+                />
+              </div>
+            )}
+
             {/* حقل كتابة سبب ومبررات الإغلاق */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-foreground">
@@ -5638,6 +5678,7 @@ export default function RequestDetailsNew() {
                 setShowCloseRequestModal(false);
                 setAdminClosureType('apology');
                 setAdminClosureReason('');
+                setExternalPaymentProof('');
               }}
               disabled={requestCloseMutation.isPending}
             >
@@ -5646,19 +5687,21 @@ export default function RequestDetailsNew() {
 
             <Button
               className="bg-red-600 hover:bg-red-700 text-white font-bold gap-1.5"
-              disabled={requestCloseMutation.isPending || !adminClosureReason.trim()}
+              disabled={requestCloseMutation.isPending || !adminClosureReason.trim() ||
+                (adminClosureType === "external_payment" && externalPaymentProof.trim().length < 3)}
               onClick={() => {
                 if (!adminClosureReason.trim()) {
                   toast.error(isEn ? "Please enter closure reason" : "يرجى كتابة سبب ومبررات الإغلاق");
                   return;
                 }
-                const catLabel = CLOSURE_CATEGORIES.find(c => c.id === adminClosureType)?.label || 'إغلاق الطلب';
+                const catLabel = adminClosureCategories.find(c => c.id === adminClosureType)?.label || 'إغلاق الطلب';
                 const reasonText = adminClosureReason.trim();
                 const finalReason = `[نوع الإغلاق: ${catLabel}]\nسبب ومبررات الإغلاق: ${reasonText}`;
 
                 requestCloseMutation.mutate({
                   requestId,
-                  reason: finalReason,
+                  reason: adminClosureType === "external_payment" ? reasonText : finalReason,
+                  externalPaymentProof: adminClosureType === "external_payment" ? externalPaymentProof.trim() : undefined,
                 });
               }}
             >
@@ -6155,9 +6198,9 @@ export default function RequestDetailsNew() {
             </DialogTitle>
           </DialogHeader>
           {(() => {
-            const opp = (request as any)?.donationOpportunity;
-            const availableBalance = Number(opp?.collectedAmount || 0);
-            const activeSiblings = (((request as any)?.siblingMosqueRequests || []) as any[]).filter((s) => s.isActive);
+            const availableBalance = donationBalance;
+            const remainingBalance = Math.max(0, availableBalance - (Number(transferAmount) || 0));
+            const selectedTarget = transferTargets.find((target) => String(target.id) === transferTargetRequestId);
             return (
               <div className="space-y-4">
                 <div className="p-3 rounded-xl bg-pink-50 dark:bg-pink-950/30 border border-pink-200 dark:border-pink-800 text-xs">
@@ -6172,13 +6215,20 @@ export default function RequestDetailsNew() {
                       <SelectValue placeholder="اختر الطلب النشط المستفيد من التحويل" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeSiblings.map((s) => (
+                      {transferTargets.map((s) => (
                         <SelectItem key={s.id} value={String(s.id)}>
-                          {s.requestNumber} - {translateProgram(s.programType)} ({translateStage(s.currentStage, s.requestTrack, s.programType)})
+                          {s.requestNumber} - {translateProgram(s.programType)} ({translateStage(s.currentStage, s.requestTrack ?? undefined, s.programType)})
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {selectedTarget && (
+                    <div className="text-xs text-muted-foreground">
+                      {selectedTarget.donationOpportunity
+                        ? selectedTarget.donationOpportunity.title
+                        : (isEn ? "A private opportunity will be created for the receiving request." : "ستُنشأ فرصة غير منشورة للطلب المستقبِل.")}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -6189,8 +6239,14 @@ export default function RequestDetailsNew() {
                     max={availableBalance}
                     step="0.01"
                     value={transferAmount}
-                    onChange={(e) => setTransferAmount(e.target.value)}
+                    onChange={(e) => {
+                      setTransferAmount(e.target.value);
+                      if (Number(e.target.value) !== availableBalance) setTransferCloseSource(false);
+                    }}
                   />
+                  <p className="text-xs text-muted-foreground">
+                    {isEn ? "Remaining source balance" : "الرصيد المتبقي في فرصة المصدر"} {remainingBalance.toLocaleString()} {isEn ? "SAR" : "ر.س"}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -6207,6 +6263,7 @@ export default function RequestDetailsNew() {
                   <input
                     type="checkbox"
                     checked={transferCloseSource}
+                    disabled={Number(transferAmount) !== availableBalance}
                     onChange={(e) => setTransferCloseSource(e.target.checked)}
                     className="rounded border-slate-300"
                   />
