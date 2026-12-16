@@ -225,7 +225,7 @@ export function LandingPageContent({
       </section>
 
       {showHomeBanner && (
-        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-4 px-4 sm:-mt-5 sm:px-6 md:-mt-7">
+        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-12 px-4 sm:-mt-16 sm:px-6 md:-mt-20">
           <HomeAnnouncementBanner
             banner={homeBanner}
             className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"
