@@ -15,6 +15,7 @@ import { TRPCError } from "@trpc/server";
 import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
 import { recordHandledException } from "../_core/runtime-log";
+import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER } from "../../shared/mawasim";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -314,6 +315,7 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
   // مشغلات إشعارات برنامج مواسم (الأدوار والمستفيد)
   mawasim_request_submitted: "وصل طلب جديد في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) من {اسم_المستفيد} وهو بانتظار المراجعة.",
   beneficiary_mawasim_request_submitted: "تم استلام طلبك في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) وهو قيد المراجعة.",
+  [MAWASIM_APPROVAL_REVOKED_TRIGGER]: MAWASIM_APPROVAL_REVOKED_TEMPLATE,
   beneficiary_mawasim_request_scheduled: "تم تحديد موعد تنفيذ خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بتاريخ {موعد_التنفيذ} — {الفترة_الزمنية}.",
   beneficiary_mawasim_request_rejected: "نعتذر عن عدم إمكانية تنفيذ طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بسبب: {السبب}.",
 };
@@ -817,20 +819,28 @@ export async function createNotification(data: {
 
     // تطبيق قيم تخصيص مشغلات الإشعارات التفصيلية إذا تم العثور عليها (لكل من المستفيد وموظفي النظام)
     if (triggerId) {
+      const inheritsMawasimApproval = triggerId === MAWASIM_APPROVAL_REVOKED_TRIGGER;
       const triggerOverrides = await db
         .select()
         .from(notificationTriggerSettings)
         .where(
           and(
-            eq(notificationTriggerSettings.triggerId, triggerId),
+            inheritsMawasimApproval
+              ? inArray(notificationTriggerSettings.triggerId, [triggerId, MAWASIM_APPROVAL_TRIGGER])
+              : eq(notificationTriggerSettings.triggerId, triggerId),
             eq(notificationTriggerSettings.roleId, user.role)
           )
         );
 
-      const inAppOverride = triggerOverrides?.find(ts => ts.channel === "in_app");
-      const emailOverride = triggerOverrides?.find(ts => ts.channel === "email");
-      const whatsappOverride = triggerOverrides?.find(ts => ts.channel === "whatsapp");
-      const smsOverride = triggerOverrides?.find(ts => ts.channel === "sms");
+      const channelOverride = (channel: string) =>
+        triggerOverrides.find(setting => setting.triggerId === triggerId && setting.channel === channel) ??
+        (inheritsMawasimApproval
+          ? triggerOverrides.find(setting => setting.triggerId === MAWASIM_APPROVAL_TRIGGER && setting.channel === channel)
+          : undefined);
+      const inAppOverride = channelOverride("in_app");
+      const emailOverride = channelOverride("email");
+      const whatsappOverride = channelOverride("whatsapp");
+      const smsOverride = channelOverride("sms");
 
       const custodyTriggerIds = [
         "custody_request_created",

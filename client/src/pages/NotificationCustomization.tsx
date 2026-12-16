@@ -15,7 +15,7 @@ import { trpc } from "@/lib/trpc";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog";
 import { useUserPermissions } from "@/hooks/usePermission";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE } from "@shared/mawasim";
+import { MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER } from "@shared/mawasim";
 
 const RequestNotificationsTooltip = () => (
   <div className="space-y-3 text-right max-w-sm sm:max-w-md text-foreground" dir="rtl">
@@ -1010,7 +1010,7 @@ export default function NotificationCustomization() {
       ]
     },
     {
-      id: "beneficiary_mawasim_request_approved",
+      id: MAWASIM_APPROVAL_TRIGGER,
       category: "mawasim",
       categoryNameAr: "برنامج مواسم",
       nameAr: "قبول واعتماد طلب برنامج مواسم (كلي أو جزئي)",
@@ -1022,6 +1022,18 @@ export default function NotificationCustomization() {
         { placeholder: "{الخدمات_المعتمدة}", nameAr: "الخدمات المعتمدة مع كمياتها ووحداتها" },
         { placeholder: "{تفاصيل_الجدولة}", nameAr: "تفاصيل جدولة التنفيذ" },
         { placeholder: "{السبب}", nameAr: "السبب / الملاحظة" }
+      ]
+    },
+    {
+      id: MAWASIM_APPROVAL_REVOKED_TRIGGER,
+      category: "mawasim",
+      categoryNameAr: "برنامج مواسم",
+      nameAr: "إلغاء اعتماد طلب برنامج مواسم",
+      description: "إشعار المستفيد بإلغاء اعتماد الخدمات وإعادة الطلب للمراجعة",
+      defaultTemplate: MAWASIM_APPROVAL_REVOKED_TEMPLATE,
+      variables: [
+        { placeholder: "{رقم_الطلب}", nameAr: "رقم الطلب" },
+        { placeholder: "{اسم_المسجد}", nameAr: "اسم المسجد" }
       ]
     },
     {
@@ -1845,16 +1857,13 @@ export default function NotificationCustomization() {
   };
 
   const getBeneficiaryChannelState = (triggerId: string, channel: 'in_app' | 'email' | 'whatsapp' | 'sms') => {
-    const override = triggerSettings?.find(
-      ts => ts.triggerId === triggerId && 
-            ts.roleId === "service_requester" && 
-            ts.channel === channel
+    const findOverride = (id: string) => triggerSettings?.find(
+      setting => setting.triggerId === id && setting.roleId === "service_requester" && setting.channel === channel,
     );
-    if (override !== undefined) {
-      return !!override.enabled;
-    }
-    // معطل بشكل تلقائي
-    return false;
+    const override = findOverride(triggerId) ?? (triggerId === MAWASIM_APPROVAL_REVOKED_TRIGGER
+      ? findOverride(MAWASIM_APPROVAL_TRIGGER)
+      : undefined);
+    return Boolean(override?.enabled);
   };
 
   const getTemplateMessage = (triggerId: string) => {

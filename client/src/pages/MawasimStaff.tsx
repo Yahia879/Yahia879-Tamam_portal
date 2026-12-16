@@ -5,6 +5,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,6 +24,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import {
+  canRevokeSeasonalApproval,
   defaultSeasonalSettings,
   filterAndSortSeasonalRequests,
   formatSeasonalRequesterType,
@@ -68,6 +70,7 @@ import {
   Phone,
   Plus,
   Ruler,
+  RotateCcw,
   Save,
   Search,
   Settings2,
@@ -1688,9 +1691,13 @@ export function RequestDetails({
   const hasPhotos = Boolean(request.hasPhotos);
   const { men, women } = request.snapshot;
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [approvalConfirmation, setApprovalConfirmation] = useState<
+    { action: "approve"; quantities: SeasonalQuantities; extraIds: string[]; note: string } | { action: "revoke" } | null
+  >(null);
 
   const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
+  const showRevokeApproval = canApprove && canRevokeSeasonalApproval(request);
 
   const reviewableServices = useMemo(
     () =>
@@ -1716,12 +1723,22 @@ export function RequestDetails({
   const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
 
   const review = trpc.mawasim.review.useMutation({
-    onSuccess: () => {
-      toast.success("تم اعتماد الخدمات المحددة بنجاح.");
+    onSuccess: (_, input) => {
+      toast.success(input.approved === null ? "تم الاعتذار عن الطلب." : "تم اعتماد الخدمات المحددة بنجاح.");
+      setApprovalConfirmation(null);
       setNote("");
       refresh();
     },
     onError: (error: { message: string }) => toast.error(error.message),
+  });
+
+  const revokeApproval = trpc.mawasim.revokeApproval.useMutation({
+    onSuccess: () => {
+      toast.success("تم إلغاء الاعتماد وإعادة الطلب للمراجعة.");
+      setApprovalConfirmation(null);
+      refresh();
+    },
+    onError: error => toast.error(error.message),
   });
 
   const deleteRequest = trpc.mawasim.deleteRequest.useMutation({
@@ -1732,6 +1749,7 @@ export function RequestDetails({
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
+  const isReviewPending = review.isPending || revokeApproval.isPending;
 
   const showReviewSection =
     canApprove &&
@@ -1759,11 +1777,20 @@ export function RequestDetails({
       toast.error("حدد خدمة واحدة على الأقل (بوضع علامة صح وكمية موجبة) للاعتماد.");
       return;
     }
+    setApprovalConfirmation({ action: "approve", quantities: payloadApproved, extraIds: selectedExtraIds, note });
+  };
+
+  const confirmApprovalAction = () => {
+    if (!approvalConfirmation || isReviewPending) return;
+    if (approvalConfirmation.action === "revoke") {
+      revokeApproval.mutate(key);
+      return;
+    }
     review.mutate({
       ...key,
-      approved: payloadApproved,
-      approvedExtraServiceIds: selectedExtraIds,
-      note,
+      approved: approvalConfirmation.quantities,
+      approvedExtraServiceIds: approvalConfirmation.extraIds,
+      note: approvalConfirmation.note,
     });
   };
 
@@ -1786,6 +1813,7 @@ export function RequestDetails({
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
   const disbursedOrdersCount = (request.workOrders ?? []).filter(wo => wo.closure?.disbursementOrderId).length;
+  const isRevocation = approvalConfirmation?.action === "revoke";
 
   return (
     <div className="mt-4 space-y-4 border-t border-border/60 pt-4">
@@ -1806,6 +1834,19 @@ export function RequestDetails({
                   : "تم اعتماد جميع الخدمات (بدون إلزام تاريخ)"
                 : "بانتظار مراجعة واعتماد الخدمات"}
             </div>
+            {showRevokeApproval && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isReviewPending || deleteRequest.isPending}
+                onClick={() => setApprovalConfirmation({ action: "revoke" })}
+                className="mt-2 gap-1.5 rounded-lg text-destructive hover:text-destructive"
+              >
+                <RotateCcw className="size-3.5" />
+                إلغاء الاعتماد
+              </Button>
+            )}
           </div>
           <div className={cn(
             "rounded-xl border px-3 py-2 text-xs",
@@ -2181,7 +2222,7 @@ export function RequestDetails({
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={review.isPending || deleteRequest.isPending}
+              disabled={isReviewPending || deleteRequest.isPending}
               onClick={handleApproveSelected}
               className="gap-1.5 rounded-xl cursor-pointer"
             >
@@ -2192,7 +2233,7 @@ export function RequestDetails({
               <Button
                 type="button"
                 variant="outline"
-                disabled={review.isPending || deleteRequest.isPending}
+                disabled={isReviewPending || deleteRequest.isPending}
                 onClick={handleDeclineClick}
                 className="gap-1.5 rounded-xl border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 cursor-pointer"
               >
@@ -2204,7 +2245,7 @@ export function RequestDetails({
               <Button
                 type="button"
                 variant="outline"
-                disabled={review.isPending || deleteRequest.isPending}
+                disabled={isReviewPending || deleteRequest.isPending}
                 onClick={() => setShowDeleteModal(true)}
                 className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
               >
@@ -2231,7 +2272,7 @@ export function RequestDetails({
           <Button
             type="button"
             variant="outline"
-            disabled={deleteRequest.isPending}
+            disabled={isReviewPending || deleteRequest.isPending}
             onClick={() => setShowDeleteModal(true)}
             className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
           >
@@ -2240,6 +2281,44 @@ export function RequestDetails({
           </Button>
         </div>
       )}
+
+      <AlertDialog open={approvalConfirmation !== null} onOpenChange={open => {
+        if (!open && !isReviewPending) setApprovalConfirmation(null);
+      }}>
+        <AlertDialogContent dir="rtl" className="max-h-[90dvh] overflow-y-auto rounded-2xl">
+          <AlertDialogHeader className="text-right sm:text-right">
+            <AlertDialogTitle>{isRevocation ? "تأكيد إلغاء الاعتماد" : "تأكيد اعتماد الخدمات"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {isRevocation
+                ? "سيعود الطلب إلى قيد المراجعة، وتُتاح الكميات للاعتماد من جديد. سيُشعَر المستفيد بإلغاء الاعتماد."
+                : <>راجع الخدمات والكميات لطلب <bdi>#{request.id}</bdi> الخاص بمسجد {request.mosqueName}. سيُشعَر المستفيد بالكميات المعتمدة.</>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {approvalConfirmation?.action === "approve" && (
+            <ul className="space-y-1.5 rounded-xl border p-3 text-sm">
+              {seasonalServiceIds.filter(service => (approvalConfirmation.quantities[service] ?? 0) > 0).map(service => (
+                <li key={service} className="flex flex-wrap justify-between gap-x-3">
+                  <span>{seasonalServices[service].label}</span>
+                  <span className="font-semibold">{displayQuantity(service, approvalConfirmation.quantities[service] ?? 0)} {seasonalServices[service].unit}</span>
+                </li>
+              ))}
+              {pendingSummary.pendingExtras.filter(extra => approvalConfirmation.extraIds.includes(extra.id)).map(extra => (
+                <li key={extra.id} className="flex flex-wrap justify-between gap-x-3">
+                  <span>{extra.title}</span>
+                  <span className="font-semibold">{extra.quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} {extra.unit}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <AlertDialogFooter className="sm:justify-start">
+            <Button type="button" variant={isRevocation ? "destructive" : "default"} onClick={confirmApprovalAction} disabled={isReviewPending}>
+              {isReviewPending && <Loader2 className="size-4 animate-spin" />}
+              {isRevocation ? "تأكيد إلغاء الاعتماد" : "تأكيد الاعتماد"}
+            </Button>
+            <AlertDialogCancel disabled={isReviewPending}>رجوع</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Modal تأكيد حذف الطلب */}
       <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>

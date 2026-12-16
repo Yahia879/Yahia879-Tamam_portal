@@ -6,11 +6,12 @@ import { recordHandledException } from "../_core/runtime-log";
 import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
 import { disbursementOrders, disbursementRequests, employees, mosques, roles, suppliers, userRoleAssignments, users } from "../../drizzle/schema";
 import {
-  areAllApprovedItemsClosed, buildPerformedFromWorkOrders, carpetArea, evaluateMawasimExceptionState,
+  areAllApprovedItemsClosed, buildPerformedFromWorkOrders, canRevokeSeasonalApproval, carpetArea, evaluateMawasimExceptionState,
   filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getExtraServiceApprovalStatus,
   getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
-  MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_PERMISSION_IDS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
+  MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
+  MAWASIM_PERMISSION_IDS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
@@ -1397,7 +1398,7 @@ export const mawasimRouter = router({
             renderTemplate,
             relatedType: "mawasim_request",
             relatedId: outcome.requestId,
-            triggerId: "beneficiary_mawasim_request_approved",
+            triggerId: MAWASIM_APPROVAL_TRIGGER,
           });
         }
       }
@@ -1405,6 +1406,51 @@ export const mawasimRouter = router({
       recordHandledException("notification.mawasim.review", "NOTIFICATION_FAILED", undefined, notifErr);
       console.error("Error sending Mawasim review notifications:", notifErr);
     }
+  }),
+
+  revokeApproval: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user))) denied();
+    const db = await database();
+    const request = await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      if (!canRevokeSeasonalApproval(request)) {
+        invalid("يمكن إلغاء اعتماد الخدمات قبل إصدار أي أمر عمل أو تسجيل التنفيذ فقط.");
+      }
+
+      await tx.update(mawasimRequests).set({
+        status: "submitted",
+        approved: null,
+        serviceApprovals: null,
+        reviewedBy: null,
+        reviewNote: null,
+        scheduledFor: null,
+        assignedTo: null,
+      }).where(eq(mawasimRequests.id, request.id));
+
+      return request;
+    });
+
+    try {
+      const recipientUserId = await resolveBeneficiaryRecipientId(db, request.applicantId, request.mosqueId);
+      if (recipientUserId) {
+        await createNotification({
+          userId: recipientUserId,
+          type: "warning",
+          title: "إلغاء اعتماد طلب برنامج مواسم",
+          message: MAWASIM_APPROVAL_REVOKED_TEMPLATE.replace(/\{(رقم_الطلب|اسم_المسجد)\}/g, (_, name) =>
+            name === "رقم_الطلب" ? String(request.id) : request.mosqueName,
+          ),
+          relatedType: "mawasim_request",
+          relatedId: request.id,
+          triggerId: MAWASIM_APPROVAL_REVOKED_TRIGGER,
+        });
+      }
+    } catch (error) {
+      recordHandledException("notification.mawasim.revokeApproval", "NOTIFICATION_FAILED", undefined, error);
+      console.error("Error sending Mawasim approval revocation notification:", error);
+    }
+    return { success: true };
   }),
 
   // المرحلة 2: التكليف والجدولة وإنشاء أمر عمل (يدعم دمج أو تفكيك الخدمات وتحديد الساعة والمسؤول المكلّف)
@@ -1584,6 +1630,12 @@ export const mawasimRouter = router({
 
       if (input.workOrderId && targetIdx === -1) {
         notFound();
+      }
+      if (existingOrders[targetIdx]?.status === "cancelled") {
+        invalid("لا يمكن رفع تقرير إغلاق لأمر عمل ملغى.");
+      }
+      if (request.status === "submitted") {
+        invalid("يجب اعتماد خدمات الطلب قبل رفع تقرير الإغلاق.");
       }
 
       // في حال كان الطلب قديماً ومجدولاً بدون أمر عمل مفصّل، ننشئ أمر عمل ضمني للإغلاق

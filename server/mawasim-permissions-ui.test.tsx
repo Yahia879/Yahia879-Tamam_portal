@@ -153,6 +153,32 @@ it("renders the direct disbursement form with fields from the Mawasim closure", 
   expect(html).toContain('value="حساب المورد"');
 });
 
+it("offers approval revocation only to reviewers before a work order is issued", () => {
+  const request = {
+    id: 12, seasonId: 10, status: "approved", mosqueName: "جامع الفاروق",
+    requested: { water: 20 }, approved: { water: 15 },
+    contact: { name: "إمام تجريبي", phone: "0500000000" },
+    snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50, men: null, women: null },
+  };
+  const props = { season: sampleStaffData().season, refresh: vi.fn() };
+  const reviewer = renderToStaticMarkup(<RequestDetails {...props} request={request} canApprove />);
+  expect(reviewer).toContain("إلغاء الاعتماد");
+  expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, approved: { water: 20 } }} canApprove />))
+    .toContain("إلغاء الاعتماد");
+  expect(renderToStaticMarkup(<RequestDetails {...props} request={request} canManage canApprove={false} />))
+    .not.toContain("إلغاء الاعتماد");
+  const order = { id: "wo_12_01", orderNumber: "WO-12-01", services: ["water"], scheduledFor: "2026-04-20", timeSlot: "morning_early" };
+  for (const status of ["scheduled", "cancelled"]) {
+    const withOrder = { ...request, workOrders: [{ ...order, status }] };
+    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove />)).not.toContain("إلغاء الاعتماد");
+  }
+  expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, execution: { performed: { water: 5 } } }} canApprove />))
+    .not.toContain("إلغاء الاعتماد");
+  const reopened = renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, status: "submitted", approved: null }} canApprove />);
+  expect(reopened).not.toContain("إلغاء الاعتماد");
+  expect(reopened).toContain("اعتماد الكميات المحددة");
+});
+
 it("renders capacity cards with each tracked service's icon and booking percentage", () => {
   state.data["mawasim.staff"] = {
     ...sampleStaffData(),

@@ -10,8 +10,12 @@ export const seasonalServices = {
 export type SeasonalService = keyof typeof seasonalServices;
 export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalService[];
 
+export const MAWASIM_APPROVAL_TRIGGER = "beneficiary_mawasim_request_approved";
+export const MAWASIM_APPROVAL_REVOKED_TRIGGER = "beneficiary_mawasim_request_approval_revoked";
 export const MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE =
   "يسرنا إبلاغك باعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الخدمات المعتمدة: {الخدمات_المعتمدة}. {تفاصيل_الجدولة} الملاحظات: {السبب}";
+export const MAWASIM_APPROVAL_REVOKED_TEMPLATE =
+  "تم إلغاء اعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} وإعادته للمراجعة. سيصلك إشعار عند اعتماد الخدمات مجدداً.";
 
 const SEASONAL_SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
   carpet: "الكمية المسموحة للمسجد",
@@ -617,6 +621,16 @@ export function getApprovedServicesSummary(request: {
     approvedExtras,
     hasApproved: approvedServices.length > 0 || approvedExtras.length > 0,
   };
+}
+
+export function canRevokeSeasonalApproval(request: Parameters<typeof getApprovedServicesSummary>[0] & {
+  execution?: SeasonalExecution | null;
+  workOrders?: ReadonlyArray<SeasonalWorkOrder> | null;
+}): boolean {
+  return (request.status === "approved" || request.status === "scheduled") &&
+    getApprovedServicesSummary(request).hasApproved &&
+    !request.execution &&
+    (request.workOrders?.length ?? 0) === 0;
 }
 
 // ============================================================================

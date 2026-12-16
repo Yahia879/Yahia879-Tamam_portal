@@ -237,6 +237,8 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     state.submitGrants = [];
     state.candidateUsers = [];
     state.allowAdmin = false;
+    state.grantedPermissions = null;
+    state.lockedRequestRow = null;
     state.requesterActiveRequests = [];
     state.mawasimExceptions = [];
     state.insertedValues = [];
@@ -1109,6 +1111,61 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     } finally {
       state.lockedRequestRow = null;
     }
+  });
+
+  it.each([12, 20])("revokes an approval of %i cartons before a work order exists and notifies after reapproval", async initialAmount => {
+    notifMocks.createNotification.mockClear();
+    const api = callerFor({ id: 25, role: "project_manager" });
+    const source = { seasonId: 10, requestId: 93 };
+    state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
+    state.grantedPermissions = ["mawasim.view_assigned"];
+    const order = { id: "wo_93_1", orderNumber: "WO-93-01", services: ["water"], status: "scheduled", scheduledFor: "2026-04-20" };
+    const request = {
+      id: 93, seasonId: 10, mosqueId: 201, mosqueName: "مسجد النور", applicantId: 42, status: "approved",
+      requested: { water: 20 }, approved: { water: initialAmount }, serviceApprovals: { services: { water: { status: "approved" } } },
+      scheduledFor: null, assignedTo: null, reviewedBy: 25, reviewNote: "الاعتماد الأول", workOrders: [],
+      snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+    state.lockedRequestRow = request;
+    await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    state.grantedPermissions.push("mawasim.approve_requests");
+    for (const status of ["scheduled", "cancelled", "completed"]) {
+      state.lockedRequestRow = { ...request, workOrders: [{ ...order, status }] };
+      await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("قبل إصدار أي أمر عمل") });
+    }
+    state.lockedRequestRow = { ...request, execution: { performed: { water: 10 } } };
+    await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(notifMocks.createNotification).not.toHaveBeenCalled();
+
+    state.lockedRequestRow = { ...request, workOrders: [{ ...order, status: "cancelled" }] };
+    await expect(api.closeWorkOrder({
+      ...source, workOrderId: order.id,
+      items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون",
+        approvedQuantity: initialAmount, actualQuantity: 20, defaultUnitPriceSar: 10, unitPriceSar: 10, actualAmountSar: 200 }],
+    })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("أمر عمل ملغى") });
+
+    state.lockedRequestRow = request;
+    await expect(api.revokeApproval(source)).resolves.toEqual({ success: true });
+    const revoked = state.updatedMosques.at(-1)?.vals;
+    expect(revoked).toEqual({
+      status: "submitted", approved: null, serviceApprovals: null, reviewedBy: null, reviewNote: null,
+      scheduledFor: null, assignedTo: null,
+    });
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 42, relatedId: 93, triggerId: "beneficiary_mawasim_request_approval_revoked",
+      message: expect.stringContaining("وإعادته للمراجعة"),
+    }));
+    state.lockedRequestRow = { ...request, ...revoked };
+    await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(notifMocks.createNotification).toHaveBeenCalledTimes(1);
+
+    await api.review({ ...source, approved: { water: 8 }, note: "اعتماد الكمية المحدّثة" });
+    expect(state.updatedMosques.at(-1)?.vals).toMatchObject({ status: "approved", approved: { water: 8 }, scheduledFor: null });
+    expect(notifMocks.createNotification).toHaveBeenLastCalledWith(expect.objectContaining({
+      userId: 42, relatedId: 93, triggerId: "beneficiary_mawasim_request_approved",
+      message: expect.stringContaining("سقيا الماء: ٨ كرتون"),
+    }));
   });
 
   it("allows staff to attach extra services (audio/carpet/other) even when disabled and aggregates them as season expenses", async () => {
