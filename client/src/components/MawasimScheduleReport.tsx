@@ -10,6 +10,7 @@ import {
   type SeasonalExtraServiceItem,
   type SeasonalQuantities,
   type SeasonalSettings,
+  type SeasonalWorkOrder,
 } from "@shared/mawasim";
 
 export interface MawasimPrintableRequest {
@@ -70,10 +71,14 @@ function formatDateValue(value: Date | string | null | undefined): string {
 export function MawasimScheduleReportDocument({
   request,
   season,
+  workOrder,
+  mode = "work_order",
   orgSettings,
 }: {
   request: MawasimPrintableRequest;
   season: MawasimPrintableSeason;
+  workOrder?: SeasonalWorkOrder | null;
+  mode?: "work_order" | "closure";
   orgSettings?: {
     organizationName?: string | null;
     officialReportsName?: string | null;
@@ -89,9 +94,17 @@ export function MawasimScheduleReportDocument({
 
   const governorate = getSeasonalGovernorate({ governorate: request.governorate ?? null }) || "—";
   const city = getSeasonalCity({ snapshot: request.snapshot, mosqueCity: request.mosqueCity ?? null }) || "—";
-  const requestedServices = seasonalServiceIds.filter(
-    service => (request.requested[service] ?? 0) > 0 || (request.approved?.[service] ?? 0) > 0,
-  );
+  const requestedServices = workOrder
+    ? workOrder.services
+    : seasonalServiceIds.filter(
+        service => (request.requested[service] ?? 0) > 0 || (request.approved?.[service] ?? 0) > 0,
+      );
+  const visibleExtras = workOrder
+    ? (request.extraServices ?? []).filter(ex => (workOrder.extraServiceIds ?? []).includes(ex.id))
+    : (request.extraServices ?? []);
+  const isClosureMode = mode === "closure" && Boolean(workOrder?.closure);
+  const showRequestSchedule = !workOrder && mode !== "closure";
+  const closure = workOrder?.closure ?? null;
   const { men, women } = request.snapshot;
 
   return (
@@ -126,15 +139,17 @@ export function MawasimScheduleReportDocument({
               <span className="font-bold">تاريخ الطلب:</span>
               <span className="border-b border-dotted border-gray-400 px-2 sm:px-3">{formatDateValue(request.createdAt)}</span>
             </div>
-            <div className="flex gap-2 justify-center sm:justify-end print:justify-end">
+            {showRequestSchedule && <div className="flex gap-2 justify-center sm:justify-end print:justify-end">
               <span className="font-bold">موعد التنفيذ:</span>
               <span className="border-b border-dotted border-gray-400 px-2 sm:px-3 font-mono font-bold text-[#1a5f4a]">
                 {request.scheduledFor || "—"}
               </span>
-            </div>
+            </div>}
             <div className="flex gap-2 justify-center sm:justify-end print:justify-end">
-              <span className="font-bold">رقم الطلب:</span>
-              <span className="border-b border-dotted border-gray-400 px-2 sm:px-3 font-mono">#{request.id}</span>
+              <span className="font-bold">{workOrder ? "رقم أمر العمل:" : "رقم الطلب:"}</span>
+              <span className="border-b border-dotted border-gray-400 px-2 sm:px-3 font-mono">
+                {workOrder ? `${workOrder.orderNumber} (طلب #${request.id})` : `#${request.id}`}
+              </span>
             </div>
           </div>
         </div>
@@ -145,7 +160,11 @@ export function MawasimScheduleReportDocument({
           style={{ backgroundColor: "#1a5f4a", color: "white" }}
         >
           <h1 className="text-lg sm:text-2xl font-bold leading-snug">
-            أمر العمل — جدول تنفيذ طلب برنامج مواسم
+            {isClosureMode
+              ? `تقرير الإغلاق الفعلي — أمر العمل ${workOrder?.orderNumber}`
+              : workOrder
+                ? `أمر العمل (${workOrder.orderNumber}) — برنامج مواسم`
+                : "أمر العمل — جدول تنفيذ طلب برنامج مواسم"}
           </h1>
           <p className="text-xs sm:text-sm opacity-90 mt-1 break-words">
             {season.title} ({season.hijriYear} هـ) — {request.mosqueName}
@@ -224,7 +243,7 @@ export function MawasimScheduleReportDocument({
             className="font-bold py-2 px-3 sm:px-4 rounded mb-3 flex items-center leading-snug text-xs sm:text-base"
             style={{ backgroundColor: "#d4a574", color: "#5d4037" }}
           >
-            2. معلومات المسجد وموعد التنفيذ:
+            {showRequestSchedule ? "2. معلومات المسجد وموعد التنفيذ:" : "2. معلومات المسجد:"}
           </h3>
 
           <div className="sm:hidden print:hidden grid grid-cols-1 gap-2 text-xs">
@@ -246,15 +265,15 @@ export function MawasimScheduleReportDocument({
               <span className="font-bold text-gray-500 text-[11px]">العنوان التفصيلي</span>
               <span className="text-gray-900">{request.snapshot.address || "—"}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${showRequestSchedule ? "grid-cols-2" : "grid-cols-1"}`}>
               <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2.5 flex flex-col gap-0.5">
                 <span className="font-bold text-gray-500 text-[11px]">عدد المصلين</span>
                 <span className="text-gray-900">{request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ</span>
               </div>
-              <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2.5 flex flex-col gap-0.5">
+              {showRequestSchedule && <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2.5 flex flex-col gap-0.5">
                 <span className="font-bold text-gray-500 text-[11px]">موعد التنفيذ المجدول</span>
                 <span className="font-bold text-[#1a5f4a] font-mono">{request.scheduledFor || "—"}</span>
-              </div>
+              </div>}
             </div>
           </div>
 
@@ -287,14 +306,14 @@ export function MawasimScheduleReportDocument({
                     </td>
                   </tr>
                 )}
-                <tr className="border-b">
+                {showRequestSchedule && <tr className="border-b">
                   <td className="py-2.5 px-2 bg-gray-50/60 font-bold text-gray-600">موعد التنفيذ المجدول:</td>
-                  <td className="py-2.5 px-3 font-bold text-[#1a5f4a] font-mono">{request.scheduledFor || "—"}</td>
-                  <td className="py-2.5 px-2 bg-gray-50/60 font-bold text-gray-600">المكلّف بالتنفيذ:</td>
-                  <td className="py-2.5 px-3 font-semibold text-gray-900">
-                    {request.assignee?.trim() || "غير محدد"}
+                  <td className="py-2.5 px-3 font-bold text-[#1a5f4a] font-mono">
+                    {request.scheduledFor || "—"}
                   </td>
-                </tr>
+                  <td className="py-2.5 px-2 bg-gray-50/60 font-bold text-gray-600">المكلّف بالتنفيذ:</td>
+                  <td className="py-2.5 px-3 font-semibold text-gray-900">{request.assignee?.trim() || "غير محدد"}</td>
+                </tr>}
               </tbody>
             </table>
           </div>
@@ -357,24 +376,24 @@ export function MawasimScheduleReportDocument({
             </table>
           </div>
 
-          {request.extraServices && request.extraServices.length > 0 && (
+          {visibleExtras.length > 0 && (
             <div className="overflow-x-auto w-full mb-3">
               <table className="w-full border text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-amber-50/90 border-b">
                     <th className="p-2 sm:p-2.5 text-right font-bold text-[#5d4037]">خدمات إضافية مرفقة (مصرف للموسم)</th>
                     <th className="p-2 sm:p-2.5 text-center font-bold text-[#5d4037]">الكمية</th>
-                    <th className="p-2 sm:p-2.5 text-right font-bold text-[#5d4037]">ملاحظات</th>
+                    {!isClosureMode && <th className="p-2 sm:p-2.5 text-right font-bold text-[#5d4037]">ملاحظات</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {request.extraServices.map(item => (
+                  {visibleExtras.map(item => (
                     <tr key={item.id} className="border-b">
                       <td className="p-2 sm:p-2.5 font-semibold text-gray-900">{item.title}</td>
                       <td className="p-2 sm:p-2.5 text-center font-bold text-[#1a5f4a] tabular-nums">
                         {item.quantity} {item.unit}
                       </td>
-                      <td className="p-2 sm:p-2.5 text-right text-gray-600">{item.notes || "—"}</td>
+                      {!isClosureMode && <td className="p-2 sm:p-2.5 text-right text-gray-600">{item.notes || "—"}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -382,9 +401,90 @@ export function MawasimScheduleReportDocument({
             </div>
           )}
 
-          {(request.specialRequest || request.contact?.reason || request.reviewNote) && (
+          {workOrder?.notes && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-xs mb-3">
+              <strong className="text-[#1a5f4a]">توجيهات أمر العمل: </strong>
+              <span className="text-gray-800">{workOrder.notes}</span>
+            </div>
+          )}
+
+          {/* القسم الرابع: تقرير الإغلاق الفعلي (عند وجوده) */}
+          {closure && (
+            <div className="mt-5 mb-4">
+              <h3
+                className="font-bold py-2 px-3 sm:px-4 rounded mb-3 flex items-center justify-between leading-snug text-xs sm:text-base"
+                style={{ backgroundColor: "#1a5f4a", color: "white" }}
+              >
+                <span>4. تقرير الإغلاق الفعلي والكميات المنفّذة ({closure.closedAt}):</span>
+                {closure.disbursementOrderNumber && (
+                  <span className="text-xs font-mono bg-white/15 px-2.5 py-0.5 rounded">
+                    أمر الصرف: {closure.disbursementOrderNumber}
+                  </span>
+                )}
+              </h3>
+              <div className="overflow-x-auto w-full">
+                <table className="w-full border text-xs sm:text-sm mb-3">
+                  <thead>
+                    <tr className="bg-emerald-50 border-b">
+                      <th className="p-2 text-right font-bold">البند / الخدمة</th>
+                      <th className="p-2 text-center font-bold">الكمية المعتمدة</th>
+                      <th className="p-2 text-center font-bold">الكمية الفعلية المنفّذة</th>
+                      <th className="p-2 text-center font-bold">سعر الوحدة (ريال)</th>
+                      <th className="p-2 text-center font-bold">المبلغ الفعلي (ريال)</th>
+                      {!isClosureMode && <th className="p-2 text-right font-bold">ملاحظات</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {closure.items.map(it => {
+                      const excess = Number(Math.max(0, Number(it.actualQuantity || 0) - Number(it.approvedQuantity || 0)).toFixed(2));
+                      return (
+                        <tr key={it.id} className="border-b">
+                          <td className="p-2 font-semibold text-gray-900">
+                            {it.label}
+                            {!it.delivered && <span className="mr-1 text-[10px] text-amber-700">(لم يُنفّذ)</span>}
+                            {excess > 0 && (
+                              <span className="mr-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                تجاوز (+{excess} {it.unit})
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-center tabular-nums text-gray-600">{it.approvedQuantity} {it.unit}</td>
+                          <td className="p-2 text-center font-bold tabular-nums text-[#1a5f4a]">{it.actualQuantity} {it.unit}</td>
+                          <td className="p-2 text-center tabular-nums text-gray-700">{it.unitPriceSar.toLocaleString("ar-SA", { maximumFractionDigits: 2 })}</td>
+                          <td className="p-2 text-center font-bold tabular-nums text-gray-900">{it.actualAmountSar.toLocaleString("ar-SA", { maximumFractionDigits: 2 })}</td>
+                          {!isClosureMode && <td className="p-2 text-right text-gray-600 text-xs">{it.notes || "—"}</td>}
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-emerald-50/70 font-bold">
+                      <td colSpan={4} className="p-2.5 text-right text-[#1a5f4a]">
+                        إجمالي المبلغ الفعلي المستحق للصرف
+                      </td>
+                      <td colSpan={isClosureMode ? 1 : 2} className="p-2.5 text-center text-base font-extrabold text-[#1a5f4a] tabular-nums">
+                        {closure.totalAmountSar.toLocaleString("ar-SA", { maximumFractionDigits: 2 })} ريال
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {closure.hasQuantityOverrun && closure.overrunSummary && (
+                <div className="mb-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                  <strong>تنبيه تجاوز عن الكمية المعتمدة: </strong>
+                  <span>{closure.overrunSummary}</span>
+                </div>
+              )}
+              {!isClosureMode && closure.notes && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 text-xs">
+                  <strong className="text-[#1a5f4a]">ملاحظات الإغلاق: </strong>
+                  <span className="text-gray-800">{closure.notes}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {((showRequestSchedule && request.specialRequest) || request.contact?.reason || request.reviewNote) && (
             <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3 text-xs space-y-1.5">
-              {request.specialRequest && (
+              {showRequestSchedule && request.specialRequest && (
                 <p>
                   <strong className="text-[#5d4037]">طلب خاص: </strong>
                   <span className="text-gray-800">{request.specialRequest}</span>

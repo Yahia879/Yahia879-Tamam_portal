@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
@@ -65,13 +67,53 @@ const SADAD_BILLERS: Record<string, string> = {
   "090": "الشركة الوطنية للغاز والتصنيع (غازكو)"
 };
 
+type MawasimOrderSource = inferRouterInputs<AppRouter>["mawasim"]["disbursementDraft"];
+type MawasimOrderDraft = inferRouterOutputs<AppRouter>["mawasim"]["disbursementDraft"];
+
 export default function NewDirectDisbursementOrder() {
+  const search = useSearch();
+  const params = new URLSearchParams(search);
+  if (params.get("source") === "mawasim") {
+    return <MawasimDirectOrder key={search} source={{
+      seasonId: Number(params.get("seasonId")),
+      requestId: Number(params.get("requestId")),
+      workOrderId: params.get("workOrderId")?.trim() ?? "",
+    }} />;
+  }
+  return <DirectOrderForm />;
+}
+
+function MawasimDirectOrder({ source }: { source: MawasimOrderSource }) {
+  const returnUrl = `/mawasim?seasonId=${source.seasonId}`;
+  const valid = Number.isSafeInteger(source.seasonId) && source.seasonId > 0 &&
+    Number.isSafeInteger(source.requestId) && source.requestId > 0 &&
+    source.workOrderId.length > 0 && source.workOrderId.length <= 64;
+  const draft = trpc.mawasim.disbursementDraft.useQuery(source, { enabled: valid, retry: false });
+  if (draft.data) return <DirectOrderForm mawasim={{ source, draft: draft.data, returnUrl }} />;
+
+  return (
+    <DashboardLayout tabletNavigation>
+      <div className="mx-auto max-w-4xl space-y-4 text-right" dir="rtl">
+        <p role={valid && draft.isPending ? "status" : "alert"}>
+          {!valid ? "رابط أمر العمل غير مكتمل." : draft.error?.message || "جاري تحميل بيانات أمر الصرف من مواسم..."}
+        </p>
+        <Button asChild variant="outline"><Link href={valid ? returnUrl : "/mawasim"}>العودة إلى مواسم</Link></Button>
+      </div>
+    </DashboardLayout>
+  );
+}
+
+function DirectOrderForm({ mawasim }: {
+  mawasim?: { source: MawasimOrderSource; draft: MawasimOrderDraft; returnUrl: string };
+}) {
   const { user } = useAuth();
   const [, navigate] = useLocation();
+  const search = useSearch();
+  const utils = trpc.useUtils();
 
   // الحالات والخطوات
   const [step, setStep] = useState<number>(1);
-  const [requestType, setRequestType] = useState<string>("supplier_one_time");
+  const [requestType, setRequestType] = useState<string>(mawasim ? "mawasim" : "supplier_one_time");
   const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(false);
 
   // حالات أوامر الشراء وخطابات المسؤولية المجتمعية
@@ -90,20 +132,20 @@ export default function NewDirectDisbursementOrder() {
   // بيانات النموذج
   const [formData, setFormData] = useState({
     fundingSupport: "",
-    mainProjectName: "",
-    customProjectName: "",
-    requiredWorksDesc: "",
-    title: "",
-    amount: 0,
+    mainProjectName: mawasim?.draft.mainProjectName ?? "",
+    customProjectName: mawasim?.draft.customProjectName ?? "",
+    requiredWorksDesc: mawasim?.draft.description ?? "",
+    title: mawasim?.draft.title ?? "",
+    amount: mawasim?.draft.amount ?? 0,
     dateMiladi: new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
     linkName: "",
     linkUrl: "",
     
     // بيانات المستفيد
-    beneficiaryName: "",
-    beneficiaryBank: "",
-    beneficiaryIban: "",
-    bankAccountName: "",
+    beneficiaryName: mawasim?.draft.beneficiaryName ?? "",
+    beneficiaryBank: mawasim?.draft.beneficiaryBank ?? "",
+    beneficiaryIban: mawasim?.draft.beneficiaryIban ?? "",
+    bankAccountName: mawasim?.draft.bankAccountName ?? "",
     sadadNumber: "",
     billerCode: "",
     billerName: "",
@@ -114,7 +156,7 @@ export default function NewDirectDisbursementOrder() {
   const { data: mainProjectsData } = trpc.categories.getCategoryByType.useQuery({ type: "main_projects" });
   const { data: sadadBillersData } = trpc.categories.getCategoryByType.useQuery({ type: "sadad_billers" });
   const { data: allSuppliers } = trpc.suppliers.getActiveSuppliers.useQuery({ includeUnapproved: true });
-  const { data: approvedProcurement, isLoading: isLoadingProcurement } = trpc.disbursements.getApprovedProcurementOrders.useQuery();
+  const { data: approvedProcurement, isLoading: isLoadingProcurement } = trpc.disbursements.getApprovedProcurementOrders.useQuery(undefined, { enabled: !mawasim });
 
   // تصفية الأوامر المعتمدة حسب نوع الصرف
   const filteredProcurementOrders = useMemo(() => {
@@ -130,14 +172,14 @@ export default function NewDirectDisbursementOrder() {
 
   // التحقق مما إذا كان المستند ممرراً عبر الرابط لتثبيته
   const hasUrlOrder = useMemo(() => {
-    if (typeof window === "undefined") return false;
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(search);
     return Boolean(params.get("po") || params.get("csr") || params.get("orderNumber") || params.get("letterNumber"));
-  }, []);
+  }, [search]);
 
   // استخراج معلمات URL إن وجدت (للربط المباشر من صفحات المشتريات)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    if (mawasim) return;
+    const params = new URLSearchParams(search);
     const poNum = params.get("po");
     const csrNum = params.get("csr");
     const src = params.get("source");
@@ -155,7 +197,7 @@ export default function NewDirectDisbursementOrder() {
         setSelectedOrderNumber(ordNum.trim());
       }
     }
-  }, [window.location.search]);
+  }, [mawasim, search]);
 
   // إذا تم اختيار نوع الصرف ولم يتم تحديد رقم المستند بعد، وكان هناك مستند واحد فقط متاح، حدده تلقائياً
   useEffect(() => {
@@ -270,8 +312,7 @@ export default function NewDirectDisbursementOrder() {
   const createDirectOrderMutation = trpc.disbursements.createDirectOrder.useMutation({
     onSuccess: (data) => {
       toast.success("تم إنشاء أمر الصرف المباشر بنجاح");
-      const searchParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
-      const returnUrl = searchParams.get("returnUrl");
+      const returnUrl = new URLSearchParams(search).get("returnUrl");
       if (returnUrl) {
         navigate(returnUrl);
       } else {
@@ -283,10 +324,31 @@ export default function NewDirectDisbursementOrder() {
     },
   });
 
+  const createMawasimOrder = trpc.mawasim.createDisbursementOrder.useMutation({
+    onSuccess: data => {
+      toast.success(`تم إصدار أمر الصرف رقم ${data.orderNumber} بنجاح.`);
+      void utils.mawasim.staff.invalidate();
+      void utils.mawasim.workOrder.invalidate();
+      void utils.disbursements.invalidate();
+      navigate(mawasim?.returnUrl ?? "/mawasim");
+    },
+    onError: error => toast.error(error.message),
+  });
+  const isSaving = createDirectOrderMutation.isPending || createMawasimOrder.isPending;
+
   // معالجة تغيير اسم المستفيد والبحث عن مورد متطابق للتعبئة التلقائية
   const handleBeneficiaryNameChange = (val: string) => {
     setFormData(prev => {
       const matched = allSuppliers?.find(s => s.name.trim() === val.trim());
+      if (mawasim && prev.beneficiaryName.trim() !== val.trim()) {
+        return {
+          ...prev,
+          beneficiaryName: val,
+          bankAccountName: matched?.bankAccountName || matched?.name || "",
+          beneficiaryBank: matched?.bankName || "",
+          beneficiaryIban: matched?.iban || "",
+        };
+      }
       if (matched) {
         return {
           ...prev,
@@ -407,6 +469,32 @@ export default function NewDirectDisbursementOrder() {
       }
     }
 
+    if (mawasim) {
+      const beneficiaryName = formData.beneficiaryName.trim();
+      const supplierId = beneficiaryName === mawasim.draft.beneficiaryName.trim()
+        ? mawasim.draft.supplierId
+        : allSuppliers?.find(supplier => supplier.name.trim() === beneficiaryName)?.id ?? null;
+      createMawasimOrder.mutate({
+        ...mawasim.source,
+        supplierId,
+        title: formData.title,
+        description: formData.requiredWorksDesc,
+        customProjectName: formData.customProjectName,
+        fundingSupport: formData.fundingSupport,
+        expectedAmount: formData.amount,
+        dateMiladi: formData.dateMiladi,
+        beneficiaryName,
+        beneficiaryBank: formData.beneficiaryBank,
+        beneficiaryIban: formData.beneficiaryIban,
+        beneficiaryAccountName: formData.bankAccountName,
+        attachment: formData.linkUrl.trim() ? {
+          name: formData.linkName.trim() || "رابط خارجي",
+          url: formData.linkUrl.trim(),
+        } : undefined,
+      });
+      return;
+    }
+
     const isSadad = requestType === "sadad_invoice";
     const isProcurement = requestType === "purchase_order" || requestType === "csr_letter";
     const selectedProcOrder = approvedProcurement?.find((o: any) => o.orderNumber === selectedOrderNumber);
@@ -483,8 +571,7 @@ export default function NewDirectDisbursementOrder() {
               onClick={() => {
                 if (step === 2) setStep(1);
                 else {
-                  const searchParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
-                  const returnUrl = searchParams.get("returnUrl");
+                  const returnUrl = mawasim?.returnUrl ?? new URLSearchParams(search).get("returnUrl");
                   if (returnUrl) {
                     navigate(returnUrl);
                   } else if (typeof window !== "undefined" && window.history.length > 1) {
@@ -540,12 +627,13 @@ export default function NewDirectDisbursementOrder() {
                   <Select
                     value={requestType}
                     onValueChange={handleRequestTypeChange}
-                    disabled={hasUrlOrder}
+                    disabled={hasUrlOrder || Boolean(mawasim)}
                   >
                     <SelectTrigger className="text-right border-border focus:ring-primary rounded-xl h-11 bg-background w-full disabled:opacity-75 disabled:cursor-not-allowed" dir="rtl">
                       <SelectValue placeholder="اختر نوع الصرف" />
                     </SelectTrigger>
                     <SelectContent>
+                      {mawasim && <SelectItem value="mawasim">مستحقات تنفيذ أعمال برنامج مواسم</SelectItem>}
                       <SelectItem value="supplier_one_time" className="text-right">سداد مورد لمرة واحدة بفاتورة</SelectItem>
                       <SelectItem value="sadad_invoice" className="text-right">فواتير نظام سداد</SelectItem>
                       <SelectItem value="misc_expenses" className="text-right">مصروفات منوعة</SelectItem>
@@ -765,12 +853,13 @@ export default function NewDirectDisbursementOrder() {
                     <Select
                       value={formData.mainProjectName || ""}
                       onValueChange={(value) => setFormData({ ...formData, mainProjectName: value })}
+                      disabled={Boolean(mawasim)}
                     >
                       <SelectTrigger className="text-right border-border focus:ring-primary rounded-xl h-11 bg-background w-full" dir="rtl">
                         <SelectValue placeholder="اختر اسم المشروع الرئيسي" />
                       </SelectTrigger>
                       <SelectContent dir="rtl">
-                        {mainProjectsData?.values?.map((val: any) => (
+                        {mawasim ? <SelectItem value={mawasim.draft.mainProjectName}>{mawasim.draft.mainProjectName}</SelectItem> : mainProjectsData?.values?.map((val: any) => (
                           <SelectItem key={val.id} value={val.valueAr} className="text-right">
                             {val.valueAr}
                           </SelectItem>
@@ -842,14 +931,14 @@ export default function NewDirectDisbursementOrder() {
                       type="number"
                       placeholder="0.00"
                       value={formData.amount || ""}
-                      readOnly={requestType === "purchase_order" || requestType === "csr_letter"}
+                      readOnly={Boolean(mawasim) || requestType === "purchase_order" || requestType === "csr_letter"}
                       onChange={(e) => {
-                        if (requestType !== "purchase_order" && requestType !== "csr_letter") {
+                        if (!mawasim && requestType !== "purchase_order" && requestType !== "csr_letter") {
                           setFormData({ ...formData, amount: parseFloat(e.target.value) || 0 });
                         }
                       }}
                       className={`border-border rounded-xl h-11 text-right ${
-                        (requestType === "purchase_order" || requestType === "csr_letter")
+                        (mawasim || requestType === "purchase_order" || requestType === "csr_letter")
                           ? "bg-muted/50 font-mono font-bold text-primary cursor-default"
                           : ""
                       }`}
@@ -1250,10 +1339,10 @@ export default function NewDirectDisbursementOrder() {
             <div className="flex flex-col sm:flex-row-reverse items-stretch sm:items-center justify-between border-t border-border/60 pt-4 gap-3">
               <Button
                 onClick={handleSubmit}
-                disabled={createDirectOrderMutation.isPending}
+                disabled={isSaving}
                 className="gradient-primary text-white font-bold px-6 sm:px-8 h-11 rounded-xl shadow-sm text-xs sm:text-sm w-full sm:w-auto cursor-pointer"
               >
-                {createDirectOrderMutation.isPending ? "جاري الحفظ..." : "تأكيد وإنشاء أمر الصرف"}
+                {isSaving ? "جاري الحفظ..." : "تأكيد وإنشاء أمر الصرف"}
               </Button>
               <Button
                 variant="outline"

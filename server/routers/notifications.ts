@@ -314,7 +314,7 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
   // مشغلات إشعارات برنامج مواسم (الأدوار والمستفيد)
   mawasim_request_submitted: "وصل طلب جديد في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) من {اسم_المستفيد} وهو بانتظار المراجعة.",
   beneficiary_mawasim_request_submitted: "تم استلام طلبك في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) وهو قيد المراجعة.",
-  beneficiary_mawasim_request_approved: "يسرنا إبلاغك باعتماد طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} وموعد التنفيذ المجدول {موعد_التنفيذ}. الملاحظات: {السبب}",
+  beneficiary_mawasim_request_scheduled: "تم تحديد موعد تنفيذ خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بتاريخ {موعد_التنفيذ} — {الفترة_الزمنية}.",
   beneficiary_mawasim_request_rejected: "نعتذر عن عدم إمكانية تنفيذ طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بسبب: {السبب}.",
 };
 
@@ -514,6 +514,7 @@ export async function createNotification(data: {
   relatedType?: string;
   relatedId?: number;
   triggerId?: string;
+  renderTemplate?: (template: string) => string;
 }) {
   const db = await getDb();
   if (!db) return null;
@@ -874,9 +875,11 @@ export async function createNotification(data: {
         .limit(1);
 
       if (template && template.length > 0 && template[0].templateMessage) {
-        const defaultTpl = DEFAULT_TEMPLATES[triggerId];
-        if (defaultTpl) {
-          customizedMessage = formatCustomMessage(defaultTpl, template[0].templateMessage, data.message, triggerId);
+        const customTemplate = template[0].templateMessage;
+        if (data.renderTemplate) {
+          customizedMessage = data.renderTemplate(customTemplate);
+        } else if (DEFAULT_TEMPLATES[triggerId]) {
+          customizedMessage = formatCustomMessage(DEFAULT_TEMPLATES[triggerId], customTemplate, data.message, triggerId);
         }
       }
     }

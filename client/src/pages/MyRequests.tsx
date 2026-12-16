@@ -40,9 +40,11 @@ import { ProgramIcon } from "@/components/ProgramIcon";
 import BeneficiaryLayout from "@/components/BeneficiaryLayout";
 import { displayQuantity } from "@/components/MawasimRequestForm";
 import {
+  formatSeasonalTimeSlot,
   seasonalServiceIds,
   seasonalServices,
   seasonalStatusLabels,
+  seasonalWorkOrderStatusLabels,
 } from "@shared/mawasim";
 
 const PAGE_SIZE = 10;
@@ -854,11 +856,15 @@ export default function MyRequests() {
                               >
                                 <span className="font-semibold text-foreground">{service.label}:</span>
                                 <span>{displayQuantity(serviceId, amount)} {service.unit}</span>
-                                {approved != null && (
+                                {approved != null && approved > 0 ? (
                                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                                     • المعتمد {displayQuantity(serviceId, approved)}
                                   </span>
-                                )}
+                                ) : req.approved && Object.values(req.approved).some((v: any) => Number(v) > 0) ? (
+                                  <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                    • مؤجل بانتظار الدعم
+                                  </span>
+                                ) : null}
                               </div>
                             );
                           })}
@@ -872,6 +878,39 @@ export default function MyRequests() {
                             </div>
                           ))}
                         </div>
+
+                        {Array.isArray((req as any).workOrders) && (req as any).workOrders.filter((wo: any) => wo.status !== "cancelled").length > 0 && (
+                          <div className="space-y-1.5 border-t border-border/50 pt-2">
+                            <p className="text-[11px] font-bold text-foreground">مواعيد التنفيذ المجدولة:</p>
+                            <div className="flex flex-wrap gap-2">
+                              {(req as any).workOrders
+                                .filter((wo: any) => wo.status !== "cancelled")
+                                .map((wo: any) => {
+                                  const svcLabels = [
+                                    ...(wo.services ?? []).map((s: keyof typeof seasonalServices) => seasonalServices[s]?.label ?? s),
+                                    ...((req.extraServices ?? []) as any[])
+                                      .filter((ex: any) => (wo.extraServiceIds ?? []).includes(ex.id))
+                                      .map((ex: any) => ex.title),
+                                  ];
+                                  return (
+                                    <div
+                                      key={wo.id}
+                                      className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/50 dark:border-indigo-900/50 dark:bg-indigo-950/20 px-2.5 py-1 text-[11px]"
+                                    >
+                                      <span className="font-bold text-indigo-800 dark:text-indigo-300">{svcLabels.join("، ")}:</span>
+                                      <span className="font-mono font-semibold text-foreground">{wo.scheduledFor}</span>
+                                      <span className="text-muted-foreground">
+                                        ({formatSeasonalTimeSlot(wo.timeSlot, wo.customTimeFrom, wo.customTimeTo)})
+                                      </span>
+                                      <span className="rounded bg-white/80 dark:bg-black/20 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                                        {seasonalWorkOrderStatusLabels[wo.status as keyof typeof seasonalWorkOrderStatusLabels] ?? wo.status}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
 
                         {req.reviewNote && (
                           <p className="text-[11px] text-muted-foreground border-t border-border/50 pt-2">

@@ -10,6 +10,9 @@ export const seasonalServices = {
 export type SeasonalService = keyof typeof seasonalServices;
 export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalService[];
 
+export const MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE =
+  "يسرنا إبلاغك باعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الخدمات المعتمدة: {الخدمات_المعتمدة}. {تفاصيل_الجدولة} الملاحظات: {السبب}";
+
 const SEASONAL_SERVICE_LIMIT_LABELS: Partial<Record<SeasonalService, string>> = {
   carpet: "الكمية المسموحة للمسجد",
   water: "كمية كراتين المياه المتاحة",
@@ -23,8 +26,57 @@ export function seasonalServiceLimitLabel(service: SeasonalService): string | nu
 }
 export const seasonalRequestStatuses = ["submitted", "approved", "scheduled", "completed", "rejected"] as const;
 export const seasonalStatusLabels: Record<typeof seasonalRequestStatuses[number], string> = {
-  submitted: "قيد المراجعة", approved: "معتمد", scheduled: "مجدول", completed: "منفّذ", rejected: "معتذر عنه",
+  submitted: "قيد المراجعة",
+  approved: "معتمد",
+  scheduled: "مجدول",
+  completed: "مغلق ومنفّذ",
+  rejected: "معتذر عنه",
 };
+
+export const seasonalTimeSlotIds = [
+  "morning_early",
+  "morning_late",
+  "afternoon",
+  "evening",
+  "custom",
+] as const;
+export type SeasonalTimeSlot = (typeof seasonalTimeSlotIds)[number];
+
+export const seasonalTimeSlotLabels: Record<SeasonalTimeSlot, string> = {
+  morning_early: "الفترة الصباحية الأولى (7:00 ص - 10:00 ص)",
+  morning_late: "الفترة الصباحية الثانية (10:00 ص - 1:00 م)",
+  afternoon: "فترة الظهيرة والعصر (1:00 م - 4:00 م)",
+  evening: "الفترة المسائية (4:00 م - 8:00 م)",
+  custom: "فترة مخصصة",
+};
+
+function formatTime24ToArabic12(timeStr: string): string {
+  const trimmed = timeStr.trim();
+  const match = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (!match) return trimmed;
+  const h24 = Number(match[1]);
+  const mins = match[2];
+  if (Number.isNaN(h24) || h24 < 0 || h24 > 23) return trimmed;
+  const period = h24 >= 12 ? "م" : "ص";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${mins} ${period}`;
+}
+
+export function formatSeasonalTimeSlot(
+  slot?: SeasonalTimeSlot | null,
+  customFrom?: string | null,
+  customTo?: string | null,
+): string {
+  if (!slot) return "—";
+  if (slot === "custom") {
+    const from = customFrom?.trim();
+    const to = customTo?.trim();
+    if (from && to) return `من ${formatTime24ToArabic12(from)} إلى ${formatTime24ToArabic12(to)}`;
+    if (from) return `الساعة ${formatTime24ToArabic12(from)}`;
+    return seasonalTimeSlotLabels.custom;
+  }
+  return seasonalTimeSlotLabels[slot] ?? slot;
+}
 
 export * from "./mawasimPermissions";
 
@@ -157,11 +209,14 @@ export function getSeasonalMosqueProfileUpdates(
 }
 
 export const seasonalExecutionSchema = z.object({
-  men: prayerMeasurementsSchema,
-  women: prayerMeasurementsSchema.nullable(),
+  men: prayerMeasurementsSchema.nullable().optional(),
+  women: prayerMeasurementsSchema.nullable().optional(),
   performed: seasonalQuantitiesSchema,
   notes: z.string().trim().max(2000),
-}).refine(result => (result.performed.carpet ?? 0) <= carpetArea(result.men, result.women), {
+}).refine(result => {
+  if (!result.men) return true;
+  return (result.performed.carpet ?? 0) <= carpetArea(result.men, result.women ?? null);
+}, {
   path: ["performed", "carpet"], message: "المساحة المغسولة تتجاوز المساحة المقاسة.",
 });
 export type SeasonalExecution = z.infer<typeof seasonalExecutionSchema>;
@@ -273,8 +328,8 @@ export interface SeasonalFilterableRequest {
   };
 }
 
-export function normalizeSeasonalReviewStatus(status: string): "submitted" | "scheduled" | "approved" | "rejected" {
-  return status === "completed" ? "approved" : (status as "submitted" | "scheduled" | "approved" | "rejected");
+export function normalizeSeasonalReviewStatus(status: string): "submitted" | "scheduled" | "approved" | "completed" | "rejected" {
+  return status as "submitted" | "scheduled" | "approved" | "completed" | "rejected";
 }
 
 const SEASONAL_REQUESTER_TYPE_LABELS: Record<string, string> = {
@@ -311,7 +366,7 @@ function compareTextEmptyLast(a: string, b: string, dir: 1 | -1): number {
 export function filterAndSortSeasonalRequests<T extends SeasonalFilterableRequest>(
   list: ReadonlyArray<T>,
   options: {
-    statusFilter: "all" | "submitted" | "scheduled" | "approved" | "rejected";
+    statusFilter: "all" | "submitted" | "scheduled" | "approved" | "completed" | "rejected";
     governorateFilter: string;
     cityFilter: string;
     searchQuery: string;
@@ -467,4 +522,225 @@ export function summarizeSeasonalExtraExpenses(
     pendingHalalas,
     items,
   };
+}
+
+// ============================================================================
+// 1. تجزئة الاعتماد (الاعتماد الجزئي لكل خدمة داخل الطلب)
+// ============================================================================
+
+export const seasonalServiceApprovalEntrySchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]),
+  approvedAmount: z.number().int().min(0).max(100_000_000).optional(),
+  approvedAt: z.string().optional(),
+  approvedBy: z.number().int().positive().nullable().optional(),
+  approvedByName: z.string().max(160).nullable().optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+export type SeasonalServiceApprovalEntry = z.infer<typeof seasonalServiceApprovalEntrySchema>;
+
+export const seasonalServiceApprovalsSchema = z.object({
+  services: z.partialRecord(z.enum(seasonalServiceIds), seasonalServiceApprovalEntrySchema).optional(),
+  extraServices: z.record(z.string(), seasonalServiceApprovalEntrySchema).optional(),
+});
+export type SeasonalServiceApprovals = z.infer<typeof seasonalServiceApprovalsSchema>;
+
+export function getServiceApprovalStatus(
+  request: {
+    status: string;
+    requested: SeasonalQuantities;
+    approved?: SeasonalQuantities | null;
+    serviceApprovals?: SeasonalServiceApprovals | null;
+  },
+  service: SeasonalService,
+): "pending" | "approved" | "rejected" {
+  const explicit = request.serviceApprovals?.services?.[service]?.status;
+  if (explicit) return explicit;
+  if (request.status === "rejected") return "rejected";
+  if ((request.approved?.[service] ?? 0) > 0) return "approved";
+  // للطلبات القديمة المعتمدة قبل إضافة التجزئة: إذا تم اعتماد الطلب بالكامل ولم تكن الخدمة معتمدة
+  return "pending";
+}
+
+export function getExtraServiceApprovalStatus(
+  request: {
+    status: string;
+    extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+    serviceApprovals?: SeasonalServiceApprovals | null;
+  },
+  extraId: string,
+): "pending" | "approved" | "rejected" {
+  const explicit = request.serviceApprovals?.extraServices?.[extraId]?.status;
+  if (explicit) return explicit;
+  if (request.status === "rejected") return "rejected";
+  if (request.status === "approved" || request.status === "completed") return "approved";
+  return "pending";
+}
+
+export function getPendingApprovalSummary(request: {
+  status: string;
+  requested: SeasonalQuantities;
+  approved?: SeasonalQuantities | null;
+  extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+  serviceApprovals?: SeasonalServiceApprovals | null;
+}) {
+  if (request.status === "rejected" || request.status === "completed") {
+    return { pendingServices: [] as SeasonalService[], pendingExtras: [] as SeasonalExtraServiceItem[], hasPending: false };
+  }
+  const pendingServices = seasonalServiceIds.filter(service => {
+    const reqAmt = request.requested[service] ?? 0;
+    if (reqAmt <= 0) return false;
+    return getServiceApprovalStatus(request, service) === "pending";
+  });
+  const pendingExtras = (request.extraServices ?? []).filter(
+    extra => getExtraServiceApprovalStatus(request, extra.id) === "pending",
+  );
+  return {
+    pendingServices,
+    pendingExtras,
+    hasPending: pendingServices.length > 0 || pendingExtras.length > 0,
+  };
+}
+
+export function getApprovedServicesSummary(request: {
+  status: string;
+  requested: SeasonalQuantities;
+  approved?: SeasonalQuantities | null;
+  extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+  serviceApprovals?: SeasonalServiceApprovals | null;
+}) {
+  const approvedServices = seasonalServiceIds.filter(service => (request.approved?.[service] ?? 0) > 0);
+  const approvedExtras = (request.extraServices ?? []).filter(
+    extra => getExtraServiceApprovalStatus(request, extra.id) === "approved",
+  );
+  return {
+    approvedServices,
+    approvedExtras,
+    hasApproved: approvedServices.length > 0 || approvedExtras.length > 0,
+  };
+}
+
+// ============================================================================
+// 2. أوامر العمل وتفكيك المهام والجدولة بالفترات الزمنية
+// 3. تقرير الإغلاق الفعلي والربط مع أمر الصرف
+// ============================================================================
+
+export const seasonalClosureItemSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  kind: z.enum(["standard", "extra"]),
+  service: z.enum(seasonalServiceIds).optional(),
+  extraServiceId: z.string().trim().max(64).optional(),
+  label: z.string().trim().min(1).max(200),
+  unit: z.string().trim().min(1).max(40),
+  approvedQuantity: z.number().min(0).max(100_000_000),
+  actualQuantity: z.number().min(0).max(100_000_000),
+  delivered: z.boolean().default(true),
+  defaultUnitPriceSar: z.number().min(0).max(100_000_000).default(0),
+  unitPriceSar: z.number().min(0).max(100_000_000).default(0),
+  actualAmountSar: z.number().min(0).max(100_000_000).default(0),
+  exceededApproved: z.boolean().optional(),
+  excessQuantity: z.number().min(0).max(100_000_000).optional(),
+  notes: z.string().trim().max(1000).optional(),
+});
+export type SeasonalClosureItem = z.infer<typeof seasonalClosureItemSchema>;
+
+export const seasonalWorkOrderClosureSchema = z.object({
+  closedAt: z.string().trim().min(1).max(40),
+  closedBy: z.number().int().positive().nullable().optional(),
+  closedByName: z.string().trim().max(160).nullable().optional(),
+  men: prayerMeasurementsSchema.nullable().optional(),
+  women: prayerMeasurementsSchema.nullable().optional(),
+  items: z.array(seasonalClosureItemSchema).min(1).max(30),
+  totalAmountSar: z.number().min(0).max(100_000_000),
+  hasQuantityOverrun: z.boolean().optional(),
+  overrunSummary: z.string().trim().max(2000).nullable().optional(),
+  notes: z.string().trim().max(2000).default(""),
+  attachmentUrl: z.string().trim().max(1000).nullable().optional(),
+  disbursementOrderId: z.number().int().positive().nullable().optional(),
+  disbursementOrderNumber: z.string().trim().max(80).nullable().optional(),
+  disbursementRequestId: z.number().int().positive().nullable().optional(),
+  disbursementCreatedAt: z.string().trim().max(40).nullable().optional(),
+});
+export type SeasonalWorkOrderClosure = z.infer<typeof seasonalWorkOrderClosureSchema>;
+
+export const seasonalWorkOrderStatusIds = ["scheduled", "completed", "cancelled"] as const;
+export type SeasonalWorkOrderStatus = (typeof seasonalWorkOrderStatusIds)[number];
+
+export const seasonalWorkOrderStatusLabels: Record<SeasonalWorkOrderStatus, string> = {
+  scheduled: "مجدول للتنفيذ",
+  completed: "مغلق ومنفّذ",
+  cancelled: "ملغي",
+};
+
+export const seasonalWorkOrderSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  orderNumber: z.string().trim().min(1).max(64),
+  services: z.array(z.enum(seasonalServiceIds)).default([]),
+  extraServiceIds: z.array(z.string().trim().min(1).max(64)).default([]),
+  scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  timeSlot: z.enum(seasonalTimeSlotIds).default("morning_early"),
+  customTimeFrom: z.string().trim().max(16).nullable().optional(),
+  customTimeTo: z.string().trim().max(16).nullable().optional(),
+  assignedTo: z.number().int().positive().nullable().optional(),
+  assigneeName: z.string().trim().max(160).nullable().optional(),
+  supplierId: z.number().int().positive().nullable().optional(),
+  contractorName: z.string().trim().max(200).nullable().optional(),
+  notes: z.string().trim().max(2000).optional(),
+  status: z.enum(seasonalWorkOrderStatusIds).default("scheduled"),
+  createdAt: z.string().trim().min(1).max(40),
+  createdBy: z.number().int().positive().nullable().optional(),
+  closure: seasonalWorkOrderClosureSchema.nullable().optional(),
+});
+export type SeasonalWorkOrder = z.infer<typeof seasonalWorkOrderSchema>;
+
+export function defaultUnitPriceSarForService(
+  settings: SeasonalSettings,
+  service: SeasonalService,
+): number {
+  const unitHalalas = settings.services[service]?.unitPriceHalalas ?? 0;
+  return Number((unitHalalas / 100).toFixed(2));
+}
+
+export function buildPerformedFromWorkOrders(
+  workOrders: ReadonlyArray<SeasonalWorkOrder> | null | undefined,
+): SeasonalQuantities {
+  const performed: SeasonalQuantities = {};
+  if (!workOrders?.length) return performed;
+  for (const wo of workOrders) {
+    if (wo.status !== "completed" || !wo.closure) continue;
+    for (const item of wo.closure.items) {
+      if (item.kind === "standard" && item.service) {
+        const scale = seasonalServices[item.service].scale;
+        const scaledQty = Math.max(0, Math.round(item.actualQuantity * scale));
+        performed[item.service] = (performed[item.service] ?? 0) + scaledQty;
+      }
+    }
+  }
+  return performed;
+}
+
+export function areAllApprovedItemsClosed(request: {
+  approved?: SeasonalQuantities | null;
+  extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+  serviceApprovals?: SeasonalServiceApprovals | null;
+  workOrders?: ReadonlyArray<SeasonalWorkOrder> | null;
+}): boolean {
+  const { approvedServices, approvedExtras } = getApprovedServicesSummary({
+    status: "approved",
+    requested: {},
+    approved: request.approved,
+    extraServices: request.extraServices,
+    serviceApprovals: request.serviceApprovals,
+  });
+  if (approvedServices.length === 0 && approvedExtras.length === 0) return false;
+  const closedStandard = new Set<SeasonalService>();
+  const closedExtra = new Set<string>();
+  for (const wo of request.workOrders ?? []) {
+    if (wo.status !== "completed") continue;
+    for (const s of wo.services) closedStandard.add(s);
+    for (const ex of wo.extraServiceIds ?? []) closedExtra.add(ex);
+  }
+  return (
+    approvedServices.every(s => closedStandard.has(s)) &&
+    approvedExtras.every(ex => closedExtra.has(ex.id))
+  );
 }

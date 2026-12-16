@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   permissions: [] as string[],
   sessionPermissions: ["*", "mawasim.view", "mawasim.create", "mawasim.manage"] as string[],
   role: "super_admin",
+  search: "",
   data: {} as Record<string, any>,
   queries: [] as { path: string; enabled: boolean }[],
 }));
@@ -18,7 +19,8 @@ vi.mock("@/_core/hooks/useAuth", () => ({
 vi.mock("wouter", () => ({
   Link: ({ href, children }: any) => <a href={href}>{children}</a>,
   useLocation: () => ["/mawasim", vi.fn()],
-  useSearch: () => "",
+  useParams: () => ({ seasonId: "10", requestId: "12" }),
+  useSearch: () => state.search,
 }));
 vi.mock("@/components/DashboardLayout", () => ({ default: ({ children }: any) => children }));
 vi.mock("@/components/EnhancedPagination", () => ({ default: () => null, usePersistedPage: () => [1, vi.fn(), vi.fn()] }));
@@ -49,6 +51,8 @@ let MawasimStaff: React.ComponentType;
 let RequestDetails: React.ComponentType<any>;
 let SeasonEditor: React.ComponentType<any>;
 let MawasimScheduleReportDocument: React.ComponentType<any>;
+let MawasimWorkOrderPrint: React.ComponentType;
+let NewDirectDisbursementOrder: React.ComponentType;
 let MawasimRequestForm: React.ComponentType<any>;
 let filterAndSortSeasonRequests: any;
 let buildSeasonalExcelPayload: any;
@@ -62,6 +66,8 @@ beforeAll(async () => {
   RequestDetails = staffMod.RequestDetails;
   SeasonEditor = staffMod.SeasonEditor;
   MawasimScheduleReportDocument = (await import("../client/src/components/MawasimScheduleReport")).MawasimScheduleReportDocument;
+  MawasimWorkOrderPrint = (await import("../client/src/pages/MawasimWorkOrderPrint")).default;
+  NewDirectDisbursementOrder = (await import("../client/src/pages/NewDirectDisbursementOrder")).default;
   MawasimRequestForm = (await import("../client/src/components/MawasimRequestForm")).default;
   filterAndSortSeasonRequests = staffMod.filterAndSortSeasonRequests;
   buildSeasonalExcelPayload = staffMod.buildSeasonalExcelPayload;
@@ -90,6 +96,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("localStorage", { getItem: () => null });
   state.role = "super_admin";
+  state.search = "";
   state.permissions = ["mawasim.view"];
   state.sessionPermissions = ["*", "mawasim.view", "mawasim.create", "mawasim.manage"];
   state.queries = [];
@@ -98,6 +105,52 @@ beforeEach(() => {
     "mawasim.searchMosques": [],
     "requests.search": { requests: [], total: 0 },
   };
+});
+
+it("removes work-order navigation and the requested fields from the two print views", () => {
+  state.permissions = ["mawasim.view_requests"];
+  const workOrder = {
+    id: "wo_12_01", orderNumber: "WO-12-01", services: ["water"], status: "completed",
+    scheduledFor: "2026-04-15", assigneeName: "المسؤول التجريبي",
+    closure: { closedAt: "2026-04-16", items: [], totalAmountSar: 100, notes: "تم التنفيذ" },
+  };
+  const request = {
+    id: 12, mosqueName: "جامع الفاروق", requested: { water: 20 }, scheduledFor: workOrder.scheduledFor,
+    snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50 },
+    specialRequest: "طلب تجريبي خاص", createdAt: "2026-04-13", workOrders: [workOrder],
+  };
+  state.data["mawasim.workOrder"] = { request, season: sampleStaffData().season, selectedWorkOrder: workOrder };
+  for (const mode of ["work_order", "closure"]) {
+    state.search = `workOrderId=${workOrder.id}&mode=${mode}`;
+    const html = renderToStaticMarkup(<MawasimWorkOrderPrint />);
+    expect(html).toContain("طباعة / حفظ PDF");
+    expect(html).toContain("WO-12-01");
+    for (const removed of ["الطلب الكامل", "عرض أمر العمل", "موعد التنفيذ", "الفترة الزمنية", "المسؤول المكلّف", "المقاول / المنفّذ", "تأكيد إمام المسجد بالاستلام", request.specialRequest]) {
+      expect(html).not.toContain(removed);
+    }
+    if (mode === "closure") {
+      expect(html).toContain("2026-04-16");
+      expect(html).not.toContain("ملاحظات");
+    }
+  }
+});
+
+it("renders the direct disbursement form with fields from the Mawasim closure", () => {
+  state.search = "source=mawasim&seasonId=10&requestId=12&workOrderId=wo_12_01";
+  state.data["mawasim.disbursementDraft"] = {
+    mainProjectName: "برنامج مواسم", customProjectName: "رمضان - جامع الفاروق",
+    title: "أمر صرف مواسم WO-12-01", description: "وصف أعمال جامع الفاروق", amount: 1575,
+    beneficiaryName: "مورد تجريبي", beneficiaryBank: "مصرف تجريبي", beneficiaryIban: "SA123", bankAccountName: "حساب المورد",
+  };
+  const html = renderToStaticMarkup(<NewDirectDisbursementOrder />);
+  expect(html).toContain('value="أمر صرف مواسم WO-12-01"');
+  expect(html).toContain('value="رمضان - جامع الفاروق"');
+  expect(html).toContain("وصف أعمال جامع الفاروق");
+  expect(html).toContain('value="1575"');
+  expect(html).toContain('value="مورد تجريبي"');
+  expect(html).toContain('value="مصرف تجريبي"');
+  expect(html).toContain('value="SA123"');
+  expect(html).toContain('value="حساب المورد"');
 });
 
 it("renders capacity cards with each tracked service's icon and booking percentage", () => {

@@ -549,6 +549,12 @@ export async function ensureSchemaUpdated(p: mysql.Pool): Promise<void> {
     if (!mawasimReqColNames.has("extraServices")) {
       await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN extraServices JSON NULL AFTER requested");
     }
+    if (!mawasimReqColNames.has("serviceApprovals")) {
+      await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN serviceApprovals JSON NULL AFTER approved");
+    }
+    if (!mawasimReqColNames.has("workOrders")) {
+      await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN workOrders JSON NULL AFTER assignedTo");
+    }
 
     // إضافة عمود إعدادات بانر الصفحة الرئيسية في جدول organization_settings إن لم يكن موجوداً
     const [orgSettingCols] = await promisePool.query<mysql.RowDataPacket[]>("SHOW COLUMNS FROM organization_settings");

@@ -4,20 +4,24 @@ import { alias } from "drizzle-orm/mysql-core";
 import { z } from "zod";
 import { recordHandledException } from "../_core/runtime-log";
 import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
-import { employees, mosques, roles, userRoleAssignments, users } from "../../drizzle/schema";
+import { disbursementOrders, disbursementRequests, employees, mosques, roles, suppliers, userRoleAssignments, users } from "../../drizzle/schema";
 import {
-  carpetArea, evaluateMawasimExceptionState, filterAndSortSeasonalRequests,
-  getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates, isActiveSeasonalRequestStatus,
-  isSeasonalCapacityExhausted,
-  MAWASIM_PERMISSION_IDS, mayApplyForSeason, seasonalExtraServicesSchema, seasonalMosqueLimit,
-  seasonalMosqueSnapshotSchema, seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
-  seasonalSettingsSchema, summarizeSeasonalByGovernorateCity, summarizeSeasonalCapacity,
-  summarizeSeasonalExtraExpenses, type SeasonalRequestLimits,
+  areAllApprovedItemsClosed, buildPerformedFromWorkOrders, carpetArea, evaluateMawasimExceptionState,
+  filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getExtraServiceApprovalStatus,
+  getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
+  isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
+  MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_PERMISSION_IDS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
+  seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
+  seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
+  seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
+  summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses,
+  type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
+  type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { checkPermission } from "../permissions";
-import { createNotification, sendEmailNotification } from "./notifications";
+import { createNotification, notifyDisbursementOrderCreation, sendEmailNotification } from "./notifications";
 import type { TrpcContext } from "../_core/context";
 
 const id = z.number().int().positive();
@@ -25,7 +29,7 @@ const seasonInput = z.object({ seasonId: id });
 const staffQueryInput = z.object({
   seasonId: id.optional(),
   search: z.string().trim().max(120).optional(),
-  status: z.enum(["all", "submitted", "scheduled", "approved", "rejected"]).optional(),
+  status: z.enum(["all", "submitted", "scheduled", "approved", "completed", "rejected"]).optional(),
   governorate: z.string().trim().max(120).optional(),
   city: z.string().trim().max(120).optional(),
   sortBy: z.enum(["newest", "governorate_asc", "governorate_desc", "city_asc", "city_desc"]).optional(),
@@ -33,6 +37,7 @@ const staffQueryInput = z.object({
   limit: z.number().int().min(1).max(100).optional(),
 });
 const requestInput = z.object({ seasonId: id, requestId: id });
+const disbursementSourceInput = requestInput.extend({ workOrderId: z.string().trim().min(1).max(64) });
 const approvedMosque = eq(mosques.approvalStatus, "approved");
 const mosqueFields = {
   id: mosques.id, name: mosques.name, city: mosques.city, district: mosques.district,
@@ -64,6 +69,10 @@ function notFound(): never {
   throw new TRPCError({ code: "NOT_FOUND", message: "لم يُعثر على السجل في برنامج مواسم." });
 }
 
+function formatApprovedService(label: string, quantity: number, unit: string) {
+  return `${label}: ${quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} ${unit}`;
+}
+
 async function userCanCreate(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
   return checkPermission(user.id, "mawasim.create").catch(() => false);
 }
@@ -83,6 +92,118 @@ async function userCanViewRequests(user: NonNullable<TrpcContext["user"]>): Prom
 
 async function userCanApproveRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
   return checkPermission(user.id, "mawasim.approve_requests").catch(() => false);
+}
+
+async function assertDisbursementPermissions(user: NonNullable<TrpcContext["user"]>) {
+  const [canCreate, canView] = await Promise.all([
+    checkPermission(user.id, "disbursement_orders.create_direct").catch(() => false),
+    checkPermission(user.id, "disbursement_orders.view").catch(() => false),
+  ]);
+  if (!canCreate || !canView) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "إصدار أمر صرف من برنامج مواسم يتطلب صلاحيتي إنشاء أمر صرف مخصص وعرض أوامر الصرف." });
+  }
+}
+
+function getPayableWorkOrder(workOrders: SeasonalWorkOrder[], workOrderId: string) {
+  const index = workOrders.findIndex(order => order.id === workOrderId);
+  const workOrder = workOrders[index] ?? notFound();
+  const { closure } = workOrder;
+  if (workOrder.status !== "completed" || !closure) {
+    invalid("يجب إغلاق أمر العمل ورفع تقرير الإغلاق الفعلي قبل إصدار أمر الصرف.");
+  }
+  if (closure.disbursementOrderId) {
+    invalid(`تم إصدار أمر صرف مسبقاً لهذا التقرير برقم ${closure.disbursementOrderNumber ?? closure.disbursementOrderId}.`);
+  }
+  if (closure.totalAmountSar <= 0) {
+    invalid("إجمالي المبلغ الفعلي في تقرير الإغلاق يجب أن يكون أكبر من صفر لإصدار أمر صرف.");
+  }
+  return { workOrder, closure, index };
+}
+
+function mawasimDisbursementDetails(seasonTitle: string, mosqueName: string, order: SeasonalWorkOrder, closure: NonNullable<SeasonalWorkOrder["closure"]>) {
+  const itemsSummary = closure.items
+    .map(item => `${item.label}: الفعلي ${item.actualQuantity} ${item.unit} (المعتمد ${item.approvedQuantity} ${item.unit}) — ${item.actualAmountSar.toLocaleString("en-US")} ريال`)
+    .join(" | ");
+  return {
+    mainProjectName: "برنامج مواسم",
+    customProjectName: `${seasonTitle} - ${mosqueName}`,
+    title: `أمر صرف برنامج مواسم - ${mosqueName} (${order.orderNumber})`.slice(0, 255),
+    description: `صرف مستحقات تنفيذ أعمال برنامج مواسم (${seasonTitle}) لمسجد ${mosqueName} بموجب تقرير إغلاق أمر العمل ${order.orderNumber}: ${itemsSummary}${closure.notes ? ` — ملاحظات: ${closure.notes}` : ""}`.slice(0, 4000),
+    amount: closure.totalAmountSar,
+  };
+}
+
+async function resolveBeneficiaryRecipientId(
+  db: Db,
+  applicantId: number | null | undefined,
+  mosqueId: number | null | undefined,
+): Promise<number | null> {
+  if (applicantId) return applicantId;
+  if (!mosqueId) return null;
+  const [mosqueRow] = await db.select({
+    id: mosques.id,
+    registeredBy: mosques.registeredBy,
+    imamEmail: mosques.imamEmail,
+    imamPhone: mosques.imamPhone,
+  }).from(mosques).where(eq(mosques.id, mosqueId)).limit(1);
+  if (!mosqueRow) return null;
+  return (await resolveMosqueRequester(db, mosqueRow))?.id ?? null;
+}
+
+async function validateAssigneeEmployee(tx: Tx, assigneeId: number): Promise<{ id: number; name: string }> {
+  const [assignee] = await tx.select({
+    id: users.id,
+    name: users.name,
+    role: sql<string>`coalesce(${userRoleAssignments.roleId}, ${users.role})`,
+  }).from(users)
+    .leftJoin(userRoleAssignments, eq(users.id, userRoleAssignments.userId))
+    .where(and(
+      eq(users.id, assigneeId),
+      eq(users.status, "active"),
+      isNull(users.deletedAt),
+      ne(users.role, "service_requester"),
+    ))
+    .limit(1);
+  if (!assignee || excludedEmployeeRoleSet.has(assignee.role ?? "")) {
+    invalid("اختر موظفاً صالحاً للتكليف بالتنفيذ.");
+  }
+  return { id: assignee.id, name: assignee.name ?? "" };
+}
+
+async function generateMawasimDisbursementRequestNumber(tx: Tx): Promise<string> {
+  const currentYear = new Date().getFullYear();
+  const prefix = `DRD-${currentYear}-`;
+  const [lastRequest] = await tx
+    .select({ requestNumber: disbursementRequests.requestNumber })
+    .from(disbursementRequests)
+    .where(like(disbursementRequests.requestNumber, `${prefix}%`))
+    .orderBy(desc(disbursementRequests.requestNumber))
+    .limit(1);
+  let sequence = 1;
+  if (lastRequest?.requestNumber) {
+    const parts = lastRequest.requestNumber.split("-");
+    const lastSeq = parseInt(parts[parts.length - 1], 10);
+    if (!Number.isNaN(lastSeq)) sequence = lastSeq + 1;
+  }
+  return `${prefix}${String(sequence).padStart(4, "0")}`;
+}
+
+async function generateMawasimDisbursementOrderNumber(tx: Tx): Promise<string> {
+  const currentYear = new Date().getFullYear();
+  const prefix = `DO-${currentYear}-`;
+  const [lastOrder] = await tx
+    .select({ orderNumber: disbursementOrders.orderNumber })
+    .from(disbursementOrders)
+    .where(like(disbursementOrders.orderNumber, `${prefix}%`))
+    .orderBy(desc(disbursementOrders.orderNumber))
+    .limit(1);
+  let sequence = 1;
+  if (lastOrder?.orderNumber) {
+    const parts = lastOrder.orderNumber.split("-");
+    const lastSeq = parseInt(parts[parts.length - 1], 10);
+    if (!Number.isNaN(lastSeq)) sequence = lastSeq + 1;
+  }
+  return `${prefix}${String(sequence).padStart(4, "0")}`;
 }
 
 async function userCanDeleteRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
@@ -264,7 +385,8 @@ function buildSeasonRequestStats(rows: Array<{ status: string }>) {
     total: rows.length,
     submitted: rows.filter(row => row.status === "submitted").length,
     scheduled: rows.filter(row => row.status === "scheduled").length,
-    approved: rows.filter(row => row.status === "approved" || row.status === "completed").length,
+    approved: rows.filter(row => row.status === "approved").length,
+    completed: rows.filter(row => row.status === "completed").length,
     rejected: rows.filter(row => row.status === "rejected").length,
   };
 }
@@ -593,7 +715,7 @@ export const mawasimRouter = router({
         capacity: [],
         extraExpenses: emptyExtraExpenses,
         grants: [],
-        stats: { total: 0, submitted: 0, scheduled: 0, approved: 0, rejected: 0 },
+        stats: { total: 0, submitted: 0, scheduled: 0, approved: 0, completed: 0, rejected: 0 },
         locationDistribution: [],
         filterOptions: { governorates: [] as string[], cities: [] as string[] },
         pagination: { page: 1, limit, total: 0, totalPages: 1 },
@@ -733,7 +855,9 @@ export const mawasimRouter = router({
     return request ?? notFound();
   }),
 
-  workOrder: mawasimProcedure.input(requestInput).query(async ({ input, ctx }) => {
+  workOrder: mawasimProcedure.input(requestInput.extend({
+    workOrderId: z.string().trim().max(64).optional(),
+  })).query(async ({ input, ctx }) => {
     if (!(await userCanViewRequests(ctx.user))) denied();
     const db = await database();
     const allSeasons = await listSeasonsWithManager(db);
@@ -742,7 +866,27 @@ export const mawasimRouter = router({
     await assertSeasonAccess(ctx.user, season);
     const [request] = await querySeasonRequestsWithDetails(db, season.id, input.requestId);
     if (!request) notFound();
-    return { season, request };
+    const selectedWorkOrder = input.workOrderId
+      ? (request.workOrders ?? []).find(wo => wo.id === input.workOrderId) ?? null
+      : null;
+    return { season, request, selectedWorkOrder };
+  }),
+
+  listSuppliers: mawasimProcedure.query(async () => {
+    const db = await database();
+    return db
+      .select({
+        id: suppliers.id,
+        name: suppliers.name,
+        type: suppliers.type,
+        phone: suppliers.phone,
+        bankName: suppliers.bankName,
+        iban: suppliers.iban,
+        bankAccountName: suppliers.bankAccountName,
+      })
+      .from(suppliers)
+      .orderBy(suppliers.name)
+      .limit(500);
   }),
 
   saveSeason: mawasimProcedure.input(z.object({
@@ -1072,6 +1216,7 @@ export const mawasimRouter = router({
 
   review: mawasimProcedure.input(requestInput.extend({
     approved: seasonalQuantitiesSchema.nullable(),
+    approvedExtraServiceIds: z.array(z.string().trim().min(1).max(64)).optional(),
     extraServices: seasonalExtraServicesSchema.optional(),
     note: z.string().trim().max(2000),
     scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ تنفيذ صالحاً.").optional(),
@@ -1083,7 +1228,7 @@ export const mawasimRouter = router({
       const { season, request } = await lockedRequest(tx, input);
       await assertSeasonAccess(ctx.user, season);
       if (input.approved === null) {
-        if (!["submitted", "scheduled"].includes(request.status) || !input.note) {
+        if (!["submitted", "scheduled", "approved"].includes(request.status) || !input.note) {
           invalid("أدخل سبب الاعتذار عن طلب قائم.");
         }
         await tx.update(mawasimRequests).set({ status: "rejected", approved: null, reviewNote: input.note, reviewedBy: ctx.user.id })
@@ -1095,58 +1240,112 @@ export const mawasimRouter = router({
           mosqueName: request.mosqueName,
           applicantId: request.applicantId ?? null,
           reason: input.note.trim(),
-          scheduledFor: null,
         };
       }
-      if (!["submitted", "scheduled"].includes(request.status)) invalid("الطلب سبق أن روجع.");
-      const effectiveScheduledFor = input.scheduledFor ?? request.scheduledFor;
-      if (!effectiveScheduledFor) {
-        invalid("يجب جدولة موعد التنفيذ قبل اعتماد الطلب.");
+      if (["rejected", "completed"].includes(request.status)) {
+        invalid("لا يمكن اعتماد طلب تم إغلاقه أو الاعتذار عنه مسبقاً.");
       }
       if (input.assignedTo != null) {
-        const [assignee] = await tx.select({
-          id: users.id,
-          role: sql<string>`coalesce(${userRoleAssignments.roleId}, ${users.role})`,
-        }).from(users)
-          .leftJoin(userRoleAssignments, eq(users.id, userRoleAssignments.userId))
-          .where(and(
-            eq(users.id, input.assignedTo),
-            eq(users.status, "active"),
-            isNull(users.deletedAt),
-            ne(users.role, "service_requester"),
-          ))
-          .limit(1);
-        if (!assignee || excludedEmployeeRoleSet.has(assignee.role ?? "")) {
-          invalid("اختر موظفاً صالحاً للتكليف بالتنفيذ.");
-        }
+        await validateAssigneeEmployee(tx, input.assignedTo);
       }
-      if (input.approved.carpet && !request.snapshot.men) invalid("اعتماد غسيل الفرش يتطلب تسجيل قياسات المصلى في الطلب.");
-      const hasApprovedStandard = Object.values(input.approved).some(amount => amount > 0);
+      if (input.approved.carpet && !request.snapshot.men) {
+        invalid("اعتماد غسيل الفرش يتطلب تسجيل قياسات المصلى في الطلب.");
+      }
+
+      const prevApproved: SeasonalQuantities = { ...(request.approved ?? {}) };
+      const prevServiceApprovals: SeasonalServiceApprovals = {
+        services: { ...(request.serviceApprovals?.services ?? {}) },
+        extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
+      };
+
       const effectiveExtraServices = input.extraServices !== undefined ? input.extraServices : (request.extraServices ?? null);
-      const hasExtraServices = Boolean(effectiveExtraServices && effectiveExtraServices.length > 0);
-      if (!hasApprovedStandard && !hasExtraServices) invalid("حدد كمية معتمدة لخدمة واحدة على الأقل.");
-      for (const row of summarizeSeasonalCapacity(season.settings, await usage(tx, season.id))) {
-        const amount = input.approved[row.service] ?? 0;
-        if (amount === 0) continue;
+      const approvedServices: string[] = [];
+      const nextApproved: SeasonalQuantities = { ...prevApproved };
+      const nowIso = new Date().toISOString();
+
+      const capacityRows = summarizeSeasonalCapacity(season.settings, await usage(tx, season.id));
+      for (const row of capacityRows) {
+        const inputAmount = input.approved[row.service];
+        if (inputAmount === undefined || inputAmount === 0) continue;
+        const prevAmount = prevApproved[row.service] ?? 0;
+        const delta = inputAmount - prevAmount;
         const requested = request.requested[row.service] ?? 0;
-        if (!season.settings.services[row.service].enabled || amount > row.available) {
+        if (!season.settings.services[row.service].enabled || (delta > 0 && delta > row.available)) {
           invalid("السعة المتاحة لا تكفي لاعتماد " + seasonalServices[row.service].label + ".");
         }
-        if (amount > requested && (!request.specialRequest || !input.note)) {
+        if (inputAmount > requested && (!request.specialRequest || !input.note)) {
           invalid("الزيادة تحتاج إلى طلب خاص وملاحظة توضح سبب الاعتماد.");
         }
+        nextApproved[row.service] = inputAmount;
+        prevServiceApprovals.services = prevServiceApprovals.services ?? {};
+        prevServiceApprovals.services[row.service] = {
+          status: "approved",
+          approvedAmount: inputAmount,
+          approvedAt: nowIso,
+          approvedBy: ctx.user.id,
+          approvedByName: ctx.user.name ?? null,
+          note: input.note || undefined,
+        };
+        const { label, unit, scale } = seasonalServices[row.service];
+        approvedServices.push(formatApprovedService(label, inputAmount / scale, unit));
       }
+
+      // الحفاظ على حالة "قيد الانتظار/مؤجل" للخدمات المطلوبة التي لم تُعتمد بعد
+      for (const service of seasonalServiceIds) {
+        if ((request.requested[service] ?? 0) > 0 && !(nextApproved[service] ?? 0)) {
+          prevServiceApprovals.services = prevServiceApprovals.services ?? {};
+          if (!prevServiceApprovals.services[service]) {
+            prevServiceApprovals.services[service] = { status: "pending" };
+          }
+        }
+      }
+
+      const requestedExtras = effectiveExtraServices ?? [];
+      if (requestedExtras.length > 0) {
+        const targetExtraIds = input.approvedExtraServiceIds !== undefined
+          ? new Set(input.approvedExtraServiceIds)
+          : approvedServices.length === 0
+            ? new Set(requestedExtras.filter(ex => getExtraServiceApprovalStatus(request, ex.id) === "pending").map(ex => ex.id))
+            : new Set<string>();
+
+        prevServiceApprovals.extraServices = prevServiceApprovals.extraServices ?? {};
+        for (const extra of requestedExtras) {
+          if (targetExtraIds.has(extra.id)) {
+            prevServiceApprovals.extraServices[extra.id] = {
+              status: "approved",
+              approvedAt: nowIso,
+              approvedBy: ctx.user.id,
+              approvedByName: ctx.user.name ?? null,
+              note: input.note || undefined,
+            };
+            approvedServices.push(formatApprovedService(extra.title, extra.quantity, extra.unit));
+          } else if (!prevServiceApprovals.extraServices[extra.id]) {
+            prevServiceApprovals.extraServices[extra.id] = { status: "pending" };
+          }
+        }
+      }
+
+      if (approvedServices.length === 0) {
+        invalid("حدد خدمة واحدة على الأقل مع كمية موجبة للاعتماد.");
+      }
+
+      const effectiveScheduledFor = input.scheduledFor ?? request.scheduledFor ?? null;
+      const hasActiveWorkOrders = (request.workOrders ?? []).some(wo => wo.status === "scheduled");
+      const nextStatus = hasActiveWorkOrders ? "scheduled" : "approved";
+
       await tx.update(mawasimRequests).set({
-        status: "approved",
-        approved: input.approved,
+        status: nextStatus,
+        approved: nextApproved,
+        serviceApprovals: prevServiceApprovals,
         ...(input.extraServices !== undefined
           ? { extraServices: input.extraServices.length > 0 ? input.extraServices : null }
           : {}),
-        reviewNote: input.note,
+        reviewNote: input.note || request.reviewNote,
         reviewedBy: ctx.user.id,
         scheduledFor: effectiveScheduledFor,
         assignedTo: input.assignedTo !== undefined ? input.assignedTo : request.assignedTo,
       }).where(eq(mawasimRequests.id, request.id));
+
       return {
         action: "approved" as const,
         requestId: request.id,
@@ -1155,22 +1354,12 @@ export const mawasimRouter = router({
         applicantId: request.applicantId ?? null,
         reason: input.note?.trim() || "لا توجد ملاحظات",
         scheduledFor: effectiveScheduledFor,
+        approvedServices,
       };
     });
 
     try {
-      let recipientUserId = outcome.applicantId;
-      if (!recipientUserId && outcome.mosqueId) {
-        const [mosqueRow] = await db.select({
-          id: mosques.id,
-          registeredBy: mosques.registeredBy,
-          imamEmail: mosques.imamEmail,
-          imamPhone: mosques.imamPhone,
-        }).from(mosques).where(eq(mosques.id, outcome.mosqueId)).limit(1);
-        if (mosqueRow) {
-          recipientUserId = (await resolveMosqueRequester(db, mosqueRow))?.id ?? null;
-        }
-      }
+      const recipientUserId = await resolveBeneficiaryRecipientId(db, outcome.applicantId, outcome.mosqueId);
       if (recipientUserId) {
         if (outcome.action === "rejected") {
           await createNotification({
@@ -1183,11 +1372,29 @@ export const mawasimRouter = router({
             triggerId: "beneficiary_mawasim_request_rejected",
           });
         } else {
+          const variables: Record<string, string> = {
+            رقم_الطلب: String(outcome.requestId),
+            اسم_المسجد: outcome.mosqueName,
+            الخدمات_المعتمدة: outcome.approvedServices.join("، "),
+            تفاصيل_الجدولة: outcome.scheduledFor
+              ? `موعد التنفيذ المجدول ${outcome.scheduledFor}.`
+              : "سيتم إشعارك بموعد التنفيذ فور جدولته.",
+            السبب: outcome.reason,
+          };
+          const renderTemplate = (template: string) => {
+            const withServices = template.includes("{الخدمات_المعتمدة}")
+              ? template
+              : `${template.trimEnd()}\nالخدمات المعتمدة: {الخدمات_المعتمدة}.`;
+            return withServices.replace(/\{([^}]+)\}/g, (placeholder, name: string) =>
+              Object.hasOwn(variables, name) ? variables[name] : placeholder,
+            );
+          };
           await createNotification({
             userId: recipientUserId,
             type: "success",
             title: "اعتماد طلب برنامج مواسم",
-            message: `يسرنا إبلاغك باعتماد طلب برنامج مواسم رقم #${outcome.requestId} لمسجد ${outcome.mosqueName} وموعد التنفيذ المجدول ${outcome.scheduledFor}. الملاحظات: ${outcome.reason}`,
+            message: renderTemplate(MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE),
+            renderTemplate,
             relatedType: "mawasim_request",
             relatedId: outcome.requestId,
             triggerId: "beneficiary_mawasim_request_approved",
@@ -1198,6 +1405,540 @@ export const mawasimRouter = router({
       recordHandledException("notification.mawasim.review", "NOTIFICATION_FAILED", undefined, notifErr);
       console.error("Error sending Mawasim review notifications:", notifErr);
     }
+  }),
+
+  // المرحلة 2: التكليف والجدولة وإنشاء أمر عمل (يدعم دمج أو تفكيك الخدمات وتحديد الساعة والمسؤول المكلّف)
+  createWorkOrder: mawasimProcedure.input(requestInput.extend({
+    services: z.array(z.enum(seasonalServiceIds)).default([]),
+    extraServiceIds: z.array(z.string().trim().min(1).max(64)).default([]),
+    scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ تنفيذ صالحاً."),
+    timeSlot: z.enum(seasonalTimeSlotIds).default("custom"),
+    customTimeFrom: z.string().trim().max(16).nullable().optional(),
+    customTimeTo: z.string().trim().max(16).nullable().optional(),
+    assignedTo: id,
+    supplierId: id.nullable().optional(),
+    contractorName: z.string().trim().max(200).nullable().optional(),
+    notes: z.string().trim().max(2000).optional(),
+  })).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    if (input.services.length === 0 && input.extraServiceIds.length === 0) {
+      invalid("اختر خدمة معتمدة واحدة على الأقل لتضمينها في أمر العمل.");
+    }
+    const db = await database();
+    const outcome = await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      if (["rejected", "completed"].includes(request.status)) {
+        invalid("لا يمكن جدولة أو إصدار أمر عمل لطلب مغلق أو معتذر عنه.");
+      }
+
+      const uniqueServices = Array.from(new Set(input.services));
+      const uniqueExtraIds = Array.from(new Set(input.extraServiceIds));
+
+      for (const service of uniqueServices) {
+        if ((request.approved?.[service] ?? 0) <= 0) {
+          invalid(`الخدمة "${seasonalServices[service].label}" غير معتمدة بعد ولا يمكن جدولتها.`);
+        }
+      }
+
+      const requestExtras = request.extraServices ?? [];
+      const selectedExtras = uniqueExtraIds.map(extraId => {
+        const found = requestExtras.find(ex => ex.id === extraId);
+        if (!found) invalid("الخدمة الإضافية المحددة غير موجودة في الطلب.");
+        if (getExtraServiceApprovalStatus(request, extraId) !== "approved") {
+          invalid(`الخدمة الإضافية "${found.title}" غير معتمدة بعد.`);
+        }
+        return found;
+      });
+
+      let assigneeName: string | null = null;
+      if (input.assignedTo != null) {
+        const emp = await validateAssigneeEmployee(tx, input.assignedTo);
+        assigneeName = emp.name;
+      }
+
+      let contractorName = input.contractorName?.trim() || null;
+      if (input.supplierId != null && !contractorName) {
+        const [sup] = await tx.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.id, input.supplierId)).limit(1);
+        if (sup) contractorName = sup.name;
+      }
+
+      const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
+      const nextIndex = existingOrders.length + 1;
+      const newOrder: SeasonalWorkOrder = {
+        id: `wo_${request.id}_${Date.now()}_${nextIndex}`,
+        orderNumber: `WO-${request.id}-${String(nextIndex).padStart(2, "0")}`,
+        services: uniqueServices,
+        extraServiceIds: uniqueExtraIds,
+        scheduledFor: input.scheduledFor,
+        timeSlot: input.timeSlot,
+        customTimeFrom: input.timeSlot === "custom" ? (input.customTimeFrom ?? null) : null,
+        customTimeTo: input.timeSlot === "custom" ? (input.customTimeTo ?? null) : null,
+        assignedTo: input.assignedTo ?? null,
+        assigneeName,
+        supplierId: input.supplierId ?? null,
+        contractorName,
+        notes: input.notes?.trim() || undefined,
+        status: "scheduled",
+        createdAt: new Date().toISOString(),
+        createdBy: ctx.user.id,
+        closure: null,
+      };
+      const nextOrders = [...existingOrders, newOrder];
+
+      await tx.update(mawasimRequests).set({
+        workOrders: nextOrders,
+        scheduledFor: input.scheduledFor,
+        assignedTo: input.assignedTo ?? request.assignedTo,
+        status: "scheduled",
+      }).where(eq(mawasimRequests.id, request.id));
+
+      return {
+        workOrder: newOrder,
+        workOrders: nextOrders,
+        requestId: request.id,
+        mosqueId: request.mosqueId,
+        mosqueName: request.mosqueName,
+        applicantId: request.applicantId ?? null,
+        serviceLabels: [
+          ...uniqueServices.map(s => seasonalServices[s].label),
+          ...selectedExtras.map(ex => ex.title),
+        ],
+      };
+    });
+
+    try {
+      const recipientUserId = await resolveBeneficiaryRecipientId(db, outcome.applicantId, outcome.mosqueId);
+      if (recipientUserId) {
+        const periodLabel = formatSeasonalTimeSlot(
+          outcome.workOrder.timeSlot,
+          outcome.workOrder.customTimeFrom,
+          outcome.workOrder.customTimeTo,
+        );
+        const assigneeText = outcome.workOrder.contractorName || outcome.workOrder.assigneeName;
+        await createNotification({
+          userId: recipientUserId,
+          type: "info",
+          title: "تحديد موعد تنفيذ خدمات برنامج مواسم",
+          message: `تم تحديد موعد تنفيذ (${outcome.serviceLabels.join("، ")}) لطلب برنامج مواسم رقم #${outcome.requestId} لمسجد ${outcome.mosqueName} بتاريخ ${outcome.workOrder.scheduledFor} — ${periodLabel}${assigneeText ? ` (المكلّف: ${assigneeText})` : ""}.`,
+          relatedType: "mawasim_request",
+          relatedId: outcome.requestId,
+          triggerId: "beneficiary_mawasim_request_scheduled",
+        });
+      }
+    } catch (notifErr) {
+      recordHandledException("notification.mawasim.schedule", "NOTIFICATION_FAILED", undefined, notifErr);
+      console.error("Error sending Mawasim schedule notifications:", notifErr);
+    }
+
+    return { workOrder: outcome.workOrder, workOrders: outcome.workOrders };
+  }),
+
+  cancelWorkOrder: mawasimProcedure.input(requestInput.extend({
+    workOrderId: z.string().trim().min(1).max(64),
+  })).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    const db = await database();
+    return db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
+      const idx = existingOrders.findIndex(wo => wo.id === input.workOrderId);
+      if (idx === -1) notFound();
+      if (existingOrders[idx].status === "completed") {
+        invalid("لا يمكن إلغاء أمر عمل تم إغلاقه وتنفيذه مسبقاً.");
+      }
+      existingOrders[idx] = { ...existingOrders[idx], status: "cancelled" };
+      const activeScheduled = existingOrders.filter(wo => wo.status === "scheduled");
+      const nextStatus = activeScheduled.length > 0 ? "scheduled" : "approved";
+      await tx.update(mawasimRequests).set({
+        workOrders: existingOrders,
+        status: nextStatus,
+      }).where(eq(mawasimRequests.id, request.id));
+      return { success: true, workOrders: existingOrders };
+    });
+  }),
+
+  // المرحلة 3: رفع تقرير الإغلاق الفعلي (الكميات الفعلية + التكاليف الفعلية)
+  closeWorkOrder: mawasimProcedure.input(requestInput.extend({
+    workOrderId: z.string().trim().min(1).max(64).optional(),
+    closedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ إغلاق صالحاً.").optional(),
+    men: prayerMeasurementsSchema.nullable().optional(),
+    women: prayerMeasurementsSchema.nullable().optional(),
+    items: z.array(seasonalClosureItemSchema).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
+    notes: z.string().trim().max(2000).default(""),
+    attachmentUrl: z.string().trim().max(1000).nullable().optional(),
+    closeEntireRequest: z.boolean().optional(),
+  })).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    const db = await database();
+    const outcome = await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      if (request.status === "rejected") {
+        invalid("لا يمكن إغلاق طلب معتذر عنه.");
+      }
+
+      const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
+      let targetIdx = input.workOrderId ? existingOrders.findIndex(wo => wo.id === input.workOrderId) : -1;
+
+      if (input.workOrderId && targetIdx === -1) {
+        notFound();
+      }
+
+      // في حال كان الطلب قديماً ومجدولاً بدون أمر عمل مفصّل، ننشئ أمر عمل ضمني للإغلاق
+      if (targetIdx === -1) {
+        const standardServices = input.items
+          .filter(it => it.kind === "standard" && it.service)
+          .map(it => it.service!);
+        const extraIds = input.items
+          .filter(it => it.kind === "extra" && it.extraServiceId)
+          .map(it => it.extraServiceId!);
+        const nextIndex = existingOrders.length + 1;
+        const implicitOrder: SeasonalWorkOrder = {
+          id: `wo_${request.id}_${Date.now()}_${nextIndex}`,
+          orderNumber: `WO-${request.id}-${String(nextIndex).padStart(2, "0")}`,
+          services: Array.from(new Set(standardServices)),
+          extraServiceIds: Array.from(new Set(extraIds)),
+          scheduledFor: request.scheduledFor ?? new Date().toISOString().slice(0, 10),
+          timeSlot: "morning_early",
+          assignedTo: request.assignedTo ?? null,
+          status: "scheduled",
+          createdAt: new Date().toISOString(),
+          createdBy: ctx.user.id,
+          closure: null,
+        };
+        existingOrders.push(implicitOrder);
+        targetIdx = existingOrders.length - 1;
+      }
+
+      const existingClosure = existingOrders[targetIdx].closure;
+      const normalizedItems = input.items.map(item => {
+        const excess = Number(Math.max(0, Number(item.actualQuantity || 0) - Number(item.approvedQuantity || 0)).toFixed(2));
+        return {
+          ...item,
+          exceededApproved: excess > 0,
+          excessQuantity: excess,
+        };
+      });
+      const overrunItems = normalizedItems.filter(it => it.exceededApproved);
+      const hasQuantityOverrun = overrunItems.length > 0;
+      const overrunSummary = hasQuantityOverrun
+        ? overrunItems
+            .map(it => `${it.label}: المعتمد ${it.approvedQuantity} ${it.unit} ← الفعلي ${it.actualQuantity} ${it.unit} (تجاوز +${it.excessQuantity} ${it.unit})`)
+            .join(" | ")
+        : null;
+
+      const totalAmountSar = Number(
+        normalizedItems.reduce((sum, item) => sum + Math.max(0, Number(item.actualAmountSar) || 0), 0).toFixed(2),
+      );
+      const closedAt = input.closedAt ?? new Date().toISOString().slice(0, 10);
+
+      const closurePayload = {
+        closedAt,
+        closedBy: ctx.user.id,
+        closedByName: ctx.user.name ?? null,
+        men: input.men ?? request.snapshot.men ?? null,
+        women: input.women ?? request.snapshot.women ?? null,
+        items: normalizedItems,
+        totalAmountSar,
+        hasQuantityOverrun,
+        overrunSummary,
+        notes: input.notes,
+        attachmentUrl: input.attachmentUrl?.trim() || null,
+        disbursementOrderId: existingClosure?.disbursementOrderId ?? null,
+        disbursementOrderNumber: existingClosure?.disbursementOrderNumber ?? null,
+        disbursementRequestId: existingClosure?.disbursementRequestId ?? null,
+        disbursementCreatedAt: existingClosure?.disbursementCreatedAt ?? null,
+      };
+
+      existingOrders[targetIdx] = {
+        ...existingOrders[targetIdx],
+        status: "completed",
+        closure: closurePayload,
+      };
+
+      const performed = buildPerformedFromWorkOrders(existingOrders);
+      const executionPayload = {
+        men: closurePayload.men ?? request.execution?.men ?? request.snapshot.men ?? null,
+        women: closurePayload.women ?? request.execution?.women ?? request.snapshot.women ?? null,
+        performed,
+        notes: input.notes || request.execution?.notes || "",
+      };
+
+      const pendingSummary = getPendingApprovalSummary(request);
+      const allApprovedClosed = areAllApprovedItemsClosed({
+        approved: request.approved,
+        extraServices: request.extraServices,
+        serviceApprovals: request.serviceApprovals,
+        workOrders: existingOrders,
+      });
+      const hasRemainingScheduled = existingOrders.some(wo => wo.status === "scheduled");
+      const nextStatus = (input.closeEntireRequest || (allApprovedClosed && !pendingSummary.hasPending))
+        ? "completed"
+        : hasRemainingScheduled
+          ? "scheduled"
+          : "approved";
+
+      await tx.update(mawasimRequests).set({
+        workOrders: existingOrders,
+        execution: executionPayload,
+        executedBy: ctx.user.id,
+        status: nextStatus,
+      }).where(eq(mawasimRequests.id, request.id));
+
+      return {
+        workOrder: existingOrders[targetIdx],
+        workOrders: existingOrders,
+        status: nextStatus,
+        execution: executionPayload,
+        hasQuantityOverrun,
+        overrunSummary,
+        seasonManagerId: season.managerId ?? null,
+        mosqueName: request.mosqueName,
+        requestId: request.id,
+      };
+    });
+
+    if (outcome.hasQuantityOverrun && outcome.overrunSummary) {
+      try {
+        const recipients = new Set<number>();
+        if (outcome.seasonManagerId) recipients.add(outcome.seasonManagerId);
+        const admins = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(
+            inArray(users.role, ["super_admin", "system_admin", "general_manager"]),
+            isNull(users.deletedAt),
+          ));
+        for (const a of admins) recipients.add(a.id);
+
+        for (const userId of Array.from(recipients)) {
+          await createNotification({
+            userId,
+            type: "warning",
+            title: "تنبيه تجاوز كمية في تقرير إغلاق برنامج مواسم",
+            message: `تم تسجيل تجاوز عن الكمية المعتمدة في تقرير إغلاق أمر العمل ${outcome.workOrder.orderNumber} لطلب #${outcome.requestId} لمسجد ${outcome.mosqueName}: ${outcome.overrunSummary}`,
+            relatedType: "mawasim_request",
+            relatedId: outcome.requestId,
+          });
+        }
+      } catch (notifErr) {
+        recordHandledException("notification.mawasim.overrun", "NOTIFICATION_FAILED", undefined, notifErr);
+        console.error("Error sending Mawasim quantity overrun notifications:", notifErr);
+      }
+    }
+
+    return {
+      workOrder: outcome.workOrder,
+      workOrders: outcome.workOrders,
+      status: outcome.status,
+      execution: outcome.execution,
+      hasQuantityOverrun: outcome.hasQuantityOverrun,
+      overrunSummary: outcome.overrunSummary,
+    };
+  }),
+
+  // المرحلة 4: تحويل تقرير الإغلاق إلى أمر صرف مالي فعلي
+  disbursementDraft: mawasimProcedure.input(disbursementSourceInput).query(async ({ input, ctx }) => {
+    await assertDisbursementPermissions(ctx.user);
+    const db = await database();
+    const [season] = await db.select({ id: mawasimSeasons.id, title: mawasimSeasons.title, managerId: mawasimSeasons.managerId })
+      .from(mawasimSeasons).where(eq(mawasimSeasons.id, input.seasonId));
+    if (!season) notFound();
+    await assertSeasonAccess(ctx.user, season);
+    const [request] = await db.select({ mosqueName: mawasimRequests.mosqueName, workOrders: mawasimRequests.workOrders })
+      .from(mawasimRequests).where(and(eq(mawasimRequests.id, input.requestId), eq(mawasimRequests.seasonId, season.id)));
+    if (!request) notFound();
+    const { workOrder, closure } = getPayableWorkOrder(request.workOrders ?? [], input.workOrderId);
+    const [supplier] = workOrder.supplierId ? await db.select({
+      name: suppliers.name, bank: suppliers.bankName, iban: suppliers.iban, accountName: suppliers.bankAccountName,
+    }).from(suppliers).where(eq(suppliers.id, workOrder.supplierId)).limit(1) : [];
+    const beneficiaryName = supplier?.name || workOrder.contractorName || "";
+    return {
+      ...mawasimDisbursementDetails(season.title, request.mosqueName, workOrder, closure),
+      supplierId: supplier ? workOrder.supplierId : null,
+      beneficiaryName,
+      beneficiaryBank: supplier?.bank || "",
+      beneficiaryIban: supplier?.iban || "",
+      bankAccountName: supplier?.accountName || beneficiaryName,
+    };
+  }),
+
+  createDisbursementOrder: mawasimProcedure.input(disbursementSourceInput.extend({
+    title: z.string().trim().max(255).optional(),
+    description: z.string().trim().max(4000).optional(),
+    customProjectName: z.string().trim().max(500).optional(),
+    fundingSupport: z.string().trim().max(255).optional(),
+    expectedAmount: z.number().positive().optional(),
+    attachment: z.object({
+      name: z.string().trim().max(255),
+      url: z.string().trim().url().regex(/^https?:\/\//i).max(4000),
+    }).optional(),
+    supplierId: id.nullable().optional(),
+    beneficiaryName: z.string().trim().min(2, "أدخل اسم المستفيد / المقاول / المورد.").max(255),
+    beneficiaryBank: z.string().trim().max(255).optional(),
+    beneficiaryIban: z.string().trim().max(50).optional(),
+    beneficiaryAccountName: z.string().trim().max(255).optional(),
+    paymentMethod: z.enum(["bank_transfer", "sadad", "check", "cash"]).default("bank_transfer"),
+    sadadNumber: z.string().trim().max(50).optional(),
+    billerCode: z.string().trim().max(50).optional(),
+    dateMiladi: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  })).mutation(async ({ input, ctx }) => {
+    await assertDisbursementPermissions(ctx.user);
+    const db = await database();
+    const outcome = await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+
+      const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
+      const { workOrder: targetOrder, closure, index: targetIdx } = getPayableWorkOrder(existingOrders, input.workOrderId);
+      const defaults = mawasimDisbursementDetails(season.title, request.mosqueName, targetOrder, closure);
+      const totalAmount = defaults.amount;
+      if (input.expectedAmount !== undefined && input.expectedAmount !== totalAmount) {
+        invalid("تغيّر مبلغ تقرير الإغلاق. أعد تحميل النموذج لمراجعة المبلغ المحدّث قبل إصدار أمر الصرف.");
+      }
+
+      const [userSignData] = await tx
+        .select({ signatureName: users.signatureName, signatureDepartment: users.signatureDepartment })
+        .from(users)
+        .where(eq(users.id, ctx.user.id))
+        .limit(1);
+
+      const resolvedTitle = input.title || defaults.title;
+      const resolvedDescription = input.description || defaults.description;
+
+      const disbursementItems = closure.items.map(it => ({
+        id: it.id,
+        itemName: `${it.label} - ${request.mosqueName}`,
+        description: `المعتمد: ${it.approvedQuantity} ${it.unit} | الفعلي المنفذ: ${it.actualQuantity} ${it.unit}${it.notes ? ` - ${it.notes}` : ""}`,
+        quantity: it.actualQuantity,
+        unit: it.unit,
+        unitPrice: it.unitPriceSar,
+        totalPrice: it.actualAmountSar,
+      }));
+
+      const linkedAttachment = [
+        {
+          name: "linked_request_info",
+          type: "application/json",
+          url: JSON.stringify({
+            sourceType: "mawasim",
+            mawasimSeasonId: season.id,
+            mawasimSeasonTitle: season.title,
+            mawasimRequestId: request.id,
+            mawasimWorkOrderId: targetOrder.id,
+            workOrderNumber: targetOrder.orderNumber,
+            mainProjectName: defaults.mainProjectName,
+            customProjectName: input.customProjectName || defaults.customProjectName,
+            fundingSupport: input.fundingSupport,
+            requiredWorksDesc: resolvedDescription,
+            supplierId: input.supplierId === undefined ? targetOrder.supplierId ?? null : input.supplierId,
+          }),
+        },
+        ...(closure.attachmentUrl
+          ? [{ name: "تقرير إغلاق أمر العمل", url: closure.attachmentUrl, type: "link" }]
+          : []),
+        ...(input.attachment ? [{ ...input.attachment, type: "link" }] : []),
+      ];
+
+      const requestNumber = await generateMawasimDisbursementRequestNumber(tx);
+      const [reqResult] = await tx.insert(disbursementRequests).values({
+        requestNumber,
+        projectId: null,
+        title: resolvedTitle,
+        description: resolvedDescription,
+        amount: totalAmount.toFixed(2),
+        adminFees: "0.00",
+        paymentType: "final",
+        dateMiladi: input.dateMiladi ? new Date(input.dateMiladi) : new Date(),
+        attachmentsJson: JSON.stringify(linkedAttachment),
+        status: "approved",
+        requestedBy: ctx.user.id,
+        creatorSignatureName: userSignData?.signatureName || "",
+        creatorSignatureDepartment: userSignData?.signatureDepartment || "",
+        isDirect: true,
+      });
+      const disbursementRequestId = Number(reqResult.insertId);
+
+      const orderNumber = await generateMawasimDisbursementOrderNumber(tx);
+      const [orderResult] = await tx.insert(disbursementOrders).values({
+        orderNumber,
+        disbursementRequestId,
+        amount: totalAmount.toFixed(2),
+        beneficiaryName: input.beneficiaryName,
+        beneficiaryBank: input.beneficiaryBank?.trim() || null,
+        beneficiaryIban: input.beneficiaryIban?.trim() || null,
+        beneficiaryAccountName: input.beneficiaryAccountName?.trim() || input.beneficiaryName,
+        paymentMethod: input.paymentMethod,
+        sadadNumber: input.sadadNumber?.trim() || null,
+        billerCode: input.billerCode?.trim() || null,
+        sourceType: "mawasim",
+        itemsJson: JSON.stringify(disbursementItems),
+        itemsTotal: totalAmount.toFixed(2),
+        adminFees: "0.00",
+        status: "pending",
+        createdBy: ctx.user.id,
+      });
+      const disbursementOrderId = Number(orderResult.insertId);
+
+      existingOrders[targetIdx] = {
+        ...targetOrder,
+        closure: {
+          ...closure,
+          disbursementOrderId,
+          disbursementOrderNumber: orderNumber,
+          disbursementRequestId,
+          disbursementCreatedAt: new Date().toISOString(),
+        },
+      };
+
+      await tx.update(mawasimRequests).set({
+        workOrders: existingOrders,
+      }).where(eq(mawasimRequests.id, request.id));
+
+      return {
+        id: disbursementOrderId,
+        orderNumber,
+        requestNumber,
+        disbursementRequestId,
+        amount: totalAmount,
+        mosqueName: request.mosqueName,
+        workOrderNumber: targetOrder.orderNumber,
+      };
+    });
+
+    try {
+      await notifyDisbursementOrderCreation(
+        outcome.id,
+        outcome.orderNumber,
+        outcome.requestNumber,
+        outcome.amount.toFixed(2),
+        null,
+      );
+      const managers = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(
+          sql`${users.role} IN ('super_admin', 'system_admin', 'general_manager')`,
+          isNull(users.deletedAt),
+        ));
+      for (const manager of managers) {
+        await createNotification({
+          userId: manager.id,
+          title: "أمر صرف جديد من برنامج مواسم",
+          message: `تم إصدار أمر صرف رقم ${outcome.orderNumber} بناءً على تقرير إغلاق أمر العمل ${outcome.workOrderNumber} لمسجد ${outcome.mosqueName} بمبلغ ${outcome.amount.toLocaleString("ar-SA")} ريال. يرجى الاعتماد.`,
+          type: "warning",
+          relatedType: "disbursement_order",
+          relatedId: outcome.id,
+        });
+      }
+    } catch (notifErr) {
+      recordHandledException("notification.mawasim.disbursement", "NOTIFICATION_FAILED", undefined, notifErr);
+      console.error("Error sending Mawasim disbursement notifications:", notifErr);
+    }
+
+    return outcome;
   }),
 
   deleteRequest: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {

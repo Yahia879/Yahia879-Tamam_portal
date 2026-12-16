@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mosques, users } from "../drizzle/schema";
+import { disbursementOrders, disbursementRequests, mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mosques, users } from "../drizzle/schema";
 import { defaultSeasonalSettings } from "../shared/mawasim";
 import type { TrpcContext } from "./_core/context";
 import { mawasimRouter } from "./routers/mawasim";
@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   allowAdmin: false,
   grantedPermissions: null as string[] | null,
   insertedValues: [] as any[],
+  insertedByTable: [] as Array<{ table: any; vals: any }>,
   insertedExceptions: [] as any[],
   updatedMosques: [] as any[],
   updatedExceptions: [] as any[],
@@ -37,6 +38,7 @@ function makeSelectChain(table: any, columns: any) {
     if (table === mawasimExceptions) return state.mawasimExceptions;
     if (table === mawasimRequests) {
       if (hasJoin) return state.allRequests;
+      if (columns && "workOrders" in columns) return state.lockedRequestRow ? [state.lockedRequestRow] : [];
       if (columns && "menPhoto" in columns) return state.previousSnapshots;
       if (columns && "createdAt" in columns) return state.requesterActiveRequests;
       return state.usageRows;
@@ -108,9 +110,12 @@ function makeDb(inTx = false) {
           state.insertedExceptions.push(vals);
         } else {
           state.insertedValues.push(vals);
+          state.insertedByTable.push({ table, vals });
         }
+        const resultObj = [{ insertId: 901 }];
         return {
           $returningId: async () => [{ id: 700 }],
+          then: (resolve: any, reject?: any) => Promise.resolve(resultObj).then(resolve, reject),
         };
       },
     }),
@@ -146,8 +151,9 @@ vi.mock("./permissions", () => ({
 }));
 
 const notifMocks = vi.hoisted(() => ({
-  createNotification: vi.fn(async () => undefined),
+  createNotification: vi.fn(async (_notification: Parameters<typeof import("./routers/notifications").createNotification>[0]) => undefined),
   sendEmailNotification: vi.fn(async () => undefined),
+  notifyDisbursementOrderCreation: vi.fn(async () => undefined),
 }));
 
 vi.mock("./routers/notifications", () => notifMocks);
@@ -234,6 +240,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     state.requesterActiveRequests = [];
     state.mawasimExceptions = [];
     state.insertedValues = [];
+    state.insertedByTable = [];
     state.insertedExceptions = [];
     state.updatedMosques = [];
     state.updatedExceptions = [];
@@ -796,71 +803,210 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     });
   });
 
-  it("enforces execution scheduling before approval and transitions submitted -> scheduled -> approved", async () => {
+  it("supports partial approval without mandatory date, split work orders with time slots, closure report, and disbursement order", async () => {
+    notifMocks.createNotification.mockClear();
+    notifMocks.notifyDisbursementOrderCreation.mockClear();
     state.allowAdmin = true;
+    const settings = buildSettings();
+    settings.services.fragrance = { enabled: true, budgetHalalas: 500_000, unitPriceHalalas: 50_000, perMosqueLimit: 1, capacity: 20 };
     state.seasons = [
-      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 1, isOpen: true, settings: buildSettings() },
+      { id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: 1, isOpen: true, settings },
     ];
     state.usageRows = [];
     state.candidateUsers = [
-      { id: 25, name: "أحمد المالكي", role: "project_manager" },
+      { id: 25, name: "تركي الشريف", role: "project_manager" },
     ];
     state.lockedRequestRow = {
       id: 90,
       seasonId: 10,
       mosqueId: 201,
+      mosqueName: "جامع عثمان بن عفان",
+      applicantId: 42,
       status: "submitted",
       scheduledFor: null,
       assignedTo: null,
-      requested: { water: 10 },
+      requested: { carpet: 30_000, fragrance: 1 },
       approved: null,
+      serviceApprovals: null,
+      workOrders: null,
+      execution: null,
+      extraServices: null,
       specialRequest: null,
-      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+      snapshot: {
+        city: "المدينة",
+        district: "العوالي",
+        address: "الشارع العام",
+        worshippers: 50,
+        men: { lengthCm: 1500, widthCm: 2000 },
+        women: null,
+      },
     };
 
     try {
       const adminApi = callerFor({ id: 1, role: "super_admin", requesterType: null });
 
-      // Cannot approve before scheduling execution date
+      // 1) الاعتماد الجزئي لغسيل الفرش فقط بدون تاريخ تنفيذ إلزامي (مع تأجيل التعطير)
       await expect(
-        adminApi.review({ seasonId: 10, requestId: 90, approved: { water: 10 }, note: "اعتماد مباشر" }),
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        adminApi.review({ seasonId: 10, requestId: 90, approved: { carpet: 30_000 }, note: "اعتماد الغسيل وتأجيل التعطير" }),
+      ).resolves.toBeUndefined();
 
-      // Scheduling sets scheduledFor, assignedTo, and moves status to "scheduled"
-      const scheduledRes = await adminApi.schedule({
+      const firstApprovalUpdate = state.updatedMosques.at(-1)?.vals;
+      expect(firstApprovalUpdate).toMatchObject({
+        status: "approved",
+        approved: { carpet: 30_000 },
+        scheduledFor: null,
+        reviewedBy: 1,
+      });
+      expect(firstApprovalUpdate.serviceApprovals.services.carpet.status).toBe("approved");
+      expect(firstApprovalUpdate.serviceApprovals.services.fragrance.status).toBe("pending");
+
+      // تحديث السجل المؤقت بالحالة بعد الاعتماد الأول
+      state.lockedRequestRow = {
+        ...state.lockedRequestRow,
+        ...firstApprovalUpdate,
+      };
+
+      // 2) لاحقاً عند وصول الدعم: اعتماد الخدمة المؤجلة (تعطير المسجد) على نفس الطلب
+      await expect(
+        adminApi.review({ seasonId: 10, requestId: 90, approved: { fragrance: 1 }, note: "اعتماد التعطير بعد وصول الدعم" }),
+      ).resolves.toBeUndefined();
+
+      const secondApprovalUpdate = state.updatedMosques.at(-1)?.vals;
+      expect(secondApprovalUpdate.approved).toEqual({ carpet: 30_000, fragrance: 1 });
+      expect(secondApprovalUpdate.serviceApprovals.services.carpet.status).toBe("approved");
+      expect(secondApprovalUpdate.serviceApprovals.services.fragrance.status).toBe("approved");
+
+      state.lockedRequestRow = {
+        ...state.lockedRequestRow,
+        ...secondApprovalUpdate,
+      };
+
+      // 3) إنشاء أمر عمل مفكّك لخدمة الغسيل فقط مع فترة زمنية وإشعار الإمام
+      const wo1Res = await adminApi.createWorkOrder({
         seasonId: 10,
         requestId: 90,
+        services: ["carpet"],
+        extraServiceIds: [],
         scheduledFor: "2026-04-20",
+        timeSlot: "morning_early",
         assignedTo: 25,
+        contractorName: "شركة النظافة الحديثة",
+        notes: "التنسيق مع الإمام قبل الحضور",
       });
-      expect(scheduledRes).toEqual({ success: true });
-      expect(state.updatedMosques.at(-1)).toMatchObject({
-        table: mawasimRequests,
-        vals: { scheduledFor: "2026-04-20", assignedTo: 25, status: "scheduled" },
-      });
+      expect(wo1Res.workOrder.orderNumber).toBe("WO-90-01");
+      expect(wo1Res.workOrder.services).toEqual(["carpet"]);
+      expect(wo1Res.workOrder.timeSlot).toBe("morning_early");
+      expect(notifMocks.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 42,
+          triggerId: "beneficiary_mawasim_request_scheduled",
+          relatedId: 90,
+        }),
+      );
 
-      // After scheduling (or directly providing scheduledFor + assignedTo in modal), review approval succeeds
+      state.lockedRequestRow = {
+        ...state.lockedRequestRow,
+        workOrders: wo1Res.workOrders,
+        status: "scheduled",
+        scheduledFor: "2026-04-20",
+      };
+
+      // 4) رفع تقرير الإغلاق الفعلي مع تجاوز للكمية المعتمدة (315 م² بدلاً من 300 م²) للتحقق من تسجيل التجاوز وتنبيه الإدارة
+      notifMocks.createNotification.mockClear();
+      const closeRes = await adminApi.closeWorkOrder({
+        seasonId: 10,
+        requestId: 90,
+        workOrderId: wo1Res.workOrder.id,
+        closedAt: "2026-04-21",
+        items: [
+          {
+            id: "std_carpet",
+            kind: "standard",
+            service: "carpet",
+            label: "غسيل الفرش",
+            unit: "م²",
+            approvedQuantity: 300,
+            actualQuantity: 315,
+            delivered: true,
+            defaultUnitPriceSar: 5,
+            unitPriceSar: 5,
+            actualAmountSar: 1575,
+            notes: "",
+          },
+        ],
+        notes: "تم الغسيل بحضور الإمام وبمساحة فعلية أكبر من المسجلة",
+      });
+      expect(closeRes.workOrder.status).toBe("completed");
+      expect(closeRes.workOrder.closure?.totalAmountSar).toBe(1575);
+      expect(closeRes.workOrder.closure?.hasQuantityOverrun).toBe(true);
+      expect(closeRes.workOrder.closure?.items[0]?.exceededApproved).toBe(true);
+      expect(closeRes.workOrder.closure?.items[0]?.excessQuantity).toBe(15);
+      expect(closeRes.execution.performed.carpet).toBe(31_500);
+      expect(notifMocks.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "warning",
+          title: "تنبيه تجاوز كمية في تقرير إغلاق برنامج مواسم",
+          relatedId: 90,
+        }),
+      );
+      // الطلب لم يُغلق بالكامل بعد لأن التعطير لم يُغلق بعد
+      expect(closeRes.status).toBe("approved");
+
+      state.lockedRequestRow = {
+        ...state.lockedRequestRow,
+        workOrders: closeRes.workOrders,
+        execution: closeRes.execution,
+        status: closeRes.status,
+      };
+
+      // 5) إصدار أمر صرف مالي من تقرير الإغلاق
+      const source = {
+        seasonId: 10,
+        requestId: 90,
+        workOrderId: wo1Res.workOrder.id,
+      };
+      const orderInput = {
+        ...source,
+        beneficiaryName: "شركة النظافة الحديثة",
+        beneficiaryBank: "مصرف الراجحي",
+        beneficiaryIban: "SA4420000001234567890123",
+        paymentMethod: "bank_transfer" as const,
+      };
+      for (const permissions of [[], ["disbursement_orders.create_direct"], ["disbursement_orders.view"]]) {
+        state.grantedPermissions = ["mawasim.view", "mawasim.approve_requests", ...permissions];
+        await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(adminApi.createDisbursementOrder(orderInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+      state.grantedPermissions = ["mawasim.view", "disbursement_orders.create_direct", "disbursement_orders.view"];
+      const draft = await adminApi.disbursementDraft(source);
+      expect(draft).toMatchObject({ amount: 1575, mainProjectName: "برنامج مواسم" });
+      expect(draft.title).toContain(wo1Res.workOrder.orderNumber);
+      await expect(adminApi.createDisbursementOrder({ ...orderInput, expectedAmount: 1500 }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const disbRes = await adminApi.createDisbursementOrder({ ...orderInput, expectedAmount: draft.amount });
+      expect(disbRes.amount).toBe(1575);
+      expect(disbRes.orderNumber).toMatch(/^DO-\d{4}-0001$/);
+      expect(state.insertedByTable.some(entry => entry.table === disbursementRequests)).toBe(true);
+      expect(state.insertedByTable.some(entry => entry.table === disbursementOrders && entry.vals?.sourceType === "mawasim")).toBe(true);
+      expect(notifMocks.notifyDisbursementOrderCreation).toHaveBeenCalledTimes(1);
+
+      // منع إصدار أمر صرف مكرر لنفس تقرير الإغلاق
+      state.lockedRequestRow = {
+        ...state.lockedRequestRow,
+        workOrders: state.updatedMosques.at(-1)?.vals?.workOrders,
+      };
       await expect(
-        adminApi.review({
+        adminApi.createDisbursementOrder({
           seasonId: 10,
           requestId: 90,
-          approved: { water: 10 },
-          note: "تم الاعتماد مع الجدولة",
-          scheduledFor: "2026-04-21",
-          assignedTo: 25,
+          workOrderId: wo1Res.workOrder.id,
+          beneficiaryName: "شركة النظافة الحديثة",
+          paymentMethod: "bank_transfer",
         }),
-      ).resolves.toBeUndefined();
-      expect(state.updatedMosques.at(-1)).toMatchObject({
-        table: mawasimRequests,
-        vals: {
-          status: "approved",
-          approved: { water: 10 },
-          reviewedBy: 1,
-          scheduledFor: "2026-04-21",
-          assignedTo: 25,
-        },
-      });
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     } finally {
+      state.grantedPermissions = null;
       state.lockedRequestRow = null;
     }
   });
@@ -908,10 +1054,11 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       status: "submitted",
       scheduledFor: null,
       assignedTo: null,
-      requested: { water: 10 },
+      requested: { carpet: 12_550, water: 10, fragrance: 1 },
       approved: null,
+      extraServices: [{ id: "extra-audio", category: "audio", title: "توفير مكبرات صوت", quantity: 2, unit: "جهاز", costHalalas: 500_000 }],
       specialRequest: null,
-      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: null, women: null },
+      snapshot: { city: "المدينة", district: "العوالي", address: "الشارع العام", worshippers: 50, men: { lengthCm: 1000, widthCm: 1255 }, women: null },
     };
 
     try {
@@ -919,8 +1066,9 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       await adminApi.review({
         seasonId: 10,
         requestId: 91,
-        approved: { water: 10 },
-        note: "اعتماد كامل الكمية",
+        approved: { carpet: 12_550, water: 8 },
+        approvedExtraServiceIds: ["extra-audio"],
+        note: "اعتماد الخدمات المحددة",
         scheduledFor: "2026-04-22",
         assignedTo: 25,
       });
@@ -931,6 +1079,17 @@ describe("Mawasim requester portal & submit server enforcement", () => {
           relatedId: 91,
         }),
       );
+      const approval = notifMocks.createNotification.mock.calls.find(([notification]) =>
+        notification.triggerId === "beneficiary_mawasim_request_approved",
+      )?.[0];
+      const approvedServices = "غسيل الفرش: ١٢٥٫٥ م²، سقيا الماء: ٨ كرتون، توفير مكبرات صوت: ٢ جهاز";
+      expect(approval?.message).toContain(approvedServices);
+      expect(approval?.message).not.toContain("تعطير المسجد");
+      expect(approval?.message).toContain("موعد التنفيذ المجدول 2026-04-22");
+      expect(approval?.renderTemplate?.("اعتماد طلب {رقم_الطلب} لمسجد {اسم_المسجد}.")).toBe(
+        `اعتماد طلب 91 لمسجد مسجد النور.\nالخدمات المعتمدة: ${approvedServices}.`,
+      );
+      expect(approval?.renderTemplate?.("تم اعتماد {الخدمات_المعتمدة}.")).toBe(`تم اعتماد ${approvedServices}.`);
 
       notifMocks.createNotification.mockClear();
       await adminApi.review({
@@ -955,6 +1114,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
   it("allows staff to attach extra services (audio/carpet/other) even when disabled and aggregates them as season expenses", async () => {
     state.allowAdmin = true;
     state.insertedValues = [];
+    state.insertedByTable = [];
     state.allRequests = [
       {
         id: 1,
