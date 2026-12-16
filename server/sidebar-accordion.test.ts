@@ -56,10 +56,12 @@ describe("Sidebar accordion group resolution", () => {
     expect(resolveExpandedSidebarGroup(sampleGroups, "/requests", "الهندسة والمشاريع")).toBe("الهندسة والمشاريع");
   });
 
-  it("falls back to stored group for non-sidebar routes like /profile, then to first group", () => {
+  it("keeps all collapsible groups collapsed by default on /dashboard and falls back to stored group only on non-dashboard routes", () => {
     expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, "المساجد والطلبات")).toBe("المساجد والطلبات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, null)).toBe("لوحات المعلومات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, null)).toBe("لوحات المعلومات");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, null)).toBeNull();
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, null)).toBeNull();
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, "لوحات المعلومات")).toBeNull();
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", "لوحات المعلومات", null)).toBe("لوحات المعلومات");
   });
 
   it("places standalone الرئيسية above لوحات المعلومات", () => {
