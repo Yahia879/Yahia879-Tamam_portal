@@ -412,7 +412,7 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(landingEnabled).toContain('href="/requester/mawasim"');
     expect(landingEnabled).toContain("sm:pb-24 md:pb-32");
     expect(landingEnabled).toContain("h-6 sm:h-7 md:h-9");
-    expect(landingEnabled).toContain("-mt-4 px-4 sm:-mt-5 sm:px-6 md:-mt-7");
+    expect(landingEnabled).toContain("-mt-12 px-4 sm:-mt-16 sm:px-6 md:-mt-20");
     expect(landingEnabled).toContain("max-width:960px");
     expect(landingEnabled).toContain("border-radius:20px");
     const announcement = landingEnabled.indexOf('<aside aria-label="إعلان الصفحة الرئيسية"');
