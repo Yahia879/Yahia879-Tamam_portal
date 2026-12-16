@@ -614,11 +614,16 @@ export const resolveExpandedSidebarGroup = (
   );
   if (activeGroup) return activeGroup.label;
 
+  const cleanPath = location.split("?")[0].split("#")[0];
+  if (cleanPath === "/dashboard" || cleanPath === "/") {
+    return null;
+  }
+
   if (storedGroup && validLabels.has(storedGroup)) {
     return storedGroup;
   }
 
-  return menuGroups.find(group => Boolean(group.label))?.label ?? null;
+  return null;
 };
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
@@ -1385,7 +1390,10 @@ function DashboardLayoutContent({
                 )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onClick={logout}
+                  onClick={() => {
+                    saveExpandedGroup(null);
+                    logout();
+                  }}
                   className="cursor-pointer text-destructive focus:text-destructive"
                 >
                   <LogOut className="ml-2 h-4 w-4" />
