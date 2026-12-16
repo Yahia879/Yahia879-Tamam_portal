@@ -165,7 +165,7 @@ export function LandingPageContent({
       >
         <HeroMosqueBackdrop />
 
-        <div className={`container relative z-10 mx-auto px-4 xs:px-6 pt-24 pb-14 sm:pt-28 md:pt-36 ${showHomeBanner ? "sm:pb-16 md:pb-20" : "sm:pb-20 md:pb-28"}`}>
+        <div className={`container relative z-10 mx-auto px-4 xs:px-6 pt-24 pb-16 sm:pt-28 md:pt-36 ${showHomeBanner ? "sm:pb-24 md:pb-32" : "sm:pb-20 md:pb-28"}`}>
           <div className="max-w-3xl mx-auto text-center px-2 sm:px-4 py-2">
             {/* الشعار الكبير */}
             <div className="flex justify-center mt-6 sm:mt-8 md:mt-10 mb-3 sm:mb-4">
@@ -219,13 +219,13 @@ export function LandingPageContent({
         </div>
 
         {/* موجة فاصلة */}
-        <div className="absolute bottom-0 left-0 right-0 h-8 md:h-12 bg-background" style={{
-          clipPath: "ellipse(55% 100% at 50% 100%)"
+        <div className="absolute bottom-0 left-0 right-0 h-6 sm:h-7 md:h-9 bg-background" style={{
+          clipPath: "ellipse(56% 100% at 50% 100%)"
         }} />
       </section>
 
       {showHomeBanner && (
-        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
+        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-4 px-4 sm:-mt-5 sm:px-6 md:-mt-7">
           <HomeAnnouncementBanner
             banner={homeBanner}
             className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"
@@ -237,7 +237,7 @@ export function LandingPageContent({
       )}
 
       {/* ═══════════════ دعوة للعمل ═══════════════ */}
-      <section inert={Boolean(preview) || undefined} className="py-10 sm:py-12 md:py-16 bg-background">
+      <section inert={Boolean(preview) || undefined} className={`${showHomeBanner ? "pt-8 pb-10 sm:pt-10 sm:pb-12 md:pt-12 md:pb-16" : "py-10 sm:py-12 md:py-16"} bg-background`}>
         <div className="container mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 max-w-4xl mx-auto">
             {/* بطاقة المستفيد */}
