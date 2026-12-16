@@ -188,28 +188,28 @@ export function HomeAnnouncementBanner({
         />
       )}
 
-      <div className={cn("relative", hasExplicitHeight && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
+      <div className={cn("relative", hasExplicitHeight && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]" : "flex flex-col")}>
         <div className={cn(
-          "flex min-w-0 flex-1 flex-col items-start gap-5 p-5 @lg:p-7",
+          "flex min-w-0 flex-1 flex-col items-start gap-3.5 p-4 @lg:gap-4 @lg:px-6 @lg:py-5",
           minHeightPx > 0 && (responsiveHeight ? "md:justify-center" : "justify-center"),
           Boolean(mobileMinHeightPx) && "max-md:justify-center",
           !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
-          isCover && "justify-center @lg:p-8 @2xl:p-10 @2xl:pe-[24%]",
+          isCover && "justify-center @lg:px-7 @lg:py-6 @2xl:px-8 @2xl:py-6 @2xl:pe-[22%]",
           isCover && (responsiveHeight
-            ? cn(!mobileMinHeightPx && "max-md:min-h-64", !minHeightPx && "md:min-h-64 md:@2xl:min-h-76")
-            : !minHeightPx && "min-h-64 @2xl:min-h-76"),
+            ? cn(!mobileMinHeightPx && "max-md:min-h-48", !minHeightPx && "md:min-h-48 md:@2xl:min-h-52")
+            : !minHeightPx && "min-h-48 @2xl:min-h-52"),
         )}>
-          <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
+          <div className="flex min-w-0 items-start gap-3 @lg:gap-3.5">
             {!imageSrc && (
               <div
-                className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-14", style.iconBox)}
+                className={cn("flex size-10 shrink-0 items-center justify-center rounded-2xl shadow-lg @lg:size-12", style.iconBox)}
                 style={customHex ? { backgroundColor: customHex, color: customContrast, boxShadow: `0 10px 20px -6px ${customHex}55` } : undefined}
               >
-                <BannerIcon className="size-5 @lg:size-7" aria-hidden="true" />
+                <BannerIcon className="size-5 @lg:size-6" aria-hidden="true" />
               </div>
             )}
 
-            <div className={cn("min-w-0 space-y-2 text-right", isCover && "max-w-xl")}>
+            <div className={cn("min-w-0 space-y-1.5 text-right", isCover && "max-w-xl")}>
               <span
                 className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", style.badge)}
                 style={customHex ? { backgroundColor: customHex, color: customContrast } : undefined}
@@ -230,8 +230,8 @@ export function HomeAnnouncementBanner({
                 )}
               </span>
               <h2 className={cn(
-                "wrap-anywhere text-lg font-extrabold leading-tight text-foreground @lg:text-xl",
-                imageSrc && "text-2xl @lg:text-3xl",
+                "wrap-anywhere text-lg font-extrabold leading-snug text-foreground @lg:text-xl",
+                imageSrc && "text-xl @lg:text-2xl",
                 isCover && "text-white",
               )} style={{ fontSize: fontSizes?.title }}>
                 {onEditText ? (
@@ -320,9 +320,9 @@ export function HomeAnnouncementBanner({
         </div>
         {isSide && (
           <div className={cn(
-            "relative order-first aspect-2/1 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto",
-            hasResponsiveMobileHeight ? "max-md:min-h-0" : "min-h-36",
-            minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-64",
+            "relative order-first aspect-[16/7] overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto @2xl:h-full",
+            hasResponsiveMobileHeight ? "max-md:min-h-0" : "min-h-32",
+            minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-44",
           )}>
             {bannerArt}
           </div>
