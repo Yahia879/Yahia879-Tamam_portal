@@ -850,7 +850,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       // 1) الاعتماد الجزئي لغسيل الفرش فقط بدون تاريخ تنفيذ إلزامي (مع تأجيل التعطير)
       await expect(
         adminApi.review({ seasonId: 10, requestId: 90, approved: { carpet: 30_000 }, note: "اعتماد الغسيل وتأجيل التعطير" }),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ status: "approved", approved: { carpet: 30_000 } });
 
       const firstApprovalUpdate = state.updatedMosques.at(-1)?.vals;
       expect(firstApprovalUpdate).toMatchObject({
@@ -871,7 +871,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       // 2) لاحقاً عند وصول الدعم: اعتماد الخدمة المؤجلة (تعطير المسجد) على نفس الطلب
       await expect(
         adminApi.review({ seasonId: 10, requestId: 90, approved: { fragrance: 1 }, note: "اعتماد التعطير بعد وصول الدعم" }),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ status: "approved", approved: { carpet: 30_000, fragrance: 1 } });
 
       const secondApprovalUpdate = state.updatedMosques.at(-1)?.vals;
       expect(secondApprovalUpdate.approved).toEqual({ carpet: 30_000, fragrance: 1 });
@@ -1113,6 +1113,49 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
+  it("keeps existing requests editable in a closed season and allows the projects office to increase approved quantities", async () => {
+    const api = callerFor({ id: 25, role: "projects_office" });
+    const other = callerFor({ id: 25, role: "project_manager" });
+    const source = { seasonId: 10, requestId: 93 };
+    state.seasons = [{ id: 10, managerId: 25, isOpen: false, settings: buildSettings() }];
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.approve_requests"];
+    const request = { id: 93, seasonId: 10, status: "approved", applicantId: 42, mosqueName: "مسجد النور",
+      requested: { water: 10, carpet: 12_000 }, approved: { water: 8 }, specialRequest: null,
+      snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 100, men: { lengthCm: 1000, widthCm: 1200 } },
+    };
+    state.lockedRequestRow = request;
+    await expect(other.review({ ...source, approved: { water: 14 }, note: "" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("الزيادة تحتاج") });
+    await expect(api.review({ ...source, approved: { water: 14, carpet: 12_000 }, note: "" })).resolves.toMatchObject({
+      status: "approved", approved: { water: 14, carpet: 12_000 },
+      serviceApprovals: { services: { water: { status: "approved" }, carpet: { status: "approved" } } },
+    });
+    expect(state.updatedMosques.at(-1)?.vals.approved).toEqual({ water: 14, carpet: 12_000 });
+    state.lockedRequestRow = { ...request, ...state.updatedMosques.at(-1)?.vals };
+    await api.review({ ...source, approved: { water: 6 }, note: "" });
+    expect(state.updatedMosques.at(-1)?.vals.approved).toEqual({ water: 6, carpet: 12_000 });
+    state.lockedRequestRow = { ...state.lockedRequestRow, ...state.updatedMosques.at(-1)?.vals };
+    const approvedRequest = state.lockedRequestRow;
+    state.candidateUsers = [{ id: 25, name: "مسؤول الموسم", role: "projects_office" }];
+    const schedule = { ...source, services: ["water", "carpet"] as const, scheduledFor: "2026-12-21", assignedTo: 25 };
+    const result = await api.createWorkOrder({ ...schedule, services: [...schedule.services] });
+    expect(result.createdWorkOrders.map(order => [order.orderNumber, order.services])).toEqual([
+      ["WO-93-01", ["water"]], ["WO-93-02", ["carpet"]],
+    ]);
+    state.lockedRequestRow = { ...state.lockedRequestRow, workOrders: result.workOrders };
+    await expect(api.createWorkOrder({ ...schedule, services: ["water"] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("سبق إصدار") });
+    state.allRequests = [{ ...state.lockedRequestRow, workOrders: result.workOrders }];
+    expect((await api.workOrder(source)).request.workOrders?.map(order => order.id))
+      .toEqual(result.createdWorkOrders.map(order => order.id));
+    state.lockedRequestRow = approvedRequest;
+    await expect(api.closeWorkOrder({
+      ...source,
+      items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون",
+        approvedQuantity: 6, actualQuantity: 6, defaultUnitPriceSar: 10, unitPriceSar: 10, actualAmountSar: 60 }],
+    })).resolves.toMatchObject({ workOrder: { status: "completed", closure: { totalAmountSar: 60 } } });
+    state.grantedPermissions = ["mawasim.view_assigned"];
+    await expect(api.workOrder(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("updates the same scheduled order, preserves other orders, and only notifies for a changed appointment", async () => {
     notifMocks.createNotification.mockClear();
     const api = callerFor({ id: 25, role: "project_manager" });
@@ -1150,6 +1193,23 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     expect(state.updatedMosques.at(-1)?.vals).toEqual({ scheduledFor: "2026-05-02" });
   });
 
+  it("preserves the old time slot when changing only the date and uses one time when the start changes", async () => {
+    const api = callerFor({ id: 25, role: "project_manager" });
+    state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.manage"];
+    const order = { id: "wo_93_1", status: "scheduled", scheduledFor: "2026-04-20", timeSlot: "morning_early" };
+    const request = { id: 93, status: "scheduled", mosqueName: "مسجد النور", workOrders: [order] };
+    const source = { seasonId: 10, requestId: 93, workOrderId: order.id };
+    state.lockedRequestRow = request;
+    await expect(api.rescheduleExecution({ ...source, scheduledFor: order.scheduledFor, startTime: "07:00" })).resolves.toEqual({ changed: false });
+    await expect(api.rescheduleExecution({ ...source, scheduledFor: "2026-04-21", startTime: "07:00" })).resolves.toEqual({ changed: true });
+    const shifted = state.updatedMosques.at(-1)?.vals;
+    expect(shifted.workOrders).toEqual([{ ...order, scheduledFor: "2026-04-21" }]);
+    state.lockedRequestRow = { ...request, ...shifted };
+    await expect(api.rescheduleExecution({ ...source, scheduledFor: "2026-04-21", startTime: "09:00" })).resolves.toEqual({ changed: true });
+    expect(state.updatedMosques.at(-1)?.vals.workOrders[0]).toMatchObject({ timeSlot: "custom", customTimeFrom: "09:00", customTimeTo: null });
+  });
+
   it.each([12, 20])("revokes an approval of %i cartons before a work order exists and notifies after reapproval", async initialAmount => {
     notifMocks.createNotification.mockClear();
     const api = callerFor({ id: 25, role: "project_manager" });
@@ -1183,7 +1243,9 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("أمر عمل ملغى") });
 
     state.lockedRequestRow = request;
-    await expect(api.revokeApproval(source)).resolves.toEqual({ success: true });
+    await expect(api.revokeApproval(source)).resolves.toMatchObject({ success: true, changes: {
+      status: "submitted", approved: null, serviceApprovals: null,
+    } });
     const revoked = state.updatedMosques.at(-1)?.vals;
     expect(revoked).toEqual({
       status: "submitted", approved: null, serviceApprovals: null, reviewedBy: null, reviewNote: null,

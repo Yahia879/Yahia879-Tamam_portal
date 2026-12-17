@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useSearch } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
@@ -52,12 +53,12 @@ import {
 import {
   AlertCircle,
   ArrowUpDown,
+  ArrowRight,
   BarChart3,
   Building2,
   Calendar,
   CalendarDays,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Download,
   Droplets,
@@ -69,6 +70,7 @@ import {
   MoonStar,
   Phone,
   Plus,
+  Printer,
   Ruler,
   RotateCcw,
   Save,
@@ -92,6 +94,9 @@ type Dashboard = inferRouterOutputs<AppRouter>["mawasim"]["staff"];
 type Season = NonNullable<Dashboard["season"]>;
 type CompanyEmployee = Dashboard["employees"][number];
 type SeasonRequest = Dashboard["requests"][number];
+type RequestReviewChanges = Partial<Pick<SeasonRequest,
+  "status" | "approved" | "extraServices" | "serviceApprovals" | "reviewNote" | "reviewedBy" | "scheduledFor" | "assignedTo"
+>>;
 type RequestStatus = SeasonRequest["status"];
 type RequestSort = SeasonalRequestSort;
 
@@ -273,8 +278,6 @@ export default function MawasimStaff() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const linkedSeasonId = Number(new URLSearchParams(search).get("seasonId"));
-  const linkedRequestId = Number(new URLSearchParams(search).get("requestId"));
-  const linkedRequest = Number.isSafeInteger(linkedRequestId) && linkedRequestId > 0 ? linkedRequestId : undefined;
   const seasonId = Number.isSafeInteger(linkedSeasonId) && linkedSeasonId > 0 ? linkedSeasonId : undefined;
   const hasViewPerm = usePermission("mawasim.view");
   const hasViewAssignedPerm = usePermission("mawasim.view_assigned");
@@ -283,23 +286,22 @@ export default function MawasimStaff() {
   const hasViewRequestsPerm = usePermission("mawasim.view_requests");
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
-  const canCreateDirectOrder = usePermission("disbursement_orders.create_direct");
-  const canViewDisbursementOrders = usePermission("disbursement_orders.view");
   const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canCreate = hasCreatePerm;
   const canManage = hasManagePerm;
   const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canApproveRequests = hasApproveRequestsPerm;
-  const canDeleteRequests = hasDeleteRequestsPerm;
-  const canIssueDisbursement = canCreateDirectOrder && canViewDisbursementOrders;
-  const [edit, setEdit] = useState<"new" | "saved">();
-  const [expanded, setExpanded] = useState<number | undefined>(linkedRequest);
-  const [approvalReceipt, setApprovalReceipt] = useState<{ id: number; mosqueName: string } | null>(null);
+  useEffect(() => {
+    const requestId = Number(new URLSearchParams(search).get("requestId"));
+    if (canViewRequests && seasonId && Number.isSafeInteger(requestId) && requestId > 0) {
+      navigate(`/mawasim/requests/${seasonId}/${requestId}`, { replace: true });
+    }
+  }, [canViewRequests, navigate, search, seasonId]);
   const [statusFilter, setStatusFilter] = useState<"all" | RequestStatus>("all");
   const [governorateFilter, setGovernorateFilter] = useState<string>("all");
   const [cityFilter, setCityFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState(linkedRequest ? `#${linkedRequest}` : "");
-  const [debouncedSearch, setDebouncedSearch] = useState(linkedRequest ? `#${linkedRequest}` : "");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [sortBy, setSortBy] = useState<RequestSort>("newest");
   const [page, setPage, resetPage] = usePersistedPage("mawasim_requests_page");
   const [isExporting, setIsExporting] = useState(false);
@@ -337,12 +339,6 @@ export default function MawasimStaff() {
   const data = dashboard.data;
   const season = data?.season;
   const capacityExhausted = data?.season && isSeasonalCapacityExhausted(data.season.settings, data.capacity);
-  const refresh = () => {
-    void dashboard.refetch();
-    void utils.mawasim.portal.invalidate();
-    void utils.calendar.getUnifiedEvents.invalidate();
-    void utils.calendar.getCalendarSummaryStats.invalidate();
-  };
 
   const governorateOptions = useMemo(() => {
     if (data?.filterOptions?.governorates) return data.filterOptions.governorates;
@@ -505,16 +501,10 @@ export default function MawasimStaff() {
             </div>
             {canCreate && (
               <Button
-                onClick={() => setEdit(edit === "new" ? undefined : "new")}
-                className={cn(
-                  "h-10 gap-2 rounded-xl px-4 font-bold shadow-sm transition-all cursor-pointer",
-                  edit === "new"
-                    ? "bg-white/20 text-white hover:bg-white/30 border border-white/30"
-                    : "bg-white text-teal-900 hover:bg-white/95"
-                )}
+                asChild
+                className="h-10 gap-2 rounded-xl bg-white px-4 font-bold text-teal-900 hover:bg-white/95"
               >
-                {edit === "new" ? <X className="size-4" /> : <Plus className="size-4" />}
-                <span>{edit === "new" ? "إغلاق النموذج" : "إضافة موسم"}</span>
+                <Link href="/mawasim/settings"><Plus className="size-4" /> إضافة موسم</Link>
               </Button>
             )}
           </div>
@@ -539,21 +529,8 @@ export default function MawasimStaff() {
           </Card>
         )}
 
-        {/* New Season Form */}
-        {canCreate && edit === "new" && (
-          <SeasonEditor
-            employees={data?.employees ?? []}
-            onCancel={() => setEdit(undefined)}
-            onSave={id => {
-              navigate(`/mawasim?seasonId=${id}`);
-              setEdit(undefined);
-              refresh();
-            }}
-          />
-        )}
-
         {/* No Seasons Empty State */}
-        {data && !season && (!canCreate || edit !== "new") && (
+        {data && !season && (
           <Card className="border-dashed border-border/80 bg-card/60">
             <CardContent className="flex flex-col items-center justify-center py-14 text-center">
               <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -570,9 +547,8 @@ export default function MawasimStaff() {
                     : "لم يتم إنشاء أي موسم حتى الآن."}
               </p>
               {canCreate && (
-                <Button className="mt-5 gap-2 rounded-xl" onClick={() => setEdit("new")}>
-                  <Plus className="size-4" />
-                  إضافة أول موسم
+                <Button className="mt-5 gap-2 rounded-xl" asChild>
+                  <Link href="/mawasim/settings"><Plus className="size-4" /> إضافة أول موسم</Link>
                 </Button>
               )}
             </CardContent>
@@ -595,8 +571,6 @@ export default function MawasimStaff() {
                         value={String(season.id)}
                         onValueChange={val => {
                           navigate(`/mawasim?seasonId=${val}`);
-                          setEdit(undefined);
-                          setExpanded(undefined);
                           setStatusFilter("all");
                         }}
                       >
@@ -656,32 +630,13 @@ export default function MawasimStaff() {
 
                 {canManage && (
                   <div className="flex flex-wrap items-center gap-2 border-t pt-3 lg:border-t-0 lg:pt-0">
-                    <Button
-                      variant={edit === "saved" ? "default" : "outline"}
-                      onClick={() => setEdit(edit === "saved" ? undefined : "saved")}
-                      className="h-9 gap-2 rounded-xl font-semibold cursor-pointer"
-                    >
-                      {edit === "saved" ? <X className="size-4" /> : <Settings2 className="size-4" />}
-                      <span>{edit === "saved" ? "إغلاق الإعدادات" : "إعدادات الموسم"}</span>
+                    <Button asChild variant="outline" className="h-9 gap-2 rounded-xl">
+                      <Link href={`/mawasim/settings/${season.id}`}><Settings2 className="size-4" /> إعدادات الموسم</Link>
                     </Button>
                   </div>
                 )}
               </CardContent>
             </Card>
-
-            {/* Saved Season Editor */}
-            {canManage && edit === "saved" && (
-              <SeasonEditor
-                key={season.id}
-                season={season}
-                employees={data?.employees ?? []}
-                onCancel={() => setEdit(undefined)}
-                onSave={() => {
-                  setEdit(undefined);
-                  refresh();
-                }}
-              />
-            )}
 
             {/* KPI Overview */}
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
@@ -869,16 +824,12 @@ export default function MawasimStaff() {
                                     {entry.title}
                                   </th>
                                   <td className="px-3 py-3 text-xs">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSearchQuery(String(entry.requestId));
-                                        setExpanded(entry.requestId);
-                                      }}
+                                    <Link
+                                      href={`/mawasim/requests/${season.id}/${entry.requestId}`}
                                       className="font-semibold text-primary hover:underline cursor-pointer text-start"
                                     >
                                       #{entry.requestId} · {entry.mosqueName}
-                                    </button>
+                                    </Link>
                                   </td>
                                   <td className="px-3 py-3 text-xs tabular-nums text-muted-foreground">
                                     {entry.quantity} {entry.unit}
@@ -1144,7 +1095,7 @@ export default function MawasimStaff() {
               ) : (
                 <div className="space-y-3">
                   {filteredRequests.map(request => {
-                    const isOpen = expanded === request.id;
+                    const detailsPath = `/mawasim/requests/${request.seasonId}/${request.id}`;
                     const status = reviewStatus(request.status);
                     const statusStyle = STATUS_STYLES[status];
                     const requestedServices = seasonalServiceIds.filter(service => (request.requested[service] ?? 0) > 0);
@@ -1152,10 +1103,7 @@ export default function MawasimStaff() {
                     return (
                       <Card
                         key={request.id}
-                        className={cn(
-                          "overflow-hidden border-border/60 transition-all",
-                          isOpen ? "ring-1 ring-primary/30 shadow-sm" : "hover:border-primary/30 hover:shadow-xs"
-                        )}
+                        className="relative overflow-hidden border-border/60 transition-all hover:border-primary/30 hover:shadow-xs"
                       >
                         <CardContent className="p-4 sm:p-5">
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1169,7 +1117,7 @@ export default function MawasimStaff() {
                                     #{request.id}
                                   </span>
                                   <h3 className="truncate text-base font-bold text-foreground">
-                                    {request.mosqueName}
+                                    <Link href={detailsPath} className="after:absolute after:inset-0 hover:text-primary hover:underline">{request.mosqueName}</Link>
                                   </h3>
                                   <Badge variant="outline" className={cn("gap-1.5 rounded-full text-xs font-semibold", statusStyle.badge)}>
                                     <span className={cn("size-1.5 rounded-full", statusStyle.dot)} />
@@ -1228,47 +1176,13 @@ export default function MawasimStaff() {
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
-                              {request.scheduledFor && (
-                                <Button
-                                  asChild
-                                  size="sm"
-                                  variant="outline"
-                                  className="gap-1.5 rounded-xl border-[#1a5f4a]/35 font-semibold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
-                                >
-                                  <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
-                                    <FileText className="size-4" />
-                                    <span>أمر العمل</span>
-                                  </Link>
-                                </Button>
-                              )}
-                              <Button
-                                variant={isOpen ? "secondary" : "outline"}
-                                size="sm"
-                                aria-expanded={isOpen}
-                                onClick={() => setExpanded(isOpen ? undefined : request.id)}
-                                className="gap-1.5 rounded-xl font-semibold cursor-pointer"
-                              >
-                                <span>{isOpen ? "إخفاء التفاصيل" : "عرض التفاصيل"}</span>
-                                <ChevronDown className={cn("size-4 transition-transform duration-200", isOpen && "rotate-180")} />
+                            <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                              <Button asChild variant="outline" size="sm" className="rounded-xl font-semibold">
+                                <Link href={detailsPath}>عرض التفاصيل</Link>
                               </Button>
                             </div>
                           </div>
 
-                          {isOpen && (
-                            <RequestDetails
-                              key={request.id + request.status + (request.scheduledFor ?? "") + (request.workOrders?.length ?? 0)}
-                              request={request}
-                              season={season}
-                              employees={data?.employees ?? []}
-                              canApprove={canApproveRequests}
-                              canManage={canManage}
-                              canIssueDisbursement={canIssueDisbursement}
-                              canDelete={canDeleteRequests}
-                              onApproved={() => setApprovalReceipt({ id: request.id, mosqueName: request.mosqueName })}
-                              refresh={refresh}
-                            />
-                          )}
                         </CardContent>
                       </Card>
                     );
@@ -1290,7 +1204,103 @@ export default function MawasimStaff() {
             )}
           </>
         )}
-        <MawasimApprovalReceipt receipt={approvalReceipt} onClose={() => setApprovalReceipt(null)} />
+      </div>
+    </DashboardLayout>
+  );
+}
+
+export function MawasimRequestDetailsPage() {
+  const params = useParams<{ seasonId: string; requestId: string }>();
+  const seasonId = Number(params.seasonId);
+  const requestId = Number(params.requestId);
+  const backHref = `/mawasim?seasonId=${seasonId}`;
+  const [, navigate] = useLocation();
+  const { user } = useAuth();
+  const canView = usePermission("mawasim.view_requests");
+  const canApprove = usePermission("mawasim.approve_requests");
+  const canManage = usePermission("mawasim.manage");
+  const canDelete = usePermission("mawasim.delete_requests");
+  const canCreateDisbursement = usePermission("disbursement_orders.create_direct");
+  const canViewDisbursement = usePermission("disbursement_orders.view");
+  const valid = Number.isSafeInteger(seasonId) && seasonId > 0 && Number.isSafeInteger(requestId) && requestId > 0;
+  const canViewDetails = canView || canApprove || canDelete;
+  const detailsInput = { seasonId, requestId, forDetails: true };
+  const query = trpc.mawasim.workOrder.useQuery(detailsInput, { enabled: valid && canViewDetails });
+  const utils = trpc.useUtils();
+  const [receipt, setReceipt] = useState<{ id: number; mosqueName: string } | null>(null);
+  const refresh = (changes?: RequestReviewChanges) => {
+    if (changes) {
+      utils.mawasim.workOrder.setData(detailsInput, current =>
+        current ? { ...current, request: { ...current.request, ...changes } } : current,
+      );
+    }
+    void utils.mawasim.workOrder.invalidate({ seasonId, requestId });
+    void utils.mawasim.staff.invalidate();
+    void utils.mawasim.portal.invalidate();
+    void utils.calendar.getUnifiedEvents.invalidate();
+    void utils.calendar.getCalendarSummaryStats.invalidate();
+  };
+  const { data } = query;
+  return (
+    <DashboardLayout tabletNavigation>
+      <div dir="rtl" className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
+        <Button asChild variant="outline"><Link href={valid ? backHref : "/mawasim"}><ArrowRight className="size-4" /> رجوع إلى طلبات الموسم</Link></Button>
+        {!canViewDetails ? <p role="alert">ليس لديك صلاحية عرض تفاصيل الطلب.</p>
+          : !valid || query.error ? <p role="alert">{query.error?.message || "تعذّر العثور على الطلب."}</p>
+          : query.isLoading ? <p role="status">جارٍ تحميل الطلب…</p>
+          : data && (
+            <>
+              <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 sm:p-5">
+                <div>
+                  <h1 className="text-xl font-bold">{data.request.mosqueName} <bdi dir="ltr">#{data.request.id}</bdi></h1>
+                  <p className="mt-1 text-sm text-muted-foreground">{data.season.title} · {seasonalStatusLabels[data.request.status]}</p>
+                </div>
+                {data.request.status !== "rejected" && data.request.workOrders?.some(order => order.status !== "cancelled") && (
+                  <Button asChild variant="outline">
+                    <Link href={`/mawasim/requests/${seasonId}/${requestId}/orders`}><Printer className="size-4" /> تجميع أوامر عمل هذا الطلب</Link>
+                  </Button>
+                )}
+              </header>
+              <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}`}
+                request={data.request} season={data.season} employees={data.employees}
+                canApprove={canApprove} canManage={canManage} canDelete={canDelete} canAdjustQuantities={user?.role === "projects_office"}
+                canIssueDisbursement={canCreateDisbursement && canViewDisbursement}
+                onApproved={() => setReceipt({ id: requestId, mosqueName: data.request.mosqueName })}
+                onDeleted={() => navigate(backHref)} refresh={refresh} />
+            </>
+          )}
+        <MawasimApprovalReceipt receipt={receipt} onClose={() => setReceipt(null)} />
+      </div>
+    </DashboardLayout>
+  );
+}
+
+export function MawasimSettingsPage() {
+  const { seasonId: seasonParam } = useParams<{ seasonId?: string }>();
+  const [, navigate] = useLocation();
+  const seasonId = Number(seasonParam);
+  const isEditing = Boolean(seasonParam);
+  const valid = !isEditing || (Number.isSafeInteger(seasonId) && seasonId > 0);
+  const canCreate = usePermission("mawasim.create");
+  const canManage = usePermission("mawasim.manage");
+  const canEdit = isEditing ? canManage : canCreate;
+  const query = trpc.mawasim.staff.useQuery({ seasonId: isEditing && valid ? seasonId : undefined }, { enabled: valid && canEdit });
+  const utils = trpc.useUtils();
+  const backHref = isEditing && valid ? `/mawasim?seasonId=${seasonId}` : "/mawasim";
+  const season = isEditing && query.data?.season?.id === seasonId ? query.data.season : undefined;
+  return (
+    <DashboardLayout tabletNavigation>
+      <div dir="rtl" className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+        <Button asChild variant="outline"><Link href={backHref}><ArrowRight className="size-4" /> رجوع إلى مواسم</Link></Button>
+        {!canEdit ? <p role="alert">ليس لديك صلاحية لهذه الإعدادات.</p>
+          : query.isLoading ? <p role="status">جارٍ تحميل إعدادات الموسم…</p>
+          : !valid || query.error || (isEditing && !season) ? <p role="alert">{query.error?.message || "تعذّر العثور على الموسم."}</p>
+          : query.data && <SeasonEditor key={season?.id ?? "new"} season={season} employees={query.data.employees}
+            onCancel={() => navigate(backHref)} onSave={id => {
+              void utils.mawasim.staff.invalidate();
+              void utils.mawasim.portal.invalidate();
+              navigate(`/mawasim?seasonId=${id}`);
+            }} />}
       </div>
     </DashboardLayout>
   );
@@ -1707,7 +1717,9 @@ export function RequestDetails({
   canManage = false,
   canIssueDisbursement = false,
   canDelete = false,
+  canAdjustQuantities = false,
   onApproved,
+  onDeleted,
   refresh,
 }: {
   request: SeasonRequest;
@@ -1717,8 +1729,10 @@ export function RequestDetails({
   canManage?: boolean;
   canIssueDisbursement?: boolean;
   canDelete?: boolean;
+  canAdjustQuantities?: boolean;
   onApproved?: () => void;
-  refresh: () => void;
+  onDeleted?: () => void;
+  refresh: (changes?: RequestReviewChanges) => void;
 }) {
   const [showPhotos, setShowPhotos] = useState(false);
   const hasPhotos = Boolean(request.hasPhotos);
@@ -1732,46 +1746,48 @@ export function RequestDetails({
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
   const showRevokeApproval = canApprove && canRevokeSeasonalApproval(request);
 
-  const reviewableServices = useMemo(
-    () =>
-      seasonalServiceIds.filter(
-        service =>
-          (service !== "carpet" || men) &&
-          ((request.requested[service] ?? 0) > 0 || Boolean(request.specialRequest)) &&
-          getServiceApprovalStatus(request, service) === "pending",
-      ),
-    [request, men],
-  );
+  const [editingApproved, setEditingApproved] = useState(false);
+  const editableApprovedServices = canAdjustQuantities && !["completed", "rejected"].includes(request.status)
+    ? approvedSummary.approvedServices.filter(service => (service !== "carpet" || men) &&
+        !(request.workOrders ?? []).some(order => (order.status === "completed" || order.closure) && order.services.includes(service)))
+    : [];
+  const reviewableServices = seasonalServiceIds.filter(service => {
+    if (service === "carpet" && !men) return false;
+    const pending = getServiceApprovalStatus(request, service) === "pending" &&
+      ((request.requested[service] ?? 0) > 0 || Boolean(request.specialRequest));
+    return pending || (editingApproved && editableApprovedServices.includes(service));
+  });
 
   const [selectedServices, setSelectedServices] = useState<SeasonalService[]>(() =>
-    reviewableServices.filter(s => (request.requested[s] ?? 0) > 0),
+    reviewableServices.filter(s => (request.requested[s] ?? 0) > 0 && getServiceApprovalStatus(request, s) === "pending"),
   );
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
     pendingSummary.pendingExtras.map(ex => ex.id),
   );
-  const [approved, setApproved] = useState<SeasonalQuantities>(() => ({ ...request.requested }));
+  const [approved, setApproved] = useState<SeasonalQuantities>(() => ({ ...request.requested, ...request.approved }));
   const [note, setNote] = useState("");
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const key = { seasonId: request.seasonId, requestId: request.id };
   const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
 
   const review = trpc.mawasim.review.useMutation({
-    onSuccess: (_, input) => {
+    onSuccess: (changes, input) => {
       setApprovalConfirmation(null);
+      setEditingApproved(false);
+      refresh(changes);
       if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
       else if (onApproved) onApproved();
       else toast.success("تم اعتماد الخدمات المحددة بنجاح.");
       setNote("");
-      refresh();
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
 
   const revokeApproval = trpc.mawasim.revokeApproval.useMutation({
-    onSuccess: () => {
+    onSuccess: result => {
       toast.success("تم إلغاء الاعتماد وإعادة الطلب للمراجعة.");
       setApprovalConfirmation(null);
-      refresh();
+      refresh(result.changes);
     },
     onError: error => toast.error(error.message),
   });
@@ -1781,6 +1797,7 @@ export function RequestDetails({
       toast.success("تم حذف الطلب بنجاح.");
       setShowDeleteModal(false);
       refresh();
+      onDeleted?.();
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
@@ -1789,7 +1806,7 @@ export function RequestDetails({
   const showReviewSection =
     canApprove &&
     !["completed", "rejected"].includes(request.status) &&
-    (request.status === "submitted" || pendingSummary.hasPending);
+    (request.status === "submitted" || pendingSummary.hasPending || editingApproved);
 
   const handleDeclineClick = () => {
     if (!note.trim()) {
@@ -1800,19 +1817,21 @@ export function RequestDetails({
     review.mutate({ ...key, approved: null, note });
   };
 
+  const quantitiesToSave: SeasonalQuantities = {};
+  const selectedStandard = reviewableServices.filter(service => selectedServices.includes(service));
+  const extrasToSave = pendingSummary.pendingExtras.filter(extra => selectedExtraIds.includes(extra.id)).map(extra => extra.id);
+  const invalidQuantity = selectedStandard.some(service => !Number.isSafeInteger(approved[service]) || (approved[service] ?? 0) <= 0);
+  for (const service of selectedStandard) {
+    const quantity = approved[service] ?? 0;
+    if (quantity > 0 && (getServiceApprovalStatus(request, service) !== "approved" || quantity !== request.approved?.[service])) {
+      quantitiesToSave[service] = quantity;
+    }
+  }
+  const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || extrasToSave.length > 0);
+
   const handleApproveSelected = () => {
-    const payloadApproved: SeasonalQuantities = {};
-    for (const service of selectedServices) {
-      const amount = approved[service] ?? request.requested[service] ?? 0;
-      if (amount > 0) {
-        payloadApproved[service] = amount;
-      }
-    }
-    if (Object.keys(payloadApproved).length === 0 && selectedExtraIds.length === 0) {
-      toast.error("حدد خدمة واحدة على الأقل (بوضع علامة صح وكمية موجبة) للاعتماد.");
-      return;
-    }
-    setApprovalConfirmation({ action: "approve", quantities: payloadApproved, extraIds: selectedExtraIds, note });
+    if (!canSaveQuantities || isReviewPending || deleteRequest.isPending) return;
+    setApprovalConfirmation({ action: "approve", quantities: quantitiesToSave, extraIds: extrasToSave, note });
   };
 
   const confirmApprovalAction = () => {
@@ -1869,6 +1888,16 @@ export function RequestDetails({
                   : "تم اعتماد جميع الخدمات (بدون إلزام تاريخ)"
                 : "بانتظار مراجعة واعتماد الخدمات"}
             </div>
+            {canApprove && editableApprovedServices.length > 0 && (
+              <Button type="button" size="sm" variant="outline" className="mt-2"
+                onClick={() => {
+                  if (editingApproved) setSelectedServices(services => services.filter(service => !editableApprovedServices.includes(service)));
+                  setEditingApproved(!editingApproved);
+                }}
+              >
+                {editingApproved ? "إخفاء تعديل الكميات" : "تعديل الكميات المعتمدة"}
+              </Button>
+            )}
             {showRevokeApproval && (
               <Button
                 type="button"
@@ -2137,11 +2166,13 @@ export function RequestDetails({
             <div>
               <h4 className="text-sm font-bold text-foreground">
                 {approvedSummary.hasApproved
-                  ? "استكمال اعتماد الخدمات المؤجلة في الطلب"
+                  ? editingApproved ? "مراجعة الكميات المعتمدة والخدمات المؤجلة" : "استكمال اعتماد الخدمات المؤجلة في الطلب"
                   : "1. مراجعة الطلب والاعتماد وحجز السعة (كلي أو جزئي)"}
               </h4>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                ضع علامة صح على الخدمات التي ترغب باعتمادها الآن، واترك غيرها بدون تحديد لتأجيلها لحين توفر الدعم. الاعتماد لا يتطلب تحديد تاريخ تنفيذ.
+                {canAdjustQuantities
+                  ? "حدّد الخدمات التي تريد اعتمادها أو تحديث كمياتها، ثم أدخل الكمية المطلوبة للحفظ."
+                  : "ضع علامة صح على الخدمات التي ترغب باعتمادها الآن. الاعتماد لا يتطلب تحديد تاريخ تنفيذ."}
               </p>
             </div>
           </div>
@@ -2180,7 +2211,7 @@ export function RequestDetails({
                             : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
                         )}
                       >
-                        {isChecked ? "سيُعتمد الآن" : "مؤجل لاحقاً"}
+                        {isChecked ? "سيُحفظ الآن" : (request.approved?.[service] ?? 0) > 0 ? "معتمد" : "مؤجل لاحقاً"}
                       </Badge>
                     </label>
                     <MawasimField label={`الكمية المعتمدة (${unit})`}>
@@ -2254,15 +2285,20 @@ export function RequestDetails({
           <p className="text-[11px] text-muted-foreground">
             بعد الاعتماد يمكنك الانتقال مباشرة لقسم «التكليف وأوامر العمل» أدناه لتحديد موعد وفترة تنفيذ كل خدمة على حدة أو مجتمعة.
           </p>
+          {!canSaveQuantities && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {invalidQuantity ? "أدخل كمية أكبر من صفر لكل خدمة محددة." : "حدّد خدمة للاعتماد أو عدّل كمية معتمدة لتفعيل الحفظ."}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={isReviewPending || deleteRequest.isPending}
+              disabled={isReviewPending || deleteRequest.isPending || !canSaveQuantities}
               onClick={handleApproveSelected}
               className="gap-1.5 rounded-xl cursor-pointer"
             >
               {review.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-              <span>{approvedSummary.hasApproved ? "اعتماد الخدمات المؤجلة المحددة" : "اعتماد الكميات المحددة"}</span>
+              <span>{approvedSummary.hasApproved ? editingApproved ? "حفظ الكميات المحددة" : "اعتماد الخدمات المؤجلة المحددة" : "اعتماد الكميات المحددة"}</span>
             </Button>
             {!approvedSummary.hasApproved && (
               <Button
@@ -2344,6 +2380,9 @@ export function RequestDetails({
                 </li>
               ))}
             </ul>
+          )}
+          {(isRevocation ? revokeApproval.error : review.error) && (
+            <p role="alert" className="text-sm text-destructive">{(isRevocation ? revokeApproval.error : review.error)?.message}</p>
           )}
           <AlertDialogFooter className="sm:justify-start">
             <Button type="button" variant={isRevocation ? "destructive" : "default"} onClick={confirmApprovalAction} disabled={isReviewPending}>

@@ -1,14 +1,16 @@
 import React from "react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { defaultSeasonalSettings } from "../shared/mawasim";
 
-const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null }));
+const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), reschedule: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
     const index = state.cursor++;
     if (!(index in state.values)) state.values[index] = typeof initial === "function" ? initial() : initial;
-    return [state.values[index], (value: unknown) => { state.values[index] = value; }];
+    return [state.values[index], (value: unknown) => {
+      state.values[index] = typeof value === "function" ? value(state.values[index]) : value;
+    }];
   },
   useRef: () => ({ current: null }),
   useMemo: (factory: () => unknown) => factory(),
@@ -21,6 +23,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: { mawasim: {
   } },
   revokeApproval: { useMutation: () => ({ isPending: false }) },
   deleteRequest: { useMutation: () => ({ isPending: false }) },
+  rescheduleExecution: { useMutation: () => ({ mutate: state.reschedule, isPending: false }) },
 } } }));
 
 function elements(node: React.ReactNode): React.ReactElement<any>[] {
@@ -35,8 +38,15 @@ function text(node: React.ReactNode): string {
     ? text(child.props.children) : String(child)).join("");
 }
 
-it("waits for confirmation before approving and shows a receipt only after success", async () => {
+beforeEach(() => {
   vi.stubGlobal("React", React);
+  state.values = [];
+  state.cursor = 0;
+  state.approve.mockClear();
+  state.reschedule.mockClear();
+});
+
+it("waits for confirmation before approving and shows a receipt only after success", async () => {
   const { RequestDetails, MawasimApprovalReceipt } = await import("../client/src/pages/MawasimStaff");
   const request = {
     id: 93, seasonId: 10, mosqueName: "مسجد النور", status: "submitted", contact: { name: "إمام تجريبي" },
@@ -58,12 +68,62 @@ it("waits for confirmation before approving and shows a receipt only after succe
   elements(confirmation).find(element => element.props.onClick && text(element) === "تأكيد الاعتماد")!.props.onClick();
   expect(state.approve).toHaveBeenCalledWith(expect.objectContaining({ requestId: 93, approved: { water: 20 } }));
   expect(onApproved).not.toHaveBeenCalled();
-  state.onSuccess?.(undefined, state.approve.mock.calls[0][0]);
+  const changes = { status: "approved", approved: { water: 20 } };
+  state.onSuccess?.(changes, state.approve.mock.calls[0][0]);
   expect(onApproved).toHaveBeenCalledOnce();
   expect(refresh).toHaveBeenCalledOnce();
+  expect(refresh).toHaveBeenCalledWith(changes);
   expect(elements(render()).some(element => element.props.open === true)).toBe(false);
   const receipt = MawasimApprovalReceipt({ receipt: { id: 93, mosqueName: request.mosqueName }, onClose: vi.fn() });
   expect(receipt.props.open).toBe(true);
   expect(text(receipt)).toContain("تم الاعتماد بنجاح");
   expect(text(receipt)).toContain("#93");
+});
+
+it("allows projects office to save only quantities that actually changed", async () => {
+  const { RequestDetails } = await import("../client/src/pages/MawasimStaff");
+  const request = {
+    id: 93, seasonId: 10, mosqueName: "مسجد النور", status: "approved", contact: { name: "إمام تجريبي" },
+    requested: { water: 20 }, approved: { water: 20 }, snapshot: { city: "أبها", worshippers: 100 },
+  } as Parameters<typeof RequestDetails>[0]["request"];
+  const season = { id: 10, settings: defaultSeasonalSettings() } as Parameters<typeof RequestDetails>[0]["season"];
+  const render = () => {
+    state.cursor = 0;
+    return elements(RequestDetails({ request, season, canApprove: true, canAdjustQuantities: true, refresh: vi.fn() }));
+  };
+  const saveButton = () => render().find(element => element.props.onClick && text(element) === "حفظ الكميات المحددة")!;
+  expect(saveButton()).toBeUndefined();
+  render().find(element => element.props.onClick && text(element) === "تعديل الكميات المعتمدة")!.props.onClick();
+  expect(saveButton().props.disabled).toBe(true);
+  render().find(element => element.props.onCheckedChange)!.props.onCheckedChange(true);
+  expect(saveButton().props.disabled).toBe(true);
+  const changeQuantity = (value: string) => render().find(element => element.props.type === "number")!.props.onChange({ target: { value } });
+  changeQuantity("0");
+  expect(saveButton().props.disabled).toBe(true);
+  changeQuantity("21");
+  const save = saveButton();
+  expect(save.props.disabled).toBe(false);
+  save.props.onClick();
+  render().find(element => element.props.onClick && text(element) === "تأكيد الاعتماد")!.props.onClick();
+  expect(state.approve).toHaveBeenCalledWith(expect.objectContaining({ requestId: 93, approved: { water: 21 } }));
+});
+
+it("shows just one time field and submits a new execution time without an end time", async () => {
+  const { RescheduleExecutionDialog } = await import("../client/src/components/MawasimWorkflowModals");
+  const render = () => {
+    state.cursor = 0;
+    return elements(RescheduleExecutionDialog({
+      request: { id: 93, seasonId: 10 } as Parameters<typeof RescheduleExecutionDialog>[0]["request"],
+      order: { id: "wo_93_1", orderNumber: "WO-93-01", scheduledFor: "2026-04-20", timeSlot: "morning_early" } as Parameters<typeof RescheduleExecutionDialog>[0]["order"],
+      onClose: vi.fn(), refresh: vi.fn(),
+    }));
+  };
+  const fields = render().filter(element => element.props.type === "time");
+  expect(fields).toHaveLength(1);
+  expect(fields[0].props.value).toBe("07:00");
+  fields[0].props.onChange({ target: { value: "09:00" } });
+  render().find(element => element.type === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+  expect(state.reschedule).toHaveBeenCalledWith({
+    seasonId: 10, requestId: 93, workOrderId: "wo_93_1", scheduledFor: "2026-04-20", startTime: "09:00",
+  });
 });

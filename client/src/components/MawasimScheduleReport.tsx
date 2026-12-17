@@ -1,4 +1,5 @@
 import { displayQuantity } from "@/components/MawasimRequestForm";
+import { MawasimClassicReportBanner, MawasimClassicReportFrame, MawasimClassicReportHeader, type MawasimReportBranding } from "@/components/MawasimClassicReportFrame";
 import {
   formatSeasonalRequesterType,
   getSeasonalCity,
@@ -79,11 +80,7 @@ export function MawasimScheduleReportDocument({
   season: MawasimPrintableSeason;
   workOrder?: SeasonalWorkOrder | null;
   mode?: "work_order" | "closure";
-  orgSettings?: {
-    organizationName?: string | null;
-    officialReportsName?: string | null;
-    logoUrl?: string | null;
-  } | null;
+  orgSettings?: MawasimReportBranding;
 }) {
   const requesterName = request.applicantName?.trim() || request.contact?.name?.trim() || request.imamName?.trim() || "—";
   const requesterTypeLabel = formatSeasonalRequesterType(request.applicantRequesterType) || "غير محدد";
@@ -108,32 +105,10 @@ export function MawasimScheduleReportDocument({
   const { men, women } = request.snapshot;
 
   return (
-    <div
-      dir="rtl"
-      className="w-full border-[3px] border-[#1a5f4a] p-3 sm:p-6 rounded-lg relative overflow-hidden bg-white text-slate-900 shadow-lg print:shadow-none print:border-[2px] print:p-4 print:overflow-visible"
-    >
-      {/* خط ذهبي داخلي رفيع مطابق لتنسيق تقرير الإنجاز */}
-      <div className="absolute inset-1.5 border border-[#d4a574] rounded pointer-events-none print:hidden" />
-
-      <div className="relative z-10 print:overflow-visible">
+    <MawasimClassicReportFrame>
+      <>
         {/* الترويسة: الشعار والتاريخ ورقم الطلب */}
-        <div className="flex flex-col sm:flex-row print:flex-row justify-between items-center sm:items-start gap-3 sm:gap-4 mb-5 sm:mb-6">
-          <div className="flex items-center gap-3 min-w-0">
-            {orgSettings?.logoUrl ? (
-              <img src={orgSettings.logoUrl} alt="شعار الجمعية" className="h-14 sm:h-16 w-auto shrink-0 print:h-14" />
-            ) : (
-              <div className="w-14 h-14 sm:w-16 sm:h-16 bg-[#1a5f4a]/10 rounded-lg flex items-center justify-center shrink-0 print:w-14 print:h-14">
-                <span className="text-[#1a5f4a] font-bold text-xl sm:text-2xl">تمام</span>
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="text-sm sm:text-base font-bold text-[#1a5f4a] break-words print:text-sm">
-                {orgSettings?.officialReportsName || orgSettings?.organizationName || "بوابة منارة للعناية بالمساجد"}
-              </div>
-              <div className="text-xs text-gray-500">برنامج مواسم — إدارة المشاريع والصيانة</div>
-            </div>
-          </div>
-
+        <MawasimClassicReportHeader branding={orgSettings}>
           <div className="text-xs space-y-1 text-center sm:text-left print:text-left sm:pl-5 print:pl-5 shrink-0">
             <div className="flex gap-2 justify-center sm:justify-end print:justify-end">
               <span className="font-bold">تاريخ الطلب:</span>
@@ -152,24 +127,20 @@ export function MawasimScheduleReportDocument({
               </span>
             </div>
           </div>
-        </div>
+        </MawasimClassicReportHeader>
 
         {/* البانر الرئيسي */}
-        <div
-          className="text-center py-3.5 sm:py-4 px-4 sm:px-6 mb-5 sm:mb-6 rounded-lg"
-          style={{ backgroundColor: "#1a5f4a", color: "white" }}
+        <MawasimClassicReportBanner
+          title={isClosureMode
+            ? `تقرير الإغلاق الفعلي — أمر العمل ${workOrder?.orderNumber}`
+            : workOrder
+              ? `أمر العمل (${workOrder.orderNumber}) — برنامج مواسم`
+              : "أمر العمل — جدول تنفيذ طلب برنامج مواسم"}
         >
-          <h1 className="text-lg sm:text-2xl font-bold leading-snug">
-            {isClosureMode
-              ? `تقرير الإغلاق الفعلي — أمر العمل ${workOrder?.orderNumber}`
-              : workOrder
-                ? `أمر العمل (${workOrder.orderNumber}) — برنامج مواسم`
-                : "أمر العمل — جدول تنفيذ طلب برنامج مواسم"}
-          </h1>
           <p className="text-xs sm:text-sm opacity-90 mt-1 break-words">
             {season.title} ({season.hijriYear} هـ) — {request.mosqueName}
           </p>
-        </div>
+        </MawasimClassicReportBanner>
 
         {/* القسم الأول: معلومات المستفيد */}
         <div className="mb-5 sm:mb-6">
@@ -513,7 +484,7 @@ export function MawasimScheduleReportDocument({
           </p>
           <p className="mt-1">تاريخ الطباعة: {new Date().toLocaleDateString("ar-SA")} - صفحة 1 من 1</p>
         </div>
-      </div>
-    </div>
+      </>
+    </MawasimClassicReportFrame>
   );
 }

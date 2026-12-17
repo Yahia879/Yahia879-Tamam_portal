@@ -54,14 +54,14 @@ describe("calendar controls with explicit permissions", () => {
     state.permissions = ["appointments.view_custom", ...REQUEST_MANAGEMENT_REQUIREMENTS, "mawasim.view"];
     state.data["calendar.getUnifiedEvents"].push({
       id: "mawasim-93-work-a", type: "mawasim", title: "MAWASIM_EXECUTION", date: state.data["calendar.getUnifiedEvents"][0].date,
-      startTime: "10:30", linkUrl: "/mawasim?seasonId=10&requestId=93",
+      startTime: "10:30", linkUrl: "/mawasim/requests/10/93",
     });
     expect(renderToStaticMarkup(<FieldVisitsCalendar />)).not.toContain("MAWASIM_EXECUTION");
     state.permissions.push("mawasim.view_requests");
     const html = renderToStaticMarkup(<FieldVisitsCalendar />);
     expect(html).toContain("MAWASIM_EXECUTION");
     expect(html).toContain("مواعيد تنفيذ مواسم");
-    expect(html).toContain("/mawasim?seasonId=10&amp;requestId=93");
+    expect(html).toContain("/mawasim/requests/10/93");
     expect(state.queries.filter(q => q.path === "calendar.getUnifiedEvents").at(-1)?.input.types).toEqual(["custom", "mawasim"]);
   });
 

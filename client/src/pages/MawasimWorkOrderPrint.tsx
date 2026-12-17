@@ -1,22 +1,33 @@
+import { useRef, useState } from "react";
 import { useLocation, useParams, useSearch } from "wouter";
+import { toast } from "sonner";
+import { MawasimMergedWorkOrderReport } from "@/components/MawasimMergedWorkOrderReport";
 import { MawasimScheduleReportDocument } from "@/components/MawasimScheduleReport";
+import { getWorkOrderSheets, MawasimClosureSheet, MawasimWorkOrderSheet } from "@/components/MawasimWorkOrderSheet";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import { usePermission } from "@/hooks/usePermission";
+import { downloadMawasimWorkOrders } from "@/lib/mawasimWorkOrderPdf";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, ArrowRight, FileCheck2, Loader2, Printer } from "lucide-react";
+import { AlertTriangle, ArrowRight, Download, FileCheck2, Loader2, Printer } from "lucide-react";
 
 export default function MawasimWorkOrderPrint() {
   const params = useParams<{ seasonId: string; requestId: string }>();
   const searchStr = useSearch();
   const [, navigate] = useLocation();
   const searchParams = new URLSearchParams(searchStr);
-  const workOrderId = searchParams.get("workOrderId") || undefined;
-  const mode = searchParams.get("mode") === "closure" ? "closure" : "work_order";
+  const modeParam = searchParams.get("mode");
+  const mode = modeParam === "closure" || modeParam === "merged" ? modeParam : "work_order";
+  const workOrderId = mode === "merged" ? undefined : searchParams.get("workOrderId") || undefined;
+  const mergeIds = new Set(searchParams.getAll("orderId"));
+  const [mergedAt] = useState(() => new Date());
+  const [exporting, setExporting] = useState(false);
+  const mergedReport = useRef<HTMLDivElement>(null);
 
   const canView = usePermission("mawasim.view_requests");
   const canApprove = usePermission("mawasim.approve_requests");
-  const canViewRequests = canView || canApprove;
+  const canDelete = usePermission("mawasim.delete_requests");
+  const canViewRequests = canView || canApprove || canDelete;
   const seasonId = params.seasonId ? parseInt(params.seasonId, 10) : 0;
   const requestId = params.requestId ? parseInt(params.requestId, 10) : 0;
 
@@ -29,14 +40,25 @@ export default function MawasimWorkOrderPrint() {
   const request = data?.request;
   const season = data?.season;
   const selectedWorkOrder = data?.selectedWorkOrder ?? null;
+  const closure = mode === "closure" ? selectedWorkOrder?.closure : null;
+  const orders = selectedWorkOrder ? [selectedWorkOrder] : (request?.workOrders ?? []).filter(order => order.status !== "cancelled");
+  const sheets = request && mode === "work_order" ? orders.flatMap(order => getWorkOrderSheets(request, order)) : [];
+  const mergedOrders = request && mode === "merged" && request.status !== "rejected"
+    ? orders.filter(order => mergeIds.has(order.id) && getWorkOrderSheets(request, order).length > 0)
+    : [];
+  const invalidMerge = mode === "merged" && (!mergedOrders.length || mergedOrders.length !== mergeIds.size);
 
   const docTitle = request
-    ? `${mode === "closure" ? "تقرير الإغلاق الفعلي" : "أمر العمل"}${selectedWorkOrder ? ` (${selectedWorkOrder.orderNumber})` : ""} - طلب #${request.id} - ${request.mosqueName}`
+    ? `${mode === "merged" ? "تقرير أوامر العمل المدمج" : mode === "closure" ? "تقرير الإغلاق الفعلي" : "أمر العمل"}${selectedWorkOrder ? ` (${selectedWorkOrder.orderNumber})` : ""} - طلب #${request.id} - ${request.mosqueName}`
     : "أمر العمل - برنامج مواسم";
 
   useDocumentTitle(docTitle);
 
   const handleBack = () => {
+    if (mode === "merged" && seasonId && requestId) {
+      navigate(`/mawasim/requests/${seasonId}/${requestId}/orders`);
+      return;
+    }
     if (window.opener && !window.opener.closed) {
       try {
         window.close();
@@ -44,7 +66,7 @@ export default function MawasimWorkOrderPrint() {
         // ignore
       }
     }
-    navigate("/mawasim");
+    navigate(seasonId && requestId ? `/mawasim/requests/${seasonId}/${requestId}` : "/mawasim");
   };
 
   if (!canViewRequests) {
@@ -67,12 +89,12 @@ export default function MawasimWorkOrderPrint() {
     );
   }
 
-  if (error || !request || !season) {
+  if (error || !request || !season || invalidMerge || (workOrderId && !selectedWorkOrder) || (mode === "closure" && !selectedWorkOrder?.closure)) {
     return (
       <div className="flex items-center justify-center min-h-screen" dir="rtl">
         <div className="text-center space-y-3">
           <AlertTriangle className="h-12 w-12 text-destructive mx-auto" />
-          <h2 className="text-xl font-bold">تعذّر العثور على أمر العمل المطلوب</h2>
+          <h2 className="text-xl font-bold">{invalidMerge ? "تعذّر العثور على أوامر العمل المختارة." : "تعذّر العثور على أمر العمل المطلوب"}</h2>
           {error?.message && <p className="text-sm text-muted-foreground">{error.message}</p>}
           <Button onClick={handleBack}>العودة إلى برنامج مواسم</Button>
         </div>
@@ -87,6 +109,17 @@ export default function MawasimWorkOrderPrint() {
     setTimeout(() => {
       document.title = prevTitle;
     }, 1000);
+  };
+  const handleDownload = async () => {
+    if (!mergedReport.current || exporting) return;
+    setExporting(true);
+    try {
+      await downloadMawasimWorkOrders([mergedReport.current], `request-${requestId}`);
+    } catch {
+      toast.error("تعذّر تنزيل التقرير المدمج. يمكنك حفظه من نافذة الطباعة.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -124,24 +157,31 @@ export default function MawasimWorkOrderPrint() {
           .print\\:overflow-visible {
             overflow: visible !important;
           }
+          .mawasim-work-order-page + .mawasim-work-order-page { break-before: page; }
         }
       `}</style>
 
       {/* شريط التحكم العلوي مثل صفحة طباعة تقرير الإنجاز */}
-      <div className="print:hidden w-full bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-50 shadow-xs" dir="rtl">
-        <div className="w-full max-w-[210mm] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="print:hidden sticky top-0 z-50 w-full border-b border-slate-200 bg-white/95 shadow-xs backdrop-blur-md" dir="rtl">
+        <div className="mx-auto flex w-full max-w-[210mm] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               onClick={handleBack}
-              className="bg-white border shadow-xs font-semibold text-xs sm:text-sm min-h-10 px-3 sm:px-4 cursor-pointer"
+              className="min-h-10 cursor-pointer border bg-white px-3 text-xs font-semibold shadow-xs sm:px-4 sm:text-sm"
             >
               <ArrowRight className="ml-1.5 h-4 w-4 shrink-0" />
-              رجوع
+              {mode === "merged" ? "رجوع إلى اختيار الأوامر" : "رجوع للطلب"}
             </Button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {mode === "merged" && (
+              <Button type="button" variant="outline" disabled={exporting} onClick={() => void handleDownload()}>
+                {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                تنزيل PDF
+              </Button>
+            )}
             {mode === "work_order" && selectedWorkOrder?.closure && (
               <Button
                 type="button"
@@ -157,7 +197,7 @@ export default function MawasimWorkOrderPrint() {
             <Button
               type="button"
               onClick={handlePrint}
-              className="shadow-sm bg-[#1a5f4a] hover:bg-[#1a5f4a]/90 text-white font-semibold text-xs sm:text-sm min-h-10 px-3 sm:px-4 cursor-pointer"
+              className="min-h-10 cursor-pointer bg-[#1a5f4a] px-3 text-xs font-semibold text-white shadow-sm hover:bg-[#1a5f4a]/90 sm:px-4 sm:text-sm"
             >
               <Printer className="ml-1.5 h-4 w-4 shrink-0" />
               <span>طباعة / حفظ PDF</span>
@@ -167,15 +207,23 @@ export default function MawasimWorkOrderPrint() {
       </div>
 
       {/* صفحة المستند المستقلة */}
-      <div className="min-h-screen bg-slate-50/70 print:bg-white print:p-0 font-sans overflow-x-hidden print:overflow-visible" dir="rtl">
-        <div className="w-full max-w-[210mm] mx-auto p-2.5 sm:p-6 md:p-8 print:p-0 print:max-w-none">
-          <MawasimScheduleReportDocument
+      <div className="min-h-screen overflow-x-hidden bg-slate-50/70 font-sans print:overflow-visible print:bg-white print:p-0" dir="rtl">
+        <div className="mx-auto w-full max-w-[210mm] p-2.5 sm:p-6 md:p-8 print:max-w-none print:p-0">
+          {mode === "merged" ? (
+            <div ref={mergedReport}><MawasimMergedWorkOrderReport request={request} orders={mergedOrders} mergedAt={mergedAt} branding={orgSettings} /></div>
+          ) : closure && selectedWorkOrder ? (
+            <MawasimClosureSheet request={request} orderNumber={selectedWorkOrder.orderNumber} closure={closure} branding={orgSettings} />
+          ) : sheets.length > 0 ? sheets.map(sheet => (
+            <div key={sheet.key} className="mawasim-work-order-page mb-5 print:mb-0">
+              <MawasimWorkOrderSheet sheet={sheet} branding={orgSettings} />
+            </div>
+          )) : <MawasimScheduleReportDocument
             request={request}
             season={season}
             workOrder={selectedWorkOrder}
             mode={mode}
             orgSettings={orgSettings}
-          />
+          />}
         </div>
       </div>
     </>

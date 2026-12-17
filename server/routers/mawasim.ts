@@ -859,6 +859,7 @@ export const mawasimRouter = router({
 
   workOrder: mawasimProcedure.input(requestInput.extend({
     workOrderId: z.string().trim().max(64).optional(),
+    forDetails: z.boolean().optional(),
   })).query(async ({ input, ctx }) => {
     if (!(await userCanViewRequests(ctx.user))) denied();
     const db = await database();
@@ -871,7 +872,7 @@ export const mawasimRouter = router({
     const selectedWorkOrder = input.workOrderId
       ? (request.workOrders ?? []).find(wo => wo.id === input.workOrderId) ?? null
       : null;
-    return { season, request, selectedWorkOrder };
+    return { season, request, selectedWorkOrder, employees: input.forDetails ? await listCompanyEmployees(db) : [] };
   }),
 
   listSuppliers: mawasimProcedure.query(async () => {
@@ -1233,7 +1234,8 @@ export const mawasimRouter = router({
         if (!["submitted", "scheduled", "approved"].includes(request.status) || !input.note) {
           invalid("أدخل سبب الاعتذار عن طلب قائم.");
         }
-        await tx.update(mawasimRequests).set({ status: "rejected", approved: null, reviewNote: input.note, reviewedBy: ctx.user.id })
+        const changes = { status: "rejected" as const, approved: null, reviewNote: input.note, reviewedBy: ctx.user.id };
+        await tx.update(mawasimRequests).set(changes)
           .where(eq(mawasimRequests.id, request.id));
         return {
           action: "rejected" as const,
@@ -1242,6 +1244,7 @@ export const mawasimRouter = router({
           mosqueName: request.mosqueName,
           applicantId: request.applicantId ?? null,
           reason: input.note.trim(),
+          changes,
         };
       }
       if (["rejected", "completed"].includes(request.status)) {
@@ -1255,6 +1258,7 @@ export const mawasimRouter = router({
       }
 
       const prevApproved: SeasonalQuantities = { ...(request.approved ?? {}) };
+      const officeCanAdjust = ctx.user.role === "projects_office";
       const prevServiceApprovals: SeasonalServiceApprovals = {
         services: { ...(request.serviceApprovals?.services ?? {}) },
         extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
@@ -1272,10 +1276,13 @@ export const mawasimRouter = router({
         const prevAmount = prevApproved[row.service] ?? 0;
         const delta = inputAmount - prevAmount;
         const requested = request.requested[row.service] ?? 0;
+        if (delta !== 0 && (request.workOrders ?? []).some(order => (order.status === "completed" || order.closure) && order.services.includes(row.service))) {
+          invalid(`لا يمكن تعديل كمية ${seasonalServices[row.service].label} بعد إغلاق أمر العمل.`);
+        }
         if (!season.settings.services[row.service].enabled || (delta > 0 && delta > row.available)) {
           invalid("السعة المتاحة لا تكفي لاعتماد " + seasonalServices[row.service].label + ".");
         }
-        if (inputAmount > requested && (!request.specialRequest || !input.note)) {
+        if (!officeCanAdjust && inputAmount > requested && (!request.specialRequest || !input.note)) {
           invalid("الزيادة تحتاج إلى طلب خاص وملاحظة توضح سبب الاعتماد.");
         }
         nextApproved[row.service] = inputAmount;
@@ -1335,7 +1342,7 @@ export const mawasimRouter = router({
       const hasActiveWorkOrders = (request.workOrders ?? []).some(wo => wo.status === "scheduled");
       const nextStatus = hasActiveWorkOrders ? "scheduled" : "approved";
 
-      await tx.update(mawasimRequests).set({
+      const changes = {
         status: nextStatus,
         approved: nextApproved,
         serviceApprovals: prevServiceApprovals,
@@ -1346,7 +1353,8 @@ export const mawasimRouter = router({
         reviewedBy: ctx.user.id,
         scheduledFor: effectiveScheduledFor,
         assignedTo: input.assignedTo !== undefined ? input.assignedTo : request.assignedTo,
-      }).where(eq(mawasimRequests.id, request.id));
+      } satisfies Partial<typeof mawasimRequests.$inferInsert>;
+      await tx.update(mawasimRequests).set(changes).where(eq(mawasimRequests.id, request.id));
 
       return {
         action: "approved" as const,
@@ -1357,6 +1365,7 @@ export const mawasimRouter = router({
         reason: input.note?.trim() || "لا توجد ملاحظات",
         scheduledFor: effectiveScheduledFor,
         approvedServices,
+        changes,
       };
     });
 
@@ -1407,30 +1416,33 @@ export const mawasimRouter = router({
       recordHandledException("notification.mawasim.review", "NOTIFICATION_FAILED", undefined, notifErr);
       console.error("Error sending Mawasim review notifications:", notifErr);
     }
+    return outcome.changes;
   }),
 
   revokeApproval: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
     if (!(await userCanApproveRequests(ctx.user))) denied();
     const db = await database();
-    const request = await db.transaction(async tx => {
+    const outcome = await db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
       await assertSeasonAccess(ctx.user, season);
       if (!canRevokeSeasonalApproval(request)) {
         invalid("يمكن إلغاء اعتماد الخدمات قبل إصدار أي أمر عمل أو تسجيل التنفيذ فقط.");
       }
 
-      await tx.update(mawasimRequests).set({
-        status: "submitted",
+      const changes = {
+        status: "submitted" as const,
         approved: null,
         serviceApprovals: null,
         reviewedBy: null,
         reviewNote: null,
         scheduledFor: null,
         assignedTo: null,
-      }).where(eq(mawasimRequests.id, request.id));
+      };
+      await tx.update(mawasimRequests).set(changes).where(eq(mawasimRequests.id, request.id));
 
-      return request;
+      return { request, changes };
     });
+    const { request, changes } = outcome;
 
     try {
       const recipientUserId = await resolveBeneficiaryRecipientId(db, request.applicantId, request.mosqueId);
@@ -1451,10 +1463,10 @@ export const mawasimRouter = router({
       recordHandledException("notification.mawasim.revokeApproval", "NOTIFICATION_FAILED", undefined, error);
       console.error("Error sending Mawasim approval revocation notification:", error);
     }
-    return { success: true };
+    return { success: true, changes };
   }),
 
-  // المرحلة 2: التكليف والجدولة وإنشاء أمر عمل (يدعم دمج أو تفكيك الخدمات وتحديد الساعة والمسؤول المكلّف)
+  // المرحلة 2: التكليف والجدولة وإصدار أمر مستقل لكل خدمة
   createWorkOrder: mawasimProcedure.input(requestInput.extend({
     services: z.array(z.enum(seasonalServiceIds)).default([]),
     extraServiceIds: z.array(z.string().trim().min(1).max(64)).default([]),
@@ -1481,6 +1493,12 @@ export const mawasimRouter = router({
 
       const uniqueServices = Array.from(new Set(input.services));
       const uniqueExtraIds = Array.from(new Set(input.extraServiceIds));
+      const existingOrders = request.workOrders ?? [];
+      const activeOrders = existingOrders.filter(order => order.status !== "cancelled");
+      if (activeOrders.some(order => order.services.some(service => uniqueServices.includes(service)) ||
+        (order.extraServiceIds ?? []).some(extraId => uniqueExtraIds.includes(extraId)))) {
+        invalid("سبق إصدار أمر عمل لإحدى الخدمات المحددة. عدّل موعد أمر العمل القائم عند الحاجة.");
+      }
 
       for (const service of uniqueServices) {
         if ((request.approved?.[service] ?? 0) <= 0) {
@@ -1510,13 +1528,14 @@ export const mawasimRouter = router({
         if (sup) contractorName = sup.name;
       }
 
-      const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
-      const nextIndex = existingOrders.length + 1;
-      const newOrder: SeasonalWorkOrder = {
-        id: `wo_${request.id}_${Date.now()}_${nextIndex}`,
-        orderNumber: `WO-${request.id}-${String(nextIndex).padStart(2, "0")}`,
-        services: uniqueServices,
-        extraServiceIds: uniqueExtraIds,
+      const createdAt = new Date();
+      const newOrders: SeasonalWorkOrder[] = [
+        ...uniqueServices.map(service => ({ services: [service], extraServiceIds: [] as string[] })),
+        ...uniqueExtraIds.map(extraId => ({ services: [] as SeasonalService[], extraServiceIds: [extraId] })),
+      ].map((selection, offset) => ({
+        id: `wo_${request.id}_${createdAt.getTime()}_${existingOrders.length + offset + 1}`,
+        orderNumber: `WO-${request.id}-${String(existingOrders.length + offset + 1).padStart(2, "0")}`,
+        ...selection,
         scheduledFor: input.scheduledFor,
         timeSlot: input.timeSlot,
         customTimeFrom: input.timeSlot === "custom" ? (input.customTimeFrom ?? null) : null,
@@ -1527,11 +1546,11 @@ export const mawasimRouter = router({
         contractorName,
         notes: input.notes?.trim() || undefined,
         status: "scheduled",
-        createdAt: new Date().toISOString(),
+        createdAt: createdAt.toISOString(),
         createdBy: ctx.user.id,
         closure: null,
-      };
-      const nextOrders = [...existingOrders, newOrder];
+      }));
+      const nextOrders = [...existingOrders, ...newOrders];
 
       await tx.update(mawasimRequests).set({
         workOrders: nextOrders,
@@ -1541,7 +1560,8 @@ export const mawasimRouter = router({
       }).where(eq(mawasimRequests.id, request.id));
 
       return {
-        workOrder: newOrder,
+        workOrder: newOrders[0],
+        createdWorkOrders: newOrders,
         workOrders: nextOrders,
         requestId: request.id,
         mosqueId: request.mosqueId,
@@ -1578,7 +1598,7 @@ export const mawasimRouter = router({
       console.error("Error sending Mawasim schedule notifications:", notifErr);
     }
 
-    return { workOrder: outcome.workOrder, workOrders: outcome.workOrders };
+    return { workOrder: outcome.workOrder, workOrders: outcome.workOrders, createdWorkOrders: outcome.createdWorkOrders };
   }),
 
   rescheduleExecution: mawasimProcedure.input(requestInput.extend({
@@ -1599,11 +1619,13 @@ export const mawasimRouter = router({
         const orders = request.workOrders ?? [];
         const order = orders.find(item => item.id === input.workOrderId) ?? notFound();
         if (order.status !== "scheduled" || order.closure) invalid("يمكن تعديل موعد أمر العمل المجدول فقط.");
-        if (!input.startTime || (input.endTime && input.endTime <= input.startTime)) {
-          invalid("أدخل وقت بداية صالحاً واجعل وقت النهاية بعده.");
+        if (!input.startTime) invalid("أدخل وقت التنفيذ.");
+        if (input.endTime && input.endTime <= input.startTime) {
+          invalid("يجب أن يكون وقت النهاية بعد وقت التنفيذ.");
         }
         const [oldStart, oldEnd] = getSeasonalWorkOrderHours(order);
-        const timeChanged = oldStart !== input.startTime || oldEnd !== (input.endTime ?? "");
+        // A date-only edit keeps the stored time slot, including any existing end time.
+        const timeChanged = oldStart !== input.startTime || (input.endTime !== undefined && oldEnd !== input.endTime);
         if (!timeChanged && order.scheduledFor === input.scheduledFor) return null;
         const nextOrder: SeasonalWorkOrder = {
           ...order,

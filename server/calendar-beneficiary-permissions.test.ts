@@ -103,7 +103,7 @@ it("reads Mawasim work orders directly and moves the same event when its schedul
   state.permissions = [...required, "mawasim.view_assigned"];
   const initial = await calendar().getUnifiedEvents({ ...april, eventType: "mawasim" });
   expect(initial.map(event => event.id)).toEqual(["mawasim-93-work-a", "mawasim-93-work-c"]);
-  expect(initial[0]).toMatchObject({ date: "2026-04-20", startTime: "07:00", endTime: "10:00", linkUrl: "/mawasim?seasonId=10&requestId=93" });
+  expect(initial[0]).toMatchObject({ date: "2026-04-20", startTime: "07:00", endTime: "10:00", linkUrl: "/mawasim/requests/10/93" });
   expect(await calendar().getCalendarSummaryStats({ ...april, types: ["mawasim"] })).toMatchObject({ mawasimAppointments: 2, total: 2 });
   Object.assign(order, { scheduledFor: "2026-05-01", timeSlot: "custom", customTimeFrom: "10:30" });
   const moved = await calendar().getUnifiedEvents({ startDate: "2026-05-01", endDate: "2026-05-31", eventType: "mawasim" });

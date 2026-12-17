@@ -2,7 +2,7 @@ import { custodyAccess, type CustodyUser } from "@shared/custodyPermissions";
 import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermissions";
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
-import { canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
+import { canCreateMawasim, canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
 import { canViewHomeBannerSettings, HOME_BANNER_PERMISSION_IDS } from "@shared/homeBanner";
 import { RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION_IDS, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { isDashboardViewerUser } from "./dashboardViewer";
@@ -699,9 +699,11 @@ export function hasRouteAccess(
   if (pathname.replace(/\/$/, "") === RUNTIME_LOG_PATH) return canOpenRuntimeLogs(userPermissions);
   if (pathname.replace(/\/$/, "") === "/requester/mawasim") return userRole === "service_requester";
   if (pathname.replace(/\/$/, "") === "/mawasim") return canViewMawasim(userRole, userPermissions);
-  if (/^\/mawasim\/requests\/\d+\/\d+\/print\/?$/.test(pathname)) {
+  if (/^\/mawasim\/requests\/\d+\/\d+(?:\/(?:print|orders))?\/?$/.test(pathname)) {
     return canViewMawasimRequests(userRole, userPermissions);
   }
+  if (/^\/mawasim\/settings\/?$/.test(pathname)) return canCreateMawasim(userRole, userPermissions);
+  if (/^\/mawasim\/settings\/\d+\/?$/.test(pathname)) return canManageMawasim(userRole, userPermissions);
   if (pathname.replace(/\/$/, "") === "/requests/seasonal") {
     return userPermissions.includes("requests.create_seasonal_request") || canViewMawasim(userRole, userPermissions);
   }

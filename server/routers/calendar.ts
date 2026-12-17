@@ -63,7 +63,7 @@ async function getMawasimAppointments(db: NonNullable<Awaited<ReturnType<typeof 
       date: appointment.date, startTime: appointment.startTime || undefined, endTime: appointment.endTime || undefined,
       assignedToId: appointment.assignee ?? null, assignedToName: appointment.assigneeName || "غير محدد",
       status: appointment.status,
-      linkUrl: `/mawasim?seasonId=${request.seasonId}&requestId=${request.id}`,
+      linkUrl: `/mawasim/requests/${request.seasonId}/${request.id}`,
     }));
   });
 }

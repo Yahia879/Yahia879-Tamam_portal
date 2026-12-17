@@ -20,7 +20,8 @@ import Dashboard from "./pages/Dashboard";
 import InformationDashboard from "./pages/InformationDashboard";
 import BoardDashboard from "./pages/BoardDashboard";
 import RequesterDashboard from "./pages/RequesterDashboard";
-import MawasimStaff from "./pages/MawasimStaff";
+import MawasimStaff, { MawasimRequestDetailsPage, MawasimSettingsPage } from "./pages/MawasimStaff";
+import MawasimWorkOrderBatch from "./pages/MawasimWorkOrderBatch";
 import MawasimWorkOrderPrint from "./pages/MawasimWorkOrderPrint";
 import MawasimPortal from "./pages/MawasimPortal";
 import SeasonalRequestCreate from "./pages/SeasonalRequestCreate";
@@ -303,6 +304,9 @@ function Router() {
       <Route path="/requester/dashboard">{() => <RequesterRoute component={RequesterDashboard} />}</Route>
       <Route path="/requester/mawasim">{() => <RequesterRoute component={MawasimPortal} />}</Route>
       <Route path="/mawasim/requests/:seasonId/:requestId/print">{() => <ProtectedRoute><MawasimWorkOrderPrint /></ProtectedRoute>}</Route>
+      <Route path="/mawasim/requests/:seasonId/:requestId/orders">{() => <ProtectedRoute><MawasimWorkOrderBatch /></ProtectedRoute>}</Route>
+      <Route path="/mawasim/requests/:seasonId/:requestId">{() => <ProtectedRoute><MawasimRequestDetailsPage /></ProtectedRoute>}</Route>
+      <Route path="/mawasim/settings/:seasonId?">{() => <ProtectedRoute><MawasimSettingsPage /></ProtectedRoute>}</Route>
       <Route path="/mawasim">{() => <ProtectedRoute><MawasimStaff /></ProtectedRoute>}</Route>
       <Route path="/requester/evaluations">{() => <RequesterRoute component={RequesterEvaluations} />}</Route>
       <Route path="/my-requests">

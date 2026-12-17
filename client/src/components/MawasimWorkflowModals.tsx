@@ -211,7 +211,7 @@ export function MawasimWorkOrdersSection({
             <span>التكليف وأوامر العمل وتقارير الإغلاق والصرف</span>
           </h4>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            يمكنك جدولة الخدمات المعتمدة معاً في أمر عمل واحد أو تفكيكها إلى أوامر عمل مستقلة لكل مقاول/فريق، ثم رفع تقرير الإغلاق الفعلي وإصدار أمر الصرف.
+            يصدر أمر عمل مستقل لكل خدمة معتمدة، ويمكن طباعة كل أمر وإغلاقه على حدة.
           </p>
         </div>
 
@@ -573,16 +573,15 @@ export function MawasimWorkOrdersSection({
   );
 }
 
-function RescheduleExecutionDialog({ request, order, onClose, refresh }: {
+export function RescheduleExecutionDialog({ request, order, onClose, refresh }: {
   request: MawasimWorkflowRequest; order: SeasonalWorkOrder | null; onClose: () => void; refresh: () => void;
 }) {
-  const [originalStart, originalEnd] = order ? getSeasonalWorkOrderHours(order) : ["", ""];
+  const originalStart = order ? getSeasonalWorkOrderHours(order)[0] : "";
   const originalDate = order?.scheduledFor ?? request.scheduledFor ?? "";
   const [date, setDate] = useState(originalDate);
   const [start, setStart] = useState(originalStart);
-  const [end, setEnd] = useState(originalEnd);
-  const invalidEnd = Boolean(end && end <= start);
-  const unchanged = date === originalDate && start === originalStart && end === originalEnd;
+  const unchanged = date === originalDate && start === originalStart;
+  const canSave = !unchanged && Boolean(date && (!order || start));
   const mutation = trpc.mawasim.rescheduleExecution.useMutation({
     onSuccess: ({ changed }) => {
       toast.success(changed ? "تم تحديث موعد التنفيذ." : "الموعد المختار هو الموعد الحالي.");
@@ -601,20 +600,16 @@ function RescheduleExecutionDialog({ request, order, onClose, refresh }: {
         </DialogHeader>
         <form className="space-y-4" onSubmit={event => {
           event.preventDefault();
-          if (invalidEnd || unchanged || mutation.isPending) return;
+          if (!canSave || mutation.isPending) return;
           mutation.mutate({ seasonId: request.seasonId, requestId: request.id, workOrderId: order?.id,
-            scheduledFor: date, startTime: start || undefined, endTime: end || undefined });
+            scheduledFor: date, startTime: start || undefined });
         }}>
           <MawasimField label="تاريخ التنفيذ">
             <Input type="date" required value={date} onChange={event => setDate(event.target.value)} />
           </MawasimField>
-          {order && <div className="grid grid-cols-2 gap-3">
-            <MawasimField label="وقت البداية"><Input type="time" required value={start} onChange={event => setStart(event.target.value)} /></MawasimField>
-            <MawasimField label="وقت النهاية (اختياري)"><Input type="time" value={end} onChange={event => setEnd(event.target.value)} aria-invalid={invalidEnd} /></MawasimField>
-          </div>}
-          {invalidEnd && <p role="alert" className="text-xs text-destructive">يجب أن يكون وقت النهاية بعد وقت البداية.</p>}
+          {order && <MawasimField label="وقت التنفيذ"><Input type="time" required value={start} onChange={event => setStart(event.target.value)} /></MawasimField>}
           <DialogFooter className="sm:justify-start">
-            <Button type="submit" disabled={mutation.isPending || unchanged || invalidEnd || !date || Boolean(order && !start)}>
+            <Button type="submit" disabled={mutation.isPending || !canSave}>
               {mutation.isPending ? "جاري الحفظ…" : "حفظ الموعد الجديد"}
             </Button>
             <Button type="button" variant="outline" onClick={onClose} disabled={mutation.isPending}>إلغاء</Button>
@@ -673,7 +668,7 @@ function CreateWorkOrderModal({
     if (!open) return;
     const unscheduledStd = approvedServices.filter(s => !alreadyCoveredStandard.has(s));
     const unscheduledExt = approvedExtras.filter(ex => !alreadyCoveredExtras.has(ex.id)).map(ex => ex.id);
-    setSelectedServices(unscheduledStd.length > 0 ? unscheduledStd : [...approvedServices]);
+    setSelectedServices(unscheduledStd);
     setSelectedExtraIds(unscheduledExt);
     setScheduledFor(request.scheduledFor || todayIsoDate());
     setScheduledTime("09:00");
@@ -683,7 +678,9 @@ function CreateWorkOrderModal({
 
   const createMutation = trpc.mawasim.createWorkOrder.useMutation({
     onSuccess: data => {
-      toast.success(`تم إصدار أمر العمل ${data.workOrder.orderNumber} وإشعار الإمام بالموعد.`);
+      toast.success(data.createdWorkOrders.length === 1
+        ? `تم إصدار أمر العمل ${data.workOrder.orderNumber}.`
+        : `تم إصدار ${data.createdWorkOrders.length} أوامر عمل مستقلة.`);
       onOpenChange(false);
       refresh();
     },
@@ -742,7 +739,7 @@ function CreateWorkOrderModal({
             <span>2. جدولة وتكليف وإصدار أمر عمل — {request.mosqueName}</span>
           </DialogTitle>
           <DialogDescription className="text-right text-xs leading-relaxed text-muted-foreground">
-            اختر الخدمات المعتمدة المطلوب تنفيذها (يمكنك دمج أكثر من خدمة أو تفكيك كل خدمة في أمر عمل مستقل)، وحدد التاريخ والساعة والمسؤول المكلّف. سيصل إشعار فوري للإمام بالموعد.
+            حدّد الخدمات وتاريخ التنفيذ والساعة والمسؤول المكلّف. سيصدر أمر عمل مستقل لكل خدمة تحددها.
           </DialogDescription>
         </DialogHeader>
 
@@ -750,7 +747,7 @@ function CreateWorkOrderModal({
           {/* Services selection checkboxes */}
           <div className="space-y-2">
             <label className="block text-xs font-bold text-foreground">
-              الخدمات المعتمدة المشمولة في أمر العمل (اختر بعلامة صح)
+              الخدمات المراد إصدار أوامر عمل لها
             </label>
             <div className="grid gap-2 sm:grid-cols-2">
               {approvedServices.map(service => {
@@ -769,6 +766,7 @@ function CreateWorkOrderModal({
                   >
                     <Checkbox
                       checked={checked}
+                          disabled={covered}
                       onCheckedChange={() => toggleService(service)}
                       className="mt-0.5"
                     />
@@ -804,6 +802,7 @@ function CreateWorkOrderModal({
                   >
                     <Checkbox
                       checked={checked}
+                          disabled={covered}
                       onCheckedChange={() => toggleExtra(extra.id)}
                       className="mt-0.5"
                     />
@@ -885,7 +884,7 @@ function CreateWorkOrderModal({
             className="gap-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
           >
             {createMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-            <span>تأكيد التكليف وإصدار أمر العمل</span>
+            <span>تأكيد التكليف وإصدار أوامر العمل</span>
           </Button>
           <Button
             type="button"
