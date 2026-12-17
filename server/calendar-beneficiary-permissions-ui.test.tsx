@@ -50,6 +50,21 @@ beforeEach(() => {
 });
 
 describe("calendar controls with explicit permissions", () => {
+  it("shows the Mawasim filter and request link only with calendar and seasonal request access", () => {
+    state.permissions = ["appointments.view_custom", ...REQUEST_MANAGEMENT_REQUIREMENTS, "mawasim.view"];
+    state.data["calendar.getUnifiedEvents"].push({
+      id: "mawasim-93-work-a", type: "mawasim", title: "MAWASIM_EXECUTION", date: state.data["calendar.getUnifiedEvents"][0].date,
+      startTime: "10:30", linkUrl: "/mawasim?seasonId=10&requestId=93",
+    });
+    expect(renderToStaticMarkup(<FieldVisitsCalendar />)).not.toContain("MAWASIM_EXECUTION");
+    state.permissions.push("mawasim.view_requests");
+    const html = renderToStaticMarkup(<FieldVisitsCalendar />);
+    expect(html).toContain("MAWASIM_EXECUTION");
+    expect(html).toContain("مواعيد تنفيذ مواسم");
+    expect(html).toContain("/mawasim?seasonId=10&amp;requestId=93");
+    expect(state.queries.filter(q => q.path === "calendar.getUnifiedEvents").at(-1)?.input.types).toEqual(["custom", "mawasim"]);
+  });
+
   it.each(CALENDAR_EVENT_TYPES)("only renders %s appointments and its statistic card", type => {
     state.permissions = [`appointments.view_${type}`, ...REQUEST_MANAGEMENT_REQUIREMENTS];
     const html = renderToStaticMarkup(<FieldVisitsCalendar />);

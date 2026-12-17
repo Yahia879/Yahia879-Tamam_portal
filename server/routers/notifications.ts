@@ -15,7 +15,7 @@ import { TRPCError } from "@trpc/server";
 import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
 import { recordHandledException } from "../_core/runtime-log";
-import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER } from "../../shared/mawasim";
+import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_RESCHEDULE_TRIGGER, mawasimNotificationFallback } from "../../shared/mawasim";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -819,14 +819,14 @@ export async function createNotification(data: {
 
     // تطبيق قيم تخصيص مشغلات الإشعارات التفصيلية إذا تم العثور عليها (لكل من المستفيد وموظفي النظام)
     if (triggerId) {
-      const inheritsMawasimApproval = triggerId === MAWASIM_APPROVAL_REVOKED_TRIGGER;
+      const fallbackTrigger = mawasimNotificationFallback(triggerId);
       const triggerOverrides = await db
         .select()
         .from(notificationTriggerSettings)
         .where(
           and(
-            inheritsMawasimApproval
-              ? inArray(notificationTriggerSettings.triggerId, [triggerId, MAWASIM_APPROVAL_TRIGGER])
+            fallbackTrigger
+              ? inArray(notificationTriggerSettings.triggerId, [triggerId, fallbackTrigger])
               : eq(notificationTriggerSettings.triggerId, triggerId),
             eq(notificationTriggerSettings.roleId, user.role)
           )
@@ -834,8 +834,8 @@ export async function createNotification(data: {
 
       const channelOverride = (channel: string) =>
         triggerOverrides.find(setting => setting.triggerId === triggerId && setting.channel === channel) ??
-        (inheritsMawasimApproval
-          ? triggerOverrides.find(setting => setting.triggerId === MAWASIM_APPROVAL_TRIGGER && setting.channel === channel)
+        (fallbackTrigger
+          ? triggerOverrides.find(setting => setting.triggerId === fallbackTrigger && setting.channel === channel)
           : undefined);
       const inAppOverride = channelOverride("in_app");
       const emailOverride = channelOverride("email");
@@ -853,6 +853,8 @@ export async function createNotification(data: {
 
       if (inAppOverride !== undefined) {
         isInAppEnabled = Boolean(inAppOverride.enabled);
+      } else if (triggerId === MAWASIM_RESCHEDULE_TRIGGER && user.role === "service_requester") {
+        isInAppEnabled = true;
       } else if (isCustodyTrigger) {
         const isExecTrigger = triggerId === "custody_request_created" || triggerId === "custody_exception_submitted";
         const isExecRole = ["executive_director", "general_manager", "custom_role_1781420621086"].includes(user.role);

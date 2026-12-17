@@ -12,7 +12,61 @@ import { eq, and, gte, lte, ne, sql, desc, or, like } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createNotification } from "./notifications";
 import { calculateUserPermissions, permissionProcedure } from "../permissions";
-import { CALENDAR_EVENT_TYPES, calendarAccess } from "../../shared/calendarPermissions";
+import { UNIFIED_CALENDAR_EVENT_TYPES, calendarAccess, type UnifiedCalendarEventType } from "../../shared/calendarPermissions";
+import { mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
+import { getSeasonalWorkOrderHours, hasLegacySeasonalAppointment } from "../../shared/mawasim";
+
+async function getMawasimAppointments(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, scope: {
+  userId: number; allSeasons: boolean; assignedTo?: number | null;
+  startDate?: string; endDate?: string; search?: string;
+}) {
+  const requests = await db.select({
+    id: mawasimRequests.id, seasonId: mawasimRequests.seasonId, mosqueName: mawasimRequests.mosqueName,
+    city: sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${mawasimRequests.snapshot}, '$.city'))`,
+    status: mawasimRequests.status, scheduledFor: mawasimRequests.scheduledFor,
+    assignedTo: mawasimRequests.assignedTo, assigneeName: users.name, workOrders: mawasimRequests.workOrders,
+  }).from(mawasimRequests)
+    .innerJoin(mawasimSeasons, eq(mawasimRequests.seasonId, mawasimSeasons.id))
+    .leftJoin(users, eq(mawasimRequests.assignedTo, users.id))
+    .where(and(
+      ne(mawasimRequests.status, "rejected"),
+      or(sql`JSON_LENGTH(${mawasimRequests.workOrders}) > 0`, and(
+        sql`${mawasimRequests.scheduledFor} IS NOT NULL`,
+        scope.startDate ? gte(mawasimRequests.scheduledFor, scope.startDate) : undefined,
+        scope.endDate ? lte(mawasimRequests.scheduledFor, scope.endDate) : undefined,
+      )),
+      scope.allSeasons ? undefined : eq(mawasimSeasons.managerId, scope.userId),
+    ));
+
+  return requests.flatMap(request => {
+    const appointments = (request.workOrders ?? []).filter(order => order.status === "scheduled" || order.status === "completed").map(order => {
+      const [startTime, endTime] = getSeasonalWorkOrderHours(order);
+      return { id: order.id, number: order.orderNumber, date: order.scheduledFor,
+        startTime, endTime, assignee: order.assignedTo, assigneeName: order.assigneeName, status: order.status };
+    });
+    if (request.scheduledFor && hasLegacySeasonalAppointment(request)) {
+      appointments.push({ id: "legacy", number: `#${request.id}`, date: request.scheduledFor,
+        startTime: "", endTime: "", assignee: request.assignedTo, assigneeName: request.assigneeName,
+        status: request.status === "completed" ? "completed" : "scheduled" });
+    }
+    return appointments.filter(appointment =>
+      (!scope.startDate || appointment.date >= scope.startDate) &&
+      (!scope.endDate || appointment.date <= scope.endDate) &&
+      (scope.assignedTo == null || appointment.assignee === scope.assignedTo) &&
+      (!scope.search || [request.mosqueName, request.city, appointment.number, String(request.id), appointment.assigneeName]
+        .some(value => value?.toLowerCase().includes(scope.search!))),
+    ).map(appointment => ({
+      id: `mawasim-${request.id}-${appointment.id}`,
+      type: "mawasim", typeLabel: "تنفيذ خدمات مواسم", programType: "mawasim",
+      requestId: request.id, requestNumber: appointment.number,
+      title: `تنفيذ خدمات مواسم: ${request.mosqueName}`, mosqueName: request.mosqueName, mosqueCity: request.city,
+      date: appointment.date, startTime: appointment.startTime || undefined, endTime: appointment.endTime || undefined,
+      assignedToId: appointment.assignee ?? null, assignedToName: appointment.assigneeName || "غير محدد",
+      status: appointment.status,
+      linkUrl: `/mawasim?seasonId=${request.seasonId}&requestId=${request.id}`,
+    }));
+  });
+}
 
 async function assertCanManageCustomEvent(db: any, id: number, userId: number) {
   const access = calendarAccess(await calculateUserPermissions(userId));
@@ -29,9 +83,9 @@ export const calendarRouter = router({
       z.object({
         startDate: z.string().optional(), // YYYY-MM-DD
         endDate: z.string().optional(), // YYYY-MM-DD
-        types: z.array(z.enum(CALENDAR_EVENT_TYPES)).optional(),
+        types: z.array(z.enum(UNIFIED_CALENDAR_EVENT_TYPES)).optional(),
         ownFieldVisitsOnly: z.boolean().optional(),
-        eventType: z.enum(["all", "field_visit", "quick_response", "final_report", "custom"]).default("all"),
+        eventType: z.enum(["all", ...UNIFIED_CALENDAR_EVENT_TYPES]).default("all"),
         assignedTo: z.number().optional().nullable(),
         programType: z.string().optional().nullable(),
         search: z.string().optional().nullable(),
@@ -45,9 +99,10 @@ export const calendarRouter = router({
       const search = input.search?.trim().toLowerCase() || "";
 
       // تطبيق صلاحيات أنواع المواعيد ونطاق الزيارات الخاصة بالمستخدم
-      const access = calendarAccess(await calculateUserPermissions(ctx.user.id));
+      const permissions = await calculateUserPermissions(ctx.user.id);
+      const access = calendarAccess(permissions);
       if (!access.canRead) throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض المواعيد" });
-      const canView = (type: typeof CALENDAR_EVENT_TYPES[number]) => access.canView(type) && (!input.types || input.types.includes(type));
+      const canView = (type: UnifiedCalendarEventType) => access.canView(type) && (!input.types || input.types.includes(type));
       const enforceOwnOnly = access.ownFieldVisitsOnly || input.ownFieldVisitsOnly === true;
 
       // -------------------------------------------------------------
@@ -520,6 +575,14 @@ export const calendarRouter = router({
         }
       }
 
+      if (canView("mawasim") && ["all", "mawasim"].includes(input.eventType) && (!input.programType || input.programType === "mawasim")) {
+        unifiedEvents.push(...await getMawasimAppointments(db, {
+          userId: ctx.user.id, allSeasons: permissions.includes("mawasim.view"),
+          assignedTo: enforceOwnOnly ? ctx.user.id : input.assignedTo,
+          startDate: input.startDate, endDate: input.endDate, search,
+        }));
+      }
+
       // Sort by date ASC, then time ASC
       unifiedEvents.sort((a, b) => {
         const dateCompare = (a.date || "").localeCompare(b.date || "");
@@ -642,7 +705,7 @@ export const calendarRouter = router({
       z.object({
         startDate: z.string(),
         endDate: z.string(),
-        types: z.array(z.enum(CALENDAR_EVENT_TYPES)).optional(),
+        types: z.array(z.enum(UNIFIED_CALENDAR_EVENT_TYPES)).optional(),
         ownFieldVisitsOnly: z.boolean().optional(),
       })
     )
@@ -653,9 +716,10 @@ export const calendarRouter = router({
       const todayStr = new Date().toISOString().split("T")[0];
 
       // التحقق من صلاحيات العرض
-      const access = calendarAccess(await calculateUserPermissions(ctx.user.id));
+      const permissions = await calculateUserPermissions(ctx.user.id);
+      const access = calendarAccess(permissions);
       if (!access.canRead) throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض المواعيد" });
-      const canView = (type: typeof CALENDAR_EVENT_TYPES[number]) => access.canView(type) && (!input.types || input.types.includes(type));
+      const canView = (type: UnifiedCalendarEventType) => access.canView(type) && (!input.types || input.types.includes(type));
       const enforceOwnOnly = access.ownFieldVisitsOnly || input.ownFieldVisitsOnly === true;
 
       // 1. عدد الزيارات الميدانية (دمج الجدولين بدون تكرار)
@@ -771,6 +835,14 @@ export const calendarRouter = router({
       const [todayFinal] = canView("final_report") ? await db.select({ count: sql<number>`count(*)` }).from(mosqueRequests).where(and(...todayFinalCond)) : [{ count: 0 }];
       const [todayCustom] = canView("custom") ? await db.select({ count: sql<number>`count(*)` }).from(customCalendarEvents).where(and(...todayCustomCond)) : [{ count: 0 }];
 
+      const mawasimAppointments = canView("mawasim") ? await getMawasimAppointments(db, {
+        userId: ctx.user.id, allSeasons: permissions.includes("mawasim.view"),
+        assignedTo: enforceOwnOnly ? ctx.user.id : undefined,
+        startDate: input.startDate < todayStr ? input.startDate : todayStr,
+        endDate: input.endDate > todayStr ? input.endDate : todayStr,
+      }) : [];
+      const mawasimCount = mawasimAppointments.filter(event => event.date >= input.startDate && event.date <= input.endDate).length;
+
       const vCount = Number(fieldVisitsCount?.count || 0) + Number(reqVisitsCount?.count || 0);
       const qCount = Number(quickResponseCount?.count || 0);
       const fCount = Number(finalReportsCount?.count || 0);
@@ -782,8 +854,9 @@ export const calendarRouter = router({
         quickResponse: qCount,
         finalReports: fCount,
         customEvents: cCount,
-        total: vCount + qCount + fCount + cCount,
-        todayCount: tCount,
+        mawasimAppointments: mawasimCount,
+        total: vCount + qCount + fCount + cCount + mawasimCount,
+        todayCount: tCount + mawasimAppointments.filter(event => event.date === todayStr).length,
       };
     }),
 });

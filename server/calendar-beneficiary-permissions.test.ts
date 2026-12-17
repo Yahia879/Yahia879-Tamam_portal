@@ -11,7 +11,7 @@ import { hasRouteAccess } from "../client/src/lib/routePermissions";
 const state = vi.hoisted(() => ({
   role: "super_admin", permissions: [] as string[], legacy: [] as string[],
   overrides: [] as { permissionId: string; granted: boolean }[],
-  writes: [] as string[], queries: [] as string[], evaluations: [] as any[],
+  writes: [] as string[], queries: [] as string[], evaluations: [] as any[], mawasimRequests: [] as any[],
 }));
 vi.mock("./db", () => ({ getDb: async () => {
   const dialect = new MySqlDialect();
@@ -53,6 +53,9 @@ vi.mock("./db", () => ({ getDb: async () => {
           return selection.count ? [{ count: visibleRows.length }] : visibleRows;
         }
         if (name === "request_evaluations") return state.evaluations;
+        if (name === "mawasim_requests") return state.mawasimRequests.filter(row =>
+          !compiled.sql.includes("managerId") || row.managerId === 0,
+        );
         return [];
       }).then(resolve, reject),
     };
@@ -80,7 +83,36 @@ const range = { startDate: "2000-01-01", endDate: "2100-01-01" };
 beforeEach(() => {
   state.role = "super_admin";
   state.permissions = []; state.legacy = []; state.overrides = []; state.writes = []; state.queries = [];
+  state.mawasimRequests = [];
   state.evaluations = [{ evalId: 1, id: 1, requestId: null, programType: "test", rating: 4, notes: JSON.stringify({ comments: "Feedback", reply: { text: "Private reply" } }) }];
+});
+
+it("reads Mawasim work orders directly and moves the same event when its schedule changes", async () => {
+  const required = ["appointments.view_custom", ...REQUEST_MANAGEMENT_REQUIREMENTS, "mawasim.view_requests"];
+  const order = { id: "work-a", orderNumber: "WO-93-01", scheduledFor: "2026-04-20", status: "scheduled", timeSlot: "morning_early", assignedTo: 0 };
+  state.mawasimRequests = [
+    { id: 93, seasonId: 10, managerId: 0, mosqueName: "مسجد النور", status: "scheduled", scheduledFor: "2026-05-01", workOrders: [
+      order, { ...order, id: "work-b", scheduledFor: "2026-04-22", status: "cancelled" },
+      { ...order, id: "work-c", scheduledFor: "2026-04-23", assignedTo: 9 },
+    ] },
+    { id: 94, seasonId: 11, managerId: 7, mosqueName: "مسجد آخر", status: "scheduled", scheduledFor: "2026-04-24", assignedTo: 0 },
+  ];
+  const april = { startDate: "2026-04-01", endDate: "2026-04-30" };
+  state.permissions = required;
+  await expect(calendar().getUnifiedEvents({ ...april, eventType: "mawasim" })).resolves.toEqual([]);
+  state.permissions = [...required, "mawasim.view_assigned"];
+  const initial = await calendar().getUnifiedEvents({ ...april, eventType: "mawasim" });
+  expect(initial.map(event => event.id)).toEqual(["mawasim-93-work-a", "mawasim-93-work-c"]);
+  expect(initial[0]).toMatchObject({ date: "2026-04-20", startTime: "07:00", endTime: "10:00", linkUrl: "/mawasim?seasonId=10&requestId=93" });
+  expect(await calendar().getCalendarSummaryStats({ ...april, types: ["mawasim"] })).toMatchObject({ mawasimAppointments: 2, total: 2 });
+  Object.assign(order, { scheduledFor: "2026-05-01", timeSlot: "custom", customTimeFrom: "10:30" });
+  const moved = await calendar().getUnifiedEvents({ startDate: "2026-05-01", endDate: "2026-05-31", eventType: "mawasim" });
+  expect(moved).toHaveLength(1);
+  expect(moved[0]).toMatchObject({ id: initial[0].id, date: "2026-05-01", startTime: "10:30" });
+  expect((await calendar().getUnifiedEvents({ ...april, eventType: "mawasim" })).map(event => event.id)).toEqual(["mawasim-93-work-c"]);
+  state.permissions = ["appointments.view_own", "mawasim.view", "mawasim.view_requests"];
+  expect((await calendar().getUnifiedEvents({ ...range, eventType: "mawasim", assignedTo: 9 })).map(event => event.id))
+    .toEqual(["mawasim-94-legacy", "mawasim-93-work-a"]);
 });
 
 describe.each(["super_admin", "system_admin", "custom_role_calendar"])("calendar permissions for %s", role => {

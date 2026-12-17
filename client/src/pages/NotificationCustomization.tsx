@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useUserPermissions } from "@/hooks/usePermission";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER } from "@shared/mawasim";
+import { MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER, mawasimNotificationFallback } from "@shared/mawasim";
 
 const RequestNotificationsTooltip = () => (
   <div className="space-y-3 text-right max-w-sm sm:max-w-md text-foreground" dir="rtl">
@@ -1037,7 +1038,7 @@ export default function NotificationCustomization() {
       ]
     },
     {
-      id: "beneficiary_mawasim_request_scheduled",
+      id: MAWASIM_SCHEDULE_TRIGGER,
       category: "mawasim",
       categoryNameAr: "برنامج مواسم",
       nameAr: "تحديد موعد وتكليف تنفيذ خدمات برنامج مواسم",
@@ -1049,6 +1050,19 @@ export default function NotificationCustomization() {
         { placeholder: "{موعد_التنفيذ}", nameAr: "موعد التنفيذ" },
         { placeholder: "{الفترة_الزمنية}", nameAr: "الفترة الزمنية" }
       ]
+    },
+    {
+      id: MAWASIM_RESCHEDULE_TRIGGER,
+      category: "mawasim",
+      categoryNameAr: "برنامج مواسم",
+      nameAr: "تعديل موعد تنفيذ خدمات برنامج مواسم",
+      description: "إشعار المستفيد بالموعد الجديد بعد إعادة الجدولة",
+      defaultTemplate: MAWASIM_RESCHEDULE_TEMPLATE,
+      variables: [
+        { placeholder: "{رقم_الطلب}", nameAr: "رقم الطلب" },
+        { placeholder: "{اسم_المسجد}", nameAr: "اسم المسجد" },
+        { placeholder: "{الموعد_الجديد}", nameAr: "الموعد الجديد" },
+      ],
     },
     {
       id: "beneficiary_mawasim_request_rejected",
@@ -1860,10 +1874,9 @@ export default function NotificationCustomization() {
     const findOverride = (id: string) => triggerSettings?.find(
       setting => setting.triggerId === id && setting.roleId === "service_requester" && setting.channel === channel,
     );
-    const override = findOverride(triggerId) ?? (triggerId === MAWASIM_APPROVAL_REVOKED_TRIGGER
-      ? findOverride(MAWASIM_APPROVAL_TRIGGER)
-      : undefined);
-    return Boolean(override?.enabled);
+    const fallbackTrigger = mawasimNotificationFallback(triggerId);
+    const override = findOverride(triggerId) ?? (fallbackTrigger ? findOverride(fallbackTrigger) : undefined);
+    return override ? Boolean(override.enabled) : triggerId === MAWASIM_RESCHEDULE_TRIGGER && channel === "in_app";
   };
 
   const getTemplateMessage = (triggerId: string) => {
@@ -1875,6 +1888,7 @@ export default function NotificationCustomization() {
   };
 
   const DUMMY_SAMPLES: Record<string, string> = {
+    "{الموعد_الجديد}": "2026-12-22 — الساعة 10:30 ص",
     "{رقم_الطلب}": "REQ-2026-DAA-0124",
     "{اسم_المستفيد}": "أحمد علي",
     "{اسم_الإمام}": "الشيخ خالد",

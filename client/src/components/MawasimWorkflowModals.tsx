@@ -15,11 +15,14 @@ import {
   defaultUnitPriceSarForService,
   formatSeasonalTimeSlot,
   getApprovedServicesSummary,
+  getSeasonalWorkOrderHours,
+  hasLegacySeasonalAppointment,
   seasonalServiceIds,
   seasonalServices,
   seasonalWorkOrderStatusLabels,
   type SeasonalClosureItem,
   type SeasonalExtraServiceItem,
+  type SeasonalExecution,
   type SeasonalQuantities,
   type SeasonalService,
   type SeasonalServiceApprovals,
@@ -60,6 +63,7 @@ export interface MawasimWorkflowRequest {
   mosqueName: string;
   status: string;
   scheduledFor?: string | null;
+  execution?: SeasonalExecution | null;
   assignedTo?: number | null;
   assignee?: string | null;
   snapshot: {
@@ -175,6 +179,7 @@ export function MawasimWorkOrdersSection({
 }) {
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [closingOrder, setClosingOrder] = useState<SeasonalWorkOrder | null | undefined>(undefined);
+  const [reschedulingOrder, setReschedulingOrder] = useState<SeasonalWorkOrder | null | undefined>(undefined);
 
   const { approvedServices, approvedExtras, hasApproved } = useMemo(
     () => getApprovedServicesSummary(request),
@@ -194,7 +199,8 @@ export function MawasimWorkOrdersSection({
     onError: error => toast.error(error.message),
   });
 
-  if (!hasApproved && workOrders.length === 0) return null;
+  const legacyAppointment = hasLegacySeasonalAppointment(request);
+  if (!hasApproved && workOrders.length === 0 && !legacyAppointment) return null;
 
   return (
     <section className="space-y-3 rounded-xl border border-indigo-200/70 bg-indigo-50/25 p-4 dark:border-indigo-900/50 dark:bg-indigo-950/15">
@@ -211,6 +217,11 @@ export function MawasimWorkOrdersSection({
 
         {canManageWorkflow && request.status !== "rejected" && (
           <div className="flex flex-wrap items-center gap-2">
+            {legacyAppointment && !request.execution && request.status !== "completed" && (
+              <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(null)}>
+                <Calendar className="size-3.5" /> تعديل موعد التنفيذ
+              </Button>
+            )}
             {hasApproved && request.status !== "completed" && (
               <Button
                 type="button"
@@ -238,7 +249,12 @@ export function MawasimWorkOrdersSection({
         )}
       </div>
 
-      {workOrders.length === 0 ? (
+      {legacyAppointment && (
+        <p className="rounded-xl border bg-background p-3 text-xs">
+          موعد التنفيذ <bdi className="font-semibold">{request.scheduledFor}</bdi>
+        </p>
+      )}
+      {workOrders.length === 0 && hasApproved && !legacyAppointment ? (
         <div className="rounded-xl border border-dashed border-indigo-200 bg-background/70 px-4 py-5 text-center text-xs text-muted-foreground dark:border-indigo-900/60">
           تم اعتماد الخدمات بنجاح. اضغط على <strong>«جدولة وتكليف / إصدار أمر عمل»</strong> لتحديد الخدمة وتاريخ وفترة التنفيذ والمكلّف، وإشعار الإمام بالموعد.
         </div>
@@ -349,6 +365,13 @@ export function MawasimWorkOrdersSection({
                           <span>طباعة أمر العمل</span>
                         </Link>
                       </Button>
+
+                      {canManageWorkflow && wo.status === "scheduled" && request.status !== "completed" && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(wo)}
+                          className="h-8 gap-1 rounded-lg px-2.5 text-xs font-semibold">
+                          <Calendar className="size-3.5" /> تعديل موعد التنفيذ
+                        </Button>
+                      )}
 
                       {canManageWorkflow && !isCompleted && (
                         <Button
@@ -542,7 +565,63 @@ export function MawasimWorkOrdersSection({
         refresh={refresh}
       />
 
+      {reschedulingOrder !== undefined && (
+        <RescheduleExecutionDialog request={request} order={reschedulingOrder}
+          onClose={() => setReschedulingOrder(undefined)} refresh={refresh} />
+      )}
     </section>
+  );
+}
+
+function RescheduleExecutionDialog({ request, order, onClose, refresh }: {
+  request: MawasimWorkflowRequest; order: SeasonalWorkOrder | null; onClose: () => void; refresh: () => void;
+}) {
+  const [originalStart, originalEnd] = order ? getSeasonalWorkOrderHours(order) : ["", ""];
+  const originalDate = order?.scheduledFor ?? request.scheduledFor ?? "";
+  const [date, setDate] = useState(originalDate);
+  const [start, setStart] = useState(originalStart);
+  const [end, setEnd] = useState(originalEnd);
+  const invalidEnd = Boolean(end && end <= start);
+  const unchanged = date === originalDate && start === originalStart && end === originalEnd;
+  const mutation = trpc.mawasim.rescheduleExecution.useMutation({
+    onSuccess: ({ changed }) => {
+      toast.success(changed ? "تم تحديث موعد التنفيذ." : "الموعد المختار هو الموعد الحالي.");
+      onClose();
+      refresh();
+    },
+    onError: error => toast.error(error.message),
+  });
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}>
+      <DialogContent dir="rtl" className="rounded-2xl sm:max-w-lg">
+        <DialogHeader className="text-right sm:text-right pe-8">
+          <DialogTitle>تعديل موعد التنفيذ {order && <bdi>({order.orderNumber})</bdi>}</DialogTitle>
+          <DialogDescription>سيُشعَر المستفيد بالموعد الجديد بعد الحفظ.</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={event => {
+          event.preventDefault();
+          if (invalidEnd || unchanged || mutation.isPending) return;
+          mutation.mutate({ seasonId: request.seasonId, requestId: request.id, workOrderId: order?.id,
+            scheduledFor: date, startTime: start || undefined, endTime: end || undefined });
+        }}>
+          <MawasimField label="تاريخ التنفيذ">
+            <Input type="date" required value={date} onChange={event => setDate(event.target.value)} />
+          </MawasimField>
+          {order && <div className="grid grid-cols-2 gap-3">
+            <MawasimField label="وقت البداية"><Input type="time" required value={start} onChange={event => setStart(event.target.value)} /></MawasimField>
+            <MawasimField label="وقت النهاية (اختياري)"><Input type="time" value={end} onChange={event => setEnd(event.target.value)} aria-invalid={invalidEnd} /></MawasimField>
+          </div>}
+          {invalidEnd && <p role="alert" className="text-xs text-destructive">يجب أن يكون وقت النهاية بعد وقت البداية.</p>}
+          <DialogFooter className="sm:justify-start">
+            <Button type="submit" disabled={mutation.isPending || unchanged || invalidEnd || !date || Boolean(order && !start)}>
+              {mutation.isPending ? "جاري الحفظ…" : "حفظ الموعد الجديد"}
+            </Button>
+            <Button type="button" variant="outline" onClick={onClose} disabled={mutation.isPending}>إلغاء</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

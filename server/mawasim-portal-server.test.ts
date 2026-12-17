@@ -1113,6 +1113,43 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
+  it("updates the same scheduled order, preserves other orders, and only notifies for a changed appointment", async () => {
+    notifMocks.createNotification.mockClear();
+    const api = callerFor({ id: 25, role: "project_manager" });
+    const source = { seasonId: 10, requestId: 93 };
+    state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
+    const workOrders = [
+      { id: "wo_93_1", orderNumber: "WO-93-01", status: "scheduled", scheduledFor: "2026-04-20", timeSlot: "morning_early", assignedTo: 25, services: ["water"] },
+      { id: "wo_93_2", orderNumber: "WO-93-02", status: "scheduled", scheduledFor: "2026-04-21", timeSlot: "afternoon", assignedTo: 26, services: ["carpet"] },
+    ];
+    const request = { id: 93, status: "scheduled", applicantId: 42, mosqueName: "مسجد النور", workOrders, scheduledFor: "2026-04-20" };
+    state.lockedRequestRow = request;
+    const input = { ...source, workOrderId: workOrders[0].id, scheduledFor: "2026-05-01", startTime: "10:30", endTime: "11:00" };
+    state.grantedPermissions = ["mawasim.view_assigned"];
+    await expect(api.rescheduleExecution(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    state.grantedPermissions.push("mawasim.manage");
+    await expect(api.rescheduleExecution({ ...input, startTime: "11:30" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(notifMocks.createNotification).not.toHaveBeenCalled();
+    await expect(api.rescheduleExecution(input)).resolves.toEqual({ changed: true });
+    const updated = state.updatedMosques.at(-1)?.vals;
+    expect(updated).toMatchObject({ scheduledFor: "2026-04-21", assignedTo: 26, workOrders: [
+      { ...workOrders[0], scheduledFor: "2026-05-01", timeSlot: "custom", customTimeFrom: "10:30", customTimeTo: "11:00" }, workOrders[1],
+    ] });
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: 42, relatedId: 93,
+      triggerId: "beneficiary_mawasim_request_rescheduled", message: expect.stringContaining("2026-05-01 — من 10:30 ص إلى 11:00 ص"),
+    }));
+    state.lockedRequestRow = { ...request, ...updated };
+    await expect(api.rescheduleExecution(input)).resolves.toEqual({ changed: false });
+    for (const status of ["cancelled", "completed"]) {
+      state.lockedRequestRow = { ...request, workOrders: [{ ...workOrders[0], status }] };
+      await expect(api.rescheduleExecution(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(notifMocks.createNotification).toHaveBeenCalledTimes(1);
+    state.lockedRequestRow = { ...request, workOrders: null };
+    await expect(api.rescheduleExecution({ ...source, scheduledFor: "2026-05-02" })).resolves.toEqual({ changed: true });
+    expect(state.updatedMosques.at(-1)?.vals).toEqual({ scheduledFor: "2026-05-02" });
+  });
+
   it.each([12, 20])("revokes an approval of %i cartons before a work order exists and notifies after reapproval", async initialAmount => {
     notifMocks.createNotification.mockClear();
     const api = callerFor({ id: 25, role: "project_manager" });

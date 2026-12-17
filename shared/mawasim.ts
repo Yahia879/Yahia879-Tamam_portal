@@ -12,6 +12,14 @@ export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalServi
 
 export const MAWASIM_APPROVAL_TRIGGER = "beneficiary_mawasim_request_approved";
 export const MAWASIM_APPROVAL_REVOKED_TRIGGER = "beneficiary_mawasim_request_approval_revoked";
+export const MAWASIM_SCHEDULE_TRIGGER = "beneficiary_mawasim_request_scheduled";
+export const MAWASIM_RESCHEDULE_TRIGGER = "beneficiary_mawasim_request_rescheduled";
+export const MAWASIM_RESCHEDULE_TEMPLATE = "تم تعديل موعد تنفيذ طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الموعد الجديد: {الموعد_الجديد}.";
+
+export function mawasimNotificationFallback(trigger: string): string | undefined {
+  if (trigger === MAWASIM_APPROVAL_REVOKED_TRIGGER) return MAWASIM_APPROVAL_TRIGGER;
+  if (trigger === MAWASIM_RESCHEDULE_TRIGGER) return MAWASIM_SCHEDULE_TRIGGER;
+}
 export const MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE =
   "يسرنا إبلاغك باعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الخدمات المعتمدة: {الخدمات_المعتمدة}. {تفاصيل_الجدولة} الملاحظات: {السبب}";
 export const MAWASIM_APPROVAL_REVOKED_TEMPLATE =
@@ -53,6 +61,22 @@ export const seasonalTimeSlotLabels: Record<SeasonalTimeSlot, string> = {
   evening: "الفترة المسائية (4:00 م - 8:00 م)",
   custom: "فترة مخصصة",
 };
+
+const seasonalTimeSlotHours = {
+  morning_early: ["07:00", "10:00"], morning_late: ["10:00", "13:00"],
+  afternoon: ["13:00", "16:00"], evening: ["16:00", "20:00"],
+} as const;
+
+export function getSeasonalWorkOrderHours(order: Pick<SeasonalWorkOrder, "timeSlot" | "customTimeFrom" | "customTimeTo">) {
+  return order.timeSlot === "custom"
+    ? [order.customTimeFrom?.trim().replace(/^(\d):/, "0$1:") || "", order.customTimeTo?.trim().replace(/^(\d):/, "0$1:") || ""] as const
+    : seasonalTimeSlotHours[order.timeSlot];
+}
+
+export function hasLegacySeasonalAppointment(request: { status: string; scheduledFor?: string | null; workOrders?: ReadonlyArray<SeasonalWorkOrder> | null }) {
+  return Boolean(request.scheduledFor) && (request.workOrders?.length ?? 0) === 0 &&
+    ["scheduled", "approved", "completed"].includes(request.status);
+}
 
 function formatTime24ToArabic12(timeStr: string): string {
   const trimmed = timeStr.trim();
@@ -378,6 +402,7 @@ export function filterAndSortSeasonalRequests<T extends SeasonalFilterableReques
   },
 ): T[] {
   const term = options.searchQuery.trim().toLowerCase();
+  const requestNumber = /^#(\d+)$/.exec(term)?.[1];
   const filtered = list.filter(row => {
     if (options.statusFilter !== "all" && normalizeSeasonalReviewStatus(row.status) !== options.statusFilter) {
       return false;
@@ -386,6 +411,7 @@ export function filterAndSortSeasonalRequests<T extends SeasonalFilterableReques
     const city = getSeasonalCity(row);
     if (options.governorateFilter !== "all" && gov !== options.governorateFilter) return false;
     if (options.cityFilter !== "all" && city !== options.cityFilter) return false;
+    if (requestNumber) return String(row.id) === requestNumber;
     if (term) {
       const hay = `${row.id} ${row.mosqueName} ${gov} ${city} ${row.snapshot.district ?? ""}`.toLowerCase();
       if (!hay.includes(term)) return false;

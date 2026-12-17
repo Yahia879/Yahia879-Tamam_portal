@@ -7,10 +7,11 @@ import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } fro
 import { disbursementOrders, disbursementRequests, employees, mosques, roles, suppliers, userRoleAssignments, users } from "../../drizzle/schema";
 import {
   areAllApprovedItemsClosed, buildPerformedFromWorkOrders, canRevokeSeasonalApproval, carpetArea, evaluateMawasimExceptionState,
-  filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getExtraServiceApprovalStatus,
+  filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getExtraServiceApprovalStatus, getSeasonalWorkOrderHours, hasLegacySeasonalAppointment,
   getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
+  MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
   MAWASIM_PERMISSION_IDS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
@@ -1569,7 +1570,7 @@ export const mawasimRouter = router({
           message: `تم تحديد موعد تنفيذ (${outcome.serviceLabels.join("، ")}) لطلب برنامج مواسم رقم #${outcome.requestId} لمسجد ${outcome.mosqueName} بتاريخ ${outcome.workOrder.scheduledFor} — ${periodLabel}${assigneeText ? ` (المكلّف: ${assigneeText})` : ""}.`,
           relatedType: "mawasim_request",
           relatedId: outcome.requestId,
-          triggerId: "beneficiary_mawasim_request_scheduled",
+          triggerId: MAWASIM_SCHEDULE_TRIGGER,
         });
       }
     } catch (notifErr) {
@@ -1578,6 +1579,78 @@ export const mawasimRouter = router({
     }
 
     return { workOrder: outcome.workOrder, workOrders: outcome.workOrders };
+  }),
+
+  rescheduleExecution: mawasimProcedure.input(requestInput.extend({
+    workOrderId: z.string().trim().min(1).max(64).optional(),
+    scheduledFor: z.iso.date("أدخل تاريخ تنفيذ صالحاً."),
+    startTime: z.iso.time({ precision: -1 }).optional(),
+    endTime: z.iso.time({ precision: -1 }).optional(),
+  })).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    const db = await database();
+    const outcome = await db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      if (request.status === "rejected" || request.status === "completed") invalid("لا يمكن تعديل موعد طلب مغلق أو معتذر عنه.");
+
+      let period = "";
+      if (input.workOrderId) {
+        const orders = request.workOrders ?? [];
+        const order = orders.find(item => item.id === input.workOrderId) ?? notFound();
+        if (order.status !== "scheduled" || order.closure) invalid("يمكن تعديل موعد أمر العمل المجدول فقط.");
+        if (!input.startTime || (input.endTime && input.endTime <= input.startTime)) {
+          invalid("أدخل وقت بداية صالحاً واجعل وقت النهاية بعده.");
+        }
+        const [oldStart, oldEnd] = getSeasonalWorkOrderHours(order);
+        const timeChanged = oldStart !== input.startTime || oldEnd !== (input.endTime ?? "");
+        if (!timeChanged && order.scheduledFor === input.scheduledFor) return null;
+        const nextOrder: SeasonalWorkOrder = {
+          ...order,
+          scheduledFor: input.scheduledFor,
+          ...(timeChanged ? { timeSlot: "custom", customTimeFrom: input.startTime, customTimeTo: input.endTime ?? null } : {}),
+        };
+        const workOrders = orders.map(item => item.id === order.id ? nextOrder : item);
+        const nextAppointment = workOrders.filter(item => item.status === "scheduled").sort((a, b) =>
+          a.scheduledFor.localeCompare(b.scheduledFor) || getSeasonalWorkOrderHours(a)[0].localeCompare(getSeasonalWorkOrderHours(b)[0]),
+        )[0];
+        await tx.update(mawasimRequests).set({
+          workOrders, scheduledFor: nextAppointment.scheduledFor, assignedTo: nextAppointment.assignedTo ?? null,
+        }).where(eq(mawasimRequests.id, request.id));
+        period = formatSeasonalTimeSlot(nextOrder.timeSlot, nextOrder.customTimeFrom, nextOrder.customTimeTo);
+      } else {
+        if (!hasLegacySeasonalAppointment(request) || request.execution) invalid("لا يوجد موعد تنفيذ قابل للتعديل لهذا الطلب.");
+        if (input.startTime || input.endTime) invalid("يُعدّل تاريخ هذا الموعد فقط.");
+        if (request.scheduledFor === input.scheduledFor) return null;
+        await tx.update(mawasimRequests).set({ scheduledFor: input.scheduledFor }).where(eq(mawasimRequests.id, request.id));
+      }
+      return { request, period };
+    });
+
+    if (!outcome) return { changed: false };
+    try {
+      const { request, period } = outcome;
+      const recipientUserId = await resolveBeneficiaryRecipientId(db, request.applicantId, request.mosqueId);
+      if (recipientUserId) {
+        const newAppointment = period ? `${input.scheduledFor} — ${period}` : input.scheduledFor;
+        const variables: Record<string, string> = {
+          رقم_الطلب: String(request.id), اسم_المسجد: request.mosqueName, الموعد_الجديد: newAppointment,
+        };
+        const renderTemplate = (template: string) => {
+          const withAppointment = template.includes("{الموعد_الجديد}") ? template : `${template.trimEnd()}\nالموعد الجديد: {الموعد_الجديد}.`;
+          return withAppointment.replace(/\{(رقم_الطلب|اسم_المسجد|الموعد_الجديد)\}/g, (_, name) => variables[name]);
+        };
+        await createNotification({
+          userId: recipientUserId, type: "info", title: "تعديل موعد تنفيذ خدمات برنامج مواسم",
+          message: renderTemplate(MAWASIM_RESCHEDULE_TEMPLATE), renderTemplate,
+          relatedType: "mawasim_request", relatedId: request.id, triggerId: MAWASIM_RESCHEDULE_TRIGGER,
+        });
+      }
+    } catch (error) {
+      recordHandledException("notification.mawasim.reschedule", "NOTIFICATION_FAILED", undefined, error);
+      console.error("Error sending Mawasim reschedule notification:", error);
+    }
+    return { changed: true };
   }),
 
   cancelWorkOrder: mawasimProcedure.input(requestInput.extend({

@@ -170,7 +170,10 @@ it("offers approval revocation only to reviewers before a work order is issued",
   const order = { id: "wo_12_01", orderNumber: "WO-12-01", services: ["water"], scheduledFor: "2026-04-20", timeSlot: "morning_early" };
   for (const status of ["scheduled", "cancelled"]) {
     const withOrder = { ...request, workOrders: [{ ...order, status }] };
-    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove />)).not.toContain("إلغاء الاعتماد");
+    const html = renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove />);
+    expect(html).not.toContain("إلغاء الاعتماد");
+    expect(html.includes("تعديل موعد التنفيذ")).toBe(status === "scheduled");
+    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove={false} />)).not.toContain("تعديل موعد التنفيذ");
   }
   expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, execution: { performed: { water: 5 } } }} canApprove />))
     .not.toContain("إلغاء الاعتماد");

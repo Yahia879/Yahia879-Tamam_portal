@@ -1,6 +1,9 @@
 import { REQUEST_MANAGEMENT_REQUIREMENTS } from "./requestPermissions";
+import { canViewMawasimRequests, hasMawasimSeasonViewPermission } from "./mawasimPermissions";
 export const CALENDAR_EVENT_TYPES = ["field_visit", "quick_response", "final_report", "custom"] as const;
 export type CalendarEventType = typeof CALENDAR_EVENT_TYPES[number];
+export const UNIFIED_CALENDAR_EVENT_TYPES = [...CALENDAR_EVENT_TYPES, "mawasim"] as const;
+export type UnifiedCalendarEventType = typeof UNIFIED_CALENDAR_EVENT_TYPES[number];
 export const CALENDAR_PERMISSIONS = [
   { action: "view_field_visit", nameAr: "عرض مواعيد الزيارات الميدانية" },
   { action: "view_quick_response", nameAr: "عرض مواعيد الاستجابة السريعة" },
@@ -40,10 +43,13 @@ export function calendarPermissionSelection(permissions: string[]) {
 export function calendarAccess(permissions: readonly string[]) {
   const ownOnly = permissions.includes("appointments.view_own");
   const hasRequestAccess = REQUEST_MANAGEMENT_REQUIREMENTS.every(p => permissions.includes(p));
-  const canView = (type: unknown) => CALENDAR_EVENT_TYPES.includes(type as CalendarEventType) &&
+  const canViewExisting = (type: unknown) => CALENDAR_EVENT_TYPES.includes(type as CalendarEventType) &&
     (ownOnly || (hasRequestAccess && permissions.includes(`appointments.view_${type}`)));
   const ownFieldVisitsOnly = ownOnly;
-  const readableTypes = CALENDAR_EVENT_TYPES.filter(canView);
+  const canRead = CALENDAR_EVENT_TYPES.some(canViewExisting);
+  const canViewMawasim = canRead && hasMawasimSeasonViewPermission(permissions) && canViewMawasimRequests(permissions);
+  const canView = (type: unknown) => type === "mawasim" ? canViewMawasim : canViewExisting(type);
+  const readableTypes = UNIFIED_CALENDAR_EVENT_TYPES.filter(canView);
   const canCreateCustom = !ownOnly && hasRequestAccess && permissions.includes("appointments.create_custom");
-  return { canView, ownOnly, ownFieldVisitsOnly, readableTypes, canRead: readableTypes.length > 0, canCreateCustom, canEnter: readableTypes.length > 0 || canCreateCustom };
+  return { canView, ownOnly, ownFieldVisitsOnly, readableTypes, canRead, canCreateCustom, canEnter: canRead || canCreateCustom };
 }

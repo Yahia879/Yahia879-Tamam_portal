@@ -103,6 +103,12 @@ const TRACK_CONFIG = {
     dot: "bg-sky-600 dark:bg-sky-400",
     cardBg: "bg-sky-50/40 hover:bg-sky-50/70 dark:bg-sky-950/20 dark:hover:bg-sky-950/30",
   },
+  mawasim: {
+    label: "تنفيذ خدمات مواسم", shortLabel: "مواسم", icon: CalendarIcon,
+    badgeBg: "bg-indigo-50 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300",
+    border: "border-indigo-200 dark:border-indigo-800/80", dot: "bg-indigo-600 dark:bg-indigo-400",
+    cardBg: "bg-indigo-50/40 hover:bg-indigo-50/70 dark:bg-indigo-950/20 dark:hover:bg-indigo-950/30",
+  },
 };
 
 const PRIORITY_OPTIONS = [
@@ -125,7 +131,7 @@ function FieldVisitsCalendarContent() {
   const [viewMode, setViewMode] = useState<"month" | "timeline" | "agenda">("month");
   
   // الفلاتر
-  const [selectedTrack, setSelectedTrack] = useState<"all" | "field_visit" | "quick_response" | "final_report" | "custom">("all");
+  const [selectedTrack, setSelectedTrack] = useState<keyof typeof TRACK_CONFIG>("all");
   const effectiveTrack = selectedTrack === "all" || access.canView(selectedTrack) ? selectedTrack : "all";
   const [selectedStaffId, setSelectedStaffId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -492,6 +498,19 @@ function FieldVisitsCalendarContent() {
         </Card>}
 
         {/* Today's Events */}
+        {access.canView("mawasim") && (
+          <Card className="rounded-2xl sm:rounded-3xl border border-border/70 py-0">
+            <button type="button" aria-pressed={selectedTrack === "mawasim"}
+              onClick={() => setSelectedTrack(selectedTrack === "mawasim" ? "all" : "mawasim")}
+              className="w-full rounded-2xl p-3 sm:p-4 lg:p-5 flex items-center gap-2.5 sm:gap-3 text-start hover:bg-indigo-50/40 aria-pressed:ring-2 aria-pressed:ring-indigo-500">
+              <CalendarIcon className="size-5 shrink-0 text-indigo-600" />
+              <span className="min-w-0">
+                <span className="block text-[11px] sm:text-xs text-muted-foreground">مواعيد تنفيذ مواسم</span>
+                <span className="block text-lg font-bold text-indigo-600 dark:text-indigo-300">{stats?.mawasimAppointments ?? 0}</span>
+              </span>
+            </button>
+          </Card>
+        )}
         {access.canRead && <Card
           onClick={goToToday}
           className="cursor-pointer transition-all border rounded-2xl sm:rounded-3xl hover:shadow-sm bg-primary/5 hover:bg-primary/10 border-primary/20 col-span-2 sm:col-span-1 py-0"
@@ -784,7 +803,7 @@ function FieldVisitsCalendarContent() {
                         </Badge>
                         <div className="flex items-center gap-1 text-xs font-mono font-bold text-foreground">
                           <Clock className="h-3 w-3 text-muted-foreground" />
-                          <span>{ev.startTime || "09:00"}</span>
+                          <span>{ev.startTime || (ev.type === "mawasim" ? "الوقت غير محدد" : "09:00")}</span>
                           {ev.endTime && <span className="text-muted-foreground">- {ev.endTime}</span>}
                         </div>
                       </div>
@@ -953,7 +972,7 @@ function FieldVisitsCalendarContent() {
                               </div>
                               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/40">
                                 <Badge variant="outline" className={`text-xs font-mono font-bold ${conf.badgeBg} ${conf.border}`}>
-                                  {ev.startTime} {ev.endTime ? `- ${ev.endTime}` : ""}
+                                  {ev.startTime || (ev.type === "mawasim" ? "الوقت غير محدد" : "")} {ev.endTime ? `- ${ev.endTime}` : ""}
                                 </Badge>
                                 {ev.linkUrl && (
                                   <Link href={ev.linkUrl}>
@@ -1025,7 +1044,7 @@ function FieldVisitsCalendarContent() {
                       <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-border/40">
                         <div className="text-right sm:text-left font-mono">
                           <p className="text-xs font-bold text-foreground">{ev.date}</p>
-                          <p className="text-[11px] text-muted-foreground">{ev.startTime || "09:00"}</p>
+                          <p className="text-[11px] text-muted-foreground">{ev.startTime || (ev.type === "mawasim" ? "الوقت غير محدد" : "09:00")}</p>
                         </div>
                         {ev.linkUrl && (
                           <Link href={ev.linkUrl}>

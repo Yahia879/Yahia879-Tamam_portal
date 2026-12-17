@@ -271,7 +271,10 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
 
 export default function MawasimStaff() {
   const [, navigate] = useLocation();
-  const linkedSeasonId = Number(new URLSearchParams(useSearch()).get("seasonId"));
+  const search = useSearch();
+  const linkedSeasonId = Number(new URLSearchParams(search).get("seasonId"));
+  const linkedRequestId = Number(new URLSearchParams(search).get("requestId"));
+  const linkedRequest = Number.isSafeInteger(linkedRequestId) && linkedRequestId > 0 ? linkedRequestId : undefined;
   const seasonId = Number.isSafeInteger(linkedSeasonId) && linkedSeasonId > 0 ? linkedSeasonId : undefined;
   const hasViewPerm = usePermission("mawasim.view");
   const hasViewAssignedPerm = usePermission("mawasim.view_assigned");
@@ -290,12 +293,13 @@ export default function MawasimStaff() {
   const canDeleteRequests = hasDeleteRequestsPerm;
   const canIssueDisbursement = canCreateDirectOrder && canViewDisbursementOrders;
   const [edit, setEdit] = useState<"new" | "saved">();
-  const [expanded, setExpanded] = useState<number>();
+  const [expanded, setExpanded] = useState<number | undefined>(linkedRequest);
+  const [approvalReceipt, setApprovalReceipt] = useState<{ id: number; mosqueName: string } | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | RequestStatus>("all");
   const [governorateFilter, setGovernorateFilter] = useState<string>("all");
   const [cityFilter, setCityFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState(linkedRequest ? `#${linkedRequest}` : "");
+  const [debouncedSearch, setDebouncedSearch] = useState(linkedRequest ? `#${linkedRequest}` : "");
   const [sortBy, setSortBy] = useState<RequestSort>("newest");
   const [page, setPage, resetPage] = usePersistedPage("mawasim_requests_page");
   const [isExporting, setIsExporting] = useState(false);
@@ -333,7 +337,12 @@ export default function MawasimStaff() {
   const data = dashboard.data;
   const season = data?.season;
   const capacityExhausted = data?.season && isSeasonalCapacityExhausted(data.season.settings, data.capacity);
-  const refresh = () => { void dashboard.refetch(); };
+  const refresh = () => {
+    void dashboard.refetch();
+    void utils.mawasim.portal.invalidate();
+    void utils.calendar.getUnifiedEvents.invalidate();
+    void utils.calendar.getCalendarSummaryStats.invalidate();
+  };
 
   const governorateOptions = useMemo(() => {
     if (data?.filterOptions?.governorates) return data.filterOptions.governorates;
@@ -1256,6 +1265,7 @@ export default function MawasimStaff() {
                               canManage={canManage}
                               canIssueDisbursement={canIssueDisbursement}
                               canDelete={canDeleteRequests}
+                              onApproved={() => setApprovalReceipt({ id: request.id, mosqueName: request.mosqueName })}
                               refresh={refresh}
                             />
                           )}
@@ -1280,8 +1290,29 @@ export default function MawasimStaff() {
             )}
           </>
         )}
+        <MawasimApprovalReceipt receipt={approvalReceipt} onClose={() => setApprovalReceipt(null)} />
       </div>
     </DashboardLayout>
+  );
+}
+
+export function MawasimApprovalReceipt({ receipt, onClose }: { receipt: { id: number; mosqueName: string } | null; onClose: () => void }) {
+  return (
+    <Dialog open={receipt !== null} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent dir="rtl" className="rounded-2xl">
+        <DialogHeader className="text-right sm:text-right">
+          <DialogTitle className="flex items-center gap-2 pe-8">
+            <CheckCircle2 className="size-5 text-emerald-600" /> تم الاعتماد بنجاح
+          </DialogTitle>
+          <DialogDescription>
+            تم حفظ الخدمات والكميات المعتمدة للطلب <bdi>#{receipt?.id}</bdi> الخاص بمسجد {receipt?.mosqueName}.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="sm:justify-start">
+          <Button type="button" onClick={onClose}>تم</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1676,6 +1707,7 @@ export function RequestDetails({
   canManage = false,
   canIssueDisbursement = false,
   canDelete = false,
+  onApproved,
   refresh,
 }: {
   request: SeasonRequest;
@@ -1685,6 +1717,7 @@ export function RequestDetails({
   canManage?: boolean;
   canIssueDisbursement?: boolean;
   canDelete?: boolean;
+  onApproved?: () => void;
   refresh: () => void;
 }) {
   const [showPhotos, setShowPhotos] = useState(false);
@@ -1724,8 +1757,10 @@ export function RequestDetails({
 
   const review = trpc.mawasim.review.useMutation({
     onSuccess: (_, input) => {
-      toast.success(input.approved === null ? "تم الاعتذار عن الطلب." : "تم اعتماد الخدمات المحددة بنجاح.");
       setApprovalConfirmation(null);
+      if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
+      else if (onApproved) onApproved();
+      else toast.success("تم اعتماد الخدمات المحددة بنجاح.");
       setNote("");
       refresh();
     },
