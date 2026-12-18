@@ -166,14 +166,16 @@ export function MawasimWorkOrdersSection({
   request,
   season,
   employees,
-  canManageWorkflow,
+  canScheduleExecution = false,
+  canIssueClosingOrder = false,
   canIssueDisbursement,
   refresh,
 }: {
   request: MawasimWorkflowRequest;
   season: MawasimWorkflowSeason;
   employees: MawasimWorkflowEmployee[];
-  canManageWorkflow: boolean;
+  canScheduleExecution?: boolean;
+  canIssueClosingOrder?: boolean;
   canIssueDisbursement: boolean;
   refresh: () => void;
 }) {
@@ -215,14 +217,14 @@ export function MawasimWorkOrdersSection({
           </p>
         </div>
 
-        {canManageWorkflow && request.status !== "rejected" && (
+        {(canScheduleExecution || canIssueClosingOrder) && request.status !== "rejected" && (
           <div className="flex flex-wrap items-center gap-2">
-            {legacyAppointment && !request.execution && request.status !== "completed" && (
+            {canScheduleExecution && legacyAppointment && !request.execution && request.status !== "completed" && (
               <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(null)}>
                 <Calendar className="size-3.5" /> تعديل موعد التنفيذ
               </Button>
             )}
-            {hasApproved && request.status !== "completed" && (
+            {canScheduleExecution && hasApproved && request.status !== "completed" && (
               <Button
                 type="button"
                 size="sm"
@@ -233,7 +235,7 @@ export function MawasimWorkOrdersSection({
                 <span>جدولة وتكليف / إصدار أمر عمل</span>
               </Button>
             )}
-            {activeOrClosedOrders.length === 0 && hasApproved && request.status !== "completed" && (
+            {canIssueClosingOrder && activeOrClosedOrders.length === 0 && hasApproved && request.status !== "completed" && (
               <Button
                 type="button"
                 size="sm"
@@ -256,7 +258,9 @@ export function MawasimWorkOrdersSection({
       )}
       {workOrders.length === 0 && hasApproved && !legacyAppointment ? (
         <div className="rounded-xl border border-dashed border-indigo-200 bg-background/70 px-4 py-5 text-center text-xs text-muted-foreground dark:border-indigo-900/60">
-          تم اعتماد الخدمات بنجاح. اضغط على <strong>«جدولة وتكليف / إصدار أمر عمل»</strong> لتحديد الخدمة وتاريخ وفترة التنفيذ والمكلّف، وإشعار الإمام بالموعد.
+          {canScheduleExecution
+            ? <>تم اعتماد الخدمات بنجاح. اضغط على <strong>«جدولة وتكليف / إصدار أمر عمل»</strong> لتحديد الخدمة وتاريخ وفترة التنفيذ والمكلّف، وإشعار الإمام بالموعد.</>
+            : "تم اعتماد الخدمات بنجاح، وبانتظار جدولة التنفيذ وإصدار أمر العمل."}
         </div>
       ) : (
         <div className="space-y-3">
@@ -366,14 +370,14 @@ export function MawasimWorkOrdersSection({
                         </Link>
                       </Button>
 
-                      {canManageWorkflow && wo.status === "scheduled" && request.status !== "completed" && (
+                      {canScheduleExecution && wo.status === "scheduled" && request.status !== "completed" && (
                         <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(wo)}
                           className="h-8 gap-1 rounded-lg px-2.5 text-xs font-semibold">
                           <Calendar className="size-3.5" /> تعديل موعد التنفيذ
                         </Button>
                       )}
 
-                      {canManageWorkflow && !isCompleted && (
+                      {canIssueClosingOrder && !isCompleted && (
                         <Button
                           type="button"
                           size="sm"
@@ -399,7 +403,7 @@ export function MawasimWorkOrdersSection({
                         </Button>
                       )}
 
-                      {canManageWorkflow && isCompleted && closure && !closure.disbursementOrderId && (
+                      {canIssueClosingOrder && isCompleted && closure && !closure.disbursementOrderId && (
                         <Button
                           type="button"
                           size="sm"
@@ -443,7 +447,7 @@ export function MawasimWorkOrdersSection({
                         </Button>
                       )}
 
-                      {canManageWorkflow && !isCompleted && (
+                      {canScheduleExecution && !isCompleted && (
                         <Button
                           type="button"
                           size="sm"
@@ -542,30 +546,34 @@ export function MawasimWorkOrdersSection({
       )}
 
       {/* Modal 2: Create Work Order (Scheduling + Splitting + Time) */}
-      <CreateWorkOrderModal
-        open={showCreateOrderModal}
-        onOpenChange={setShowCreateOrderModal}
-        request={request}
-        season={season}
-        approvedServices={approvedServices}
-        approvedExtras={approvedExtras}
-        employees={employees}
-        refresh={refresh}
-      />
+      {canScheduleExecution && (
+        <CreateWorkOrderModal
+          open={showCreateOrderModal}
+          onOpenChange={setShowCreateOrderModal}
+          request={request}
+          season={season}
+          approvedServices={approvedServices}
+          approvedExtras={approvedExtras}
+          employees={employees}
+          refresh={refresh}
+        />
+      )}
 
       {/* Modal 3: Close Work Order (Actual Quantities + Actual Costs) */}
-      <CloseWorkOrderModal
-        open={closingOrder !== undefined}
-        onOpenChange={open => {
-          if (!open) setClosingOrder(undefined);
-        }}
-        request={request}
-        season={season}
-        workOrder={closingOrder ?? null}
-        refresh={refresh}
-      />
+      {canIssueClosingOrder && (
+        <CloseWorkOrderModal
+          open={closingOrder !== undefined}
+          onOpenChange={open => {
+            if (!open) setClosingOrder(undefined);
+          }}
+          request={request}
+          season={season}
+          workOrder={closingOrder ?? null}
+          refresh={refresh}
+        />
+      )}
 
-      {reschedulingOrder !== undefined && (
+      {canScheduleExecution && reschedulingOrder !== undefined && (
         <RescheduleExecutionDialog request={request} order={reschedulingOrder}
           onClose={() => setReschedulingOrder(undefined)} refresh={refresh} />
       )}
