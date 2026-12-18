@@ -256,7 +256,7 @@ it("renders the direct disbursement form with fields from the Mawasim closure", 
   expect(html).toContain('value="حساب المورد"');
 });
 
-it("offers approval revocation only to reviewers before a work order is issued", () => {
+it("offers approval revocation, scheduling, and closing independently based on dedicated permissions", () => {
   const request = {
     id: 12, seasonId: 10, status: "approved", mosqueName: "جامع الفاروق",
     requested: { water: 20 }, approved: { water: 15 },
@@ -264,26 +264,53 @@ it("offers approval revocation only to reviewers before a work order is issued",
     snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50, men: null, women: null },
   };
   const props = { season: sampleStaffData().season, refresh: vi.fn() };
-  const reviewer = renderToStaticMarkup(<RequestDetails {...props} request={request} canApprove canAdjustQuantities />);
-  expect(reviewer).toContain("إلغاء الاعتماد");
-  expect(reviewer).toContain("رفع تقرير إغلاق مباشر");
-  expect(reviewer).toContain("تعديل الكميات المعتمدة");
-  expect(reviewer).not.toContain("حفظ الكميات المحددة");
-  expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, approved: { water: 20 } }} canApprove />))
-    .toContain("إلغاء الاعتماد");
+  const reviewerOnly = renderToStaticMarkup(<RequestDetails {...props} request={request} canApprove canAdjustQuantities />);
+  expect(reviewerOnly).toContain("تعديل الكميات المعتمدة");
+  expect(reviewerOnly).not.toContain("حفظ الكميات المحددة");
+  expect(reviewerOnly).not.toContain("إلغاء الاعتماد");
+  expect(reviewerOnly).not.toContain("جدولة وتكليف / إصدار أمر عمل");
+  expect(reviewerOnly).not.toContain("رفع تقرير إغلاق مباشر");
+
+  const revoker = renderToStaticMarkup(
+    <RequestDetails {...props} request={{ ...request, approved: { water: 20 } }} canApprove={false} canRevokeApproval />,
+  );
+  expect(revoker).toContain("إلغاء الاعتماد");
+  expect(revoker).not.toContain("جدولة وتكليف / إصدار أمر عمل");
+  expect(revoker).not.toContain("رفع تقرير إغلاق مباشر");
+
+  const scheduler = renderToStaticMarkup(
+    <RequestDetails {...props} request={request} canApprove={false} canScheduleExecution />,
+  );
+  expect(scheduler).toContain("جدولة وتكليف / إصدار أمر عمل");
+  expect(scheduler).not.toContain("إلغاء الاعتماد");
+  expect(scheduler).not.toContain("رفع تقرير إغلاق مباشر");
+
+  const closer = renderToStaticMarkup(
+    <RequestDetails {...props} request={request} canApprove={false} canIssueClosingOrder />,
+  );
+  expect(closer).toContain("رفع تقرير إغلاق مباشر");
+  expect(closer).not.toContain("إلغاء الاعتماد");
+  expect(closer).not.toContain("جدولة وتكليف / إصدار أمر عمل");
+
   expect(renderToStaticMarkup(<RequestDetails {...props} request={request} canManage canApprove={false} />))
     .not.toContain("إلغاء الاعتماد");
   const order = { id: "wo_12_01", orderNumber: "WO-12-01", services: ["water"], scheduledFor: "2026-04-20", timeSlot: "morning_early" };
   for (const status of ["scheduled", "cancelled"]) {
     const withOrder = { ...request, workOrders: [{ ...order, status }] };
-    const html = renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove />);
+    const html = renderToStaticMarkup(
+      <RequestDetails {...props} request={withOrder} canApprove canRevokeApproval canScheduleExecution canIssueClosingOrder />,
+    );
     expect(html).not.toContain("إلغاء الاعتماد");
     expect(html.includes("تعديل موعد التنفيذ")).toBe(status === "scheduled");
-    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove={false} />)).not.toContain("تعديل موعد التنفيذ");
+    expect(html.includes("رفع تقرير الإغلاق")).toBe(status === "scheduled");
+    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove canScheduleExecution={false} />))
+      .not.toContain("تعديل موعد التنفيذ");
+    expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove canIssueClosingOrder={false} />))
+      .not.toContain("رفع تقرير الإغلاق");
   }
-  expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, execution: { performed: { water: 5 } } }} canApprove />))
+  expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, execution: { performed: { water: 5 } } }} canApprove canRevokeApproval />))
     .not.toContain("إلغاء الاعتماد");
-  const reopened = renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, status: "submitted", approved: null }} canApprove />);
+  const reopened = renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, status: "submitted", approved: null }} canApprove canRevokeApproval />);
   expect(reopened).not.toContain("إلغاء الاعتماد");
   expect(reopened).toContain("اعتماد الكميات المحددة");
 });
