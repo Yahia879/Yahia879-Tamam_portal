@@ -1315,6 +1315,62 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }));
   });
 
+  it("allows adding extra services during review, quantity approval, and approval revocation while preserving existing items", async () => {
+    const api = callerFor({ id: 25, role: "projects_office" });
+    const source = { seasonId: 10, requestId: 93 };
+    state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
+    const existingExtra = { id: "ex_old", category: "audio" as const, title: "ضبط الصوتيات", quantity: 1, unit: "مسجد", costHalalas: 0 };
+    const baseRequest = {
+      id: 93, seasonId: 10, mosqueId: 201, mosqueName: "مسجد النور", applicantId: 42, status: "submitted",
+      requested: { water: 20 }, approved: null, extraServices: [existingExtra], serviceApprovals: null,
+      snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50, men: null, women: null },
+    };
+
+    // 1. Standalone addExtraServices enforces mawasim.approve_requests
+    state.lockedRequestRow = baseRequest;
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.view_requests"];
+    const reviewExtra = { id: "ex_rev", category: "other" as const, title: "توفير مكيفات", quantity: 2, unit: "قطعة", costHalalas: 150_000, notes: "دعم إضافي" };
+    await expect(api.addExtraServices({ ...source, extraServices: [reviewExtra] })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 2. Granting approve_requests lets staff add extra services during review without losing existing ones
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.view_requests", "mawasim.approve_requests"];
+    const addedPending = await api.addExtraServices({ ...source, extraServices: [reviewExtra], approveImmediately: false });
+    expect(addedPending.status).toBe("submitted");
+    expect(addedPending.extraServices).toEqual([existingExtra, reviewExtra]);
+    expect(addedPending.serviceApprovals.extraServices?.ex_rev).toMatchObject({ status: "pending" });
+
+    // 3. During review/quantity approval, review merges incoming extraServices with existing ones and approves selected items
+    state.lockedRequestRow = { ...baseRequest, ...addedPending };
+    const approvalExtra = { id: "ex_qty", category: "fragrance" as const, title: "تعطير المسجد", quantity: 3, unit: "مسجد", costHalalas: 30_000 };
+    const reviewed = await api.review({
+      ...source,
+      approved: { water: 15 },
+      extraServices: [approvalExtra],
+      approvedExtraServiceIds: ["ex_rev", "ex_qty"],
+      note: "اعتماد الكميات والخدمات الإضافية",
+    });
+    expect(reviewed.status).toBe("approved");
+    expect(reviewed.extraServices).toEqual([existingExtra, reviewExtra, approvalExtra]);
+    expect(reviewed.serviceApprovals.extraServices?.ex_rev).toMatchObject({ status: "approved" });
+    expect(reviewed.serviceApprovals.extraServices?.ex_qty).toMatchObject({ status: "approved" });
+
+    // 4. During approval revocation, revokeApproval enforces mawasim.revoke_approval and merges new extraServices while returning status to submitted
+    state.lockedRequestRow = { ...baseRequest, ...reviewed, workOrders: [] };
+    const revokeExtra = { id: "ex_revoke", category: "other" as const, title: "تغيير سجاد مدخل", quantity: 10, unit: "م²", costHalalas: 50_000 };
+    await expect(api.revokeApproval({ ...source, extraServices: [revokeExtra] })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    state.grantedPermissions.push("mawasim.revoke_approval");
+    const revokedRes = await api.revokeApproval({ ...source, extraServices: [revokeExtra] });
+    expect(revokedRes.changes.status).toBe("submitted");
+    expect(revokedRes.changes.approved).toBeNull();
+    expect(revokedRes.changes.serviceApprovals).toBeNull();
+    expect(revokedRes.changes.extraServices).toEqual([existingExtra, reviewExtra, approvalExtra, revokeExtra]);
+
+    // 5. Completed or rejected requests reject adding extra services
+    state.lockedRequestRow = { ...baseRequest, status: "completed" };
+    await expect(api.addExtraServices({ ...source, extraServices: [revokeExtra] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
   it("allows staff to attach extra services (audio/carpet/other) even when disabled and aggregates them as season expenses", async () => {
     state.allowAdmin = true;
     state.insertedValues = [];
