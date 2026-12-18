@@ -1,5 +1,5 @@
 import { MOSQUE_PERMISSION_IDS } from "../shared/mosquePermissions";
-import { hasMawasimSeasonViewPermission, isMawasimPermission, MAWASIM_PERMISSIONS, MAWASIM_PERMISSION_IDS } from "../shared/mawasimPermissions";
+import { hasMawasimSeasonViewPermission, isMawasimPermission, MAWASIM_PERMISSIONS, MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, MAWASIM_SUB_PERMISSION_IDS } from "../shared/mawasimPermissions";
 import { HOME_BANNER_PERMISSIONS, HOME_BANNER_PERMISSION_IDS, isHomeBannerPermission } from "../shared/homeBanner";
 import { LEGACY_RUNTIME_LOG_PERMISSION_ID, RUNTIME_LOG_PERMISSION_IDS, RUNTIME_LOG_DEFAULT_ROLES, isRuntimeLogPermission } from "../shared/runtimeLogPermission";
 import { ensureRuntimeLogPermission } from "./_core/runtime-log-permission";
@@ -69,6 +69,9 @@ export const PERMISSION_EXPANSION: Record<string, string[]> = {
   "mawasim.manage": ["mawasim.manage"],
   "mawasim.view_requests": ["mawasim.view_requests"],
   "mawasim.approve_requests": ["mawasim.approve_requests", "mawasim.view_requests"],
+  "mawasim.revoke_approval": ["mawasim.revoke_approval", "mawasim.view_requests"],
+  "mawasim.schedule_execution": ["mawasim.schedule_execution", "mawasim.view_requests"],
+  "mawasim.issue_closing_order": ["mawasim.issue_closing_order", "mawasim.view_requests"],
   "mawasim.delete_requests": ["mawasim.delete_requests", "mawasim.view_requests"],
   settings_home_banner: ["settings_home_banner.view", "settings_home_banner.edit"],
   "settings_home_banner.view": ["settings_home_banner.view"],
@@ -5015,17 +5018,13 @@ export async function calculateUserPermissions(userId: number, includeUserOverri
   } else {
     if (revokedPermissions.has("mawasim.view_requests")) {
       allPermissions.delete("mawasim.view_requests");
-      allPermissions.delete("mawasim.approve_requests");
-      allPermissions.delete("mawasim.delete_requests");
+      MAWASIM_REQUEST_ACTION_PERMISSIONS.forEach(id => allPermissions.delete(id));
       allPermissions.delete("mawasim");
     }
     if (
       revokedPermissions.has("mawasim.view") ||
       revokedPermissions.has("mawasim.view_assigned") ||
-      revokedPermissions.has("mawasim.create") ||
-      revokedPermissions.has("mawasim.manage") ||
-      revokedPermissions.has("mawasim.approve_requests") ||
-      revokedPermissions.has("mawasim.delete_requests")
+      MAWASIM_SUB_PERMISSION_IDS.some(id => revokedPermissions.has(id))
     ) {
       allPermissions.delete("mawasim");
     }
@@ -7838,6 +7837,8 @@ export const permissionsRouter = router({
       const db = await getDb();
 
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      await ensureAllCustomPermissionsExist(db);
 
 
 
