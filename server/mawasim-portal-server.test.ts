@@ -1118,7 +1118,12 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     const other = callerFor({ id: 25, role: "project_manager" });
     const source = { seasonId: 10, requestId: 93 };
     state.seasons = [{ id: 10, managerId: 25, isOpen: false, settings: buildSettings() }];
-    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.approve_requests"];
+    state.grantedPermissions = [
+      "mawasim.view_assigned",
+      "mawasim.approve_requests",
+      "mawasim.schedule_execution",
+      "mawasim.issue_closing_order",
+    ];
     const request = { id: 93, seasonId: 10, status: "approved", applicantId: 42, mosqueName: "مسجد النور",
       requested: { water: 10, carpet: 12_000 }, approved: { water: 8 }, specialRequest: null,
       snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 100, men: { lengthCm: 1000, widthCm: 1200 } },
@@ -1170,7 +1175,9 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     const input = { ...source, workOrderId: workOrders[0].id, scheduledFor: "2026-05-01", startTime: "10:30", endTime: "11:00" };
     state.grantedPermissions = ["mawasim.view_assigned"];
     await expect(api.rescheduleExecution(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    state.grantedPermissions.push("mawasim.manage");
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.manage", "mawasim.approve_requests"];
+    await expect(api.rescheduleExecution(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.schedule_execution"];
     await expect(api.rescheduleExecution({ ...input, startTime: "11:30" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(notifMocks.createNotification).not.toHaveBeenCalled();
     await expect(api.rescheduleExecution(input)).resolves.toEqual({ changed: true });
@@ -1196,7 +1203,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
   it("preserves the old time slot when changing only the date and uses one time when the start changes", async () => {
     const api = callerFor({ id: 25, role: "project_manager" });
     state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
-    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.manage"];
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.schedule_execution"];
     const order = { id: "wo_93_1", status: "scheduled", scheduledFor: "2026-04-20", timeSlot: "morning_early" };
     const request = { id: 93, status: "scheduled", mosqueName: "مسجد النور", workOrders: [order] };
     const source = { seasonId: 10, requestId: 93, workOrderId: order.id };
@@ -1227,6 +1234,8 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     state.grantedPermissions.push("mawasim.approve_requests");
+    await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    state.grantedPermissions.push("mawasim.revoke_approval", "mawasim.issue_closing_order");
     for (const status of ["scheduled", "cancelled", "completed"]) {
       state.lockedRequestRow = { ...request, workOrders: [{ ...order, status }] };
       await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("قبل إصدار أي أمر عمل") });
