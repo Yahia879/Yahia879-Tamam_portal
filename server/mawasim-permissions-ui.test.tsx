@@ -531,6 +531,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(html).toContain("توزيع الطلبات المسجلة في الموسم المحدد حسب المحافظة والمدينة");
       expect(html).toContain("عسير · أبها");
       expect(html).toContain("مكة المكرمة · جدة");
+      expect(html).toContain('aria-label="بحث في طلبات الموسم"');
       expect(html).toContain("تصفية حسب المحافظة");
       expect(html).toContain("تصفية حسب المدينة");
       expect(html).toContain("ترتيب الطلبات");
@@ -673,6 +674,26 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           sortBy: "city_desc",
         }).map((r: any) => r.id),
       ).toEqual([12, 11]);
+
+      expect(
+        filterAndSortSeasonRequests(reqs, {
+          statusFilter: "all",
+          governorateFilter: "all",
+          cityFilter: "all",
+          searchQuery: "القحطاني ابها",
+          sortBy: "newest",
+        }).map((r: any) => r.id),
+      ).toEqual([11]);
+
+      expect(
+        filterAndSortSeasonRequests(reqs, {
+          statusFilter: "all",
+          governorateFilter: "all",
+          cityFilter: "all",
+          searchQuery: "0500000002",
+          sortBy: "newest",
+        }).map((r: any) => r.id),
+      ).toEqual([12]);
     });
 
     it("renders season manager field and assigned manager badge on /mawasim", () => {
