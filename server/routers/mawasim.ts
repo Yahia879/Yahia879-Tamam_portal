@@ -12,7 +12,7 @@ import {
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
-  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
+  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
@@ -1276,7 +1276,12 @@ export const mawasimRouter = router({
         extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
       };
 
-      const effectiveExtraServices = input.extraServices !== undefined ? input.extraServices : (request.extraServices ?? null);
+      const effectiveExtraServices = input.extraServices !== undefined
+        ? mergeSeasonalExtraServices(request.extraServices, input.extraServices)
+        : (request.extraServices ?? null);
+      if (effectiveExtraServices && effectiveExtraServices.length > 20) {
+        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
+      }
       const approvedServices: string[] = [];
       const nextApproved: SeasonalQuantities = { ...prevApproved };
       const nowIso = new Date().toISOString();
@@ -1359,7 +1364,7 @@ export const mawasimRouter = router({
         approved: nextApproved,
         serviceApprovals: prevServiceApprovals,
         ...(input.extraServices !== undefined
-          ? { extraServices: input.extraServices.length > 0 ? input.extraServices : null }
+          ? { extraServices: effectiveExtraServices && effectiveExtraServices.length > 0 ? effectiveExtraServices : null }
           : {}),
         reviewNote: input.note || request.reviewNote,
         reviewedBy: ctx.user.id,
@@ -1431,7 +1436,70 @@ export const mawasimRouter = router({
     return outcome.changes;
   }),
 
-  revokeApproval: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
+  addExtraServices: mawasimProcedure.input(requestInput.extend({
+    extraServices: seasonalExtraServicesSchema.min(1, "أضف خدمة إضافية واحدة على الأقل."),
+    approveImmediately: z.boolean().default(false),
+    approvedExtraServiceIds: z.array(z.string().trim().min(1).max(64)).optional(),
+    note: z.string().trim().max(1000).optional(),
+  })).mutation(async ({ input, ctx }) => {
+    if (!(await userCanApproveRequests(ctx.user))) denied();
+    const db = await database();
+    return db.transaction(async tx => {
+      const { season, request } = await lockedRequest(tx, input);
+      await assertSeasonAccess(ctx.user, season);
+      if (["rejected", "completed"].includes(request.status)) {
+        invalid("لا يمكن إضافة خدمات إضافية لطلب مغلق أو معتذر عنه.");
+      }
+
+      const mergedExtras = mergeSeasonalExtraServices(request.extraServices, input.extraServices);
+      if (mergedExtras.length > 20) {
+        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
+      }
+
+      const nextServiceApprovals: SeasonalServiceApprovals = {
+        services: { ...(request.serviceApprovals?.services ?? {}) },
+        extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
+      };
+      const nowIso = new Date().toISOString();
+      const incomingIds = new Set(input.extraServices.map(item => item.id));
+      const approvedIdSet = input.approvedExtraServiceIds !== undefined
+        ? new Set(input.approvedExtraServiceIds)
+        : input.approveImmediately
+          ? incomingIds
+          : new Set<string>();
+      let approvedAny = false;
+      for (const extra of mergedExtras) {
+        if (!incomingIds.has(extra.id) && nextServiceApprovals.extraServices?.[extra.id]) continue;
+        if (approvedIdSet.has(extra.id)) {
+          approvedAny = true;
+          nextServiceApprovals.extraServices![extra.id] = {
+            status: "approved",
+            approvedAt: nowIso,
+            approvedBy: ctx.user.id,
+            approvedByName: ctx.user.name ?? null,
+            note: input.note?.trim() || undefined,
+          };
+        } else if (!nextServiceApprovals.extraServices![extra.id]) {
+          nextServiceApprovals.extraServices![extra.id] = { status: "pending" };
+        }
+      }
+
+      const nextStatus = approvedAny && request.status === "submitted"
+        ? ("approved" as const)
+        : request.status;
+      const changes = {
+        status: nextStatus,
+        extraServices: mergedExtras,
+        serviceApprovals: nextServiceApprovals,
+      };
+      await tx.update(mawasimRequests).set(changes).where(eq(mawasimRequests.id, request.id));
+      return changes;
+    });
+  }),
+
+  revokeApproval: mawasimProcedure.input(requestInput.extend({
+    extraServices: seasonalExtraServicesSchema.optional(),
+  })).mutation(async ({ input, ctx }) => {
     if (!(await userCanRevokeApproval(ctx.user))) denied();
     const db = await database();
     const outcome = await db.transaction(async tx => {
@@ -1439,6 +1507,13 @@ export const mawasimRouter = router({
       await assertSeasonAccess(ctx.user, season);
       if (!canRevokeSeasonalApproval(request)) {
         invalid("يمكن إلغاء اعتماد الخدمات قبل إصدار أي أمر عمل أو تسجيل التنفيذ فقط.");
+      }
+
+      const mergedExtras = input.extraServices !== undefined
+        ? mergeSeasonalExtraServices(request.extraServices, input.extraServices)
+        : undefined;
+      if (mergedExtras && mergedExtras.length > 20) {
+        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
       }
 
       const changes = {
@@ -1449,6 +1524,9 @@ export const mawasimRouter = router({
         reviewNote: null,
         scheduledFor: null,
         assignedTo: null,
+        ...(mergedExtras !== undefined
+          ? { extraServices: mergedExtras.length > 0 ? mergedExtras : null }
+          : {}),
       };
       await tx.update(mawasimRequests).set(changes).where(eq(mawasimRequests.id, request.id));
 
