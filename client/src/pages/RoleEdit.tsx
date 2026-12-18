@@ -1,7 +1,7 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
-import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
+import { hasMawasimSeasonViewPermission, isMawasimRequestActionPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
 import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
@@ -1086,7 +1086,7 @@ export default function RoleEdit() {
     }
     if (requiredView && !selectedPerms.includes(permId) && !selectedPerms.includes(requiredView)) {
       toast.warning(
-        permId === "mawasim.approve_requests" || permId === "mawasim.delete_requests"
+        isMawasimRequestActionPermission(permId)
           ? "يجب تفعيل صلاحية 'عرض طلبات برنامج مواسم' أولاً"
           : permId.startsWith("mawasim.")
             ? "يجب تفعيل صلاحية 'عرض كافة المواسم' أو 'عرض المواسم المسندة لك كمدير' أولاً"
