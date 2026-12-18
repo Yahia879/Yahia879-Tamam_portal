@@ -4,7 +4,7 @@ import { calendarPermissionSelection, RETIRED_CALENDAR_PERMISSIONS } from "./cal
 import { linkedPermissionPrerequisites, LINKED_PERMISSION_TARGETS } from "./linkedPermissionDependencies";
 import { progressInvoicePermissionSelection, PROGRESS_INVOICE_PERMISSION_IDS } from "./progressInvoicePermissions";
 import { progressReportPermissionSelection, PROGRESS_REPORT_PERMISSION_IDS } from "./progressReportPermissions";
-import { hasMawasimSeasonViewPermission, isMawasimSubPermission } from "./mawasimPermissions";
+import { hasMawasimSeasonViewPermission, isMawasimRequestActionPermission, isMawasimSubPermission, MAWASIM_REQUEST_ACTION_PERMISSIONS } from "./mawasimPermissions";
 import { projectPermissionSelection, PROJECT_PERMISSION_IDS } from "./projectPermissions";
 import { HOME_BANNER_PERMISSION_IDS } from "./homeBanner";
 import { LEGACY_RUNTIME_LOG_PERMISSION_ID } from "./runtimeLogPermission";
@@ -35,7 +35,7 @@ export function sectionPermissionPrerequisite(permission: string): string | null
   if (permission !== "projects.view" && PROJECT_PERMISSION_IDS.includes(permission)) return "projects.view";
   if (permission !== "progress_reports.view" && PROGRESS_REPORT_PERMISSION_IDS.includes(permission)) return "progress_reports.view";
   if (permission.startsWith("progress_invoices.") && permission !== "progress_invoices.view") return "progress_invoices.view";
-  if (permission === "mawasim.approve_requests" || permission === "mawasim.delete_requests") return "mawasim.view_requests";
+  if (isMawasimRequestActionPermission(permission)) return "mawasim.view_requests";
   if (permission !== "settings_home_banner.view" && HOME_BANNER_PERMISSION_IDS.includes(permission)) return "settings_home_banner.view";
   return BENEFICIARY_LOG_ACTIONS.includes(permission) ? "beneficiary_evaluations.evaluations_log" : requestReportInterventionPrerequisite(permission);
 }
@@ -46,7 +46,7 @@ export function sectionPermissionDependents(permission: string): string[] {
     ...(permission === "projects.financials" ? ["projects.edit_support_and_fees", "projects.add_receipt_voucher"] : []),
     ...(permission === "progress_reports.view" ? PROGRESS_REPORT_PERMISSION_IDS.filter(id => id !== permission) : []),
     ...(permission === "progress_invoices.view" ? PROGRESS_INVOICE_PERMISSION_IDS.filter(id => id !== permission) : []),
-    ...(permission === "mawasim.view_requests" ? ["mawasim.approve_requests", "mawasim.delete_requests"] : []),
+    ...(permission === "mawasim.view_requests" ? [...MAWASIM_REQUEST_ACTION_PERMISSIONS] : []),
     ...(permission === "settings_home_banner.view" ? HOME_BANNER_PERMISSION_IDS.filter(id => id !== permission) : []),
     ...(permission === "beneficiary_evaluations.evaluations_log" ? BENEFICIARY_LOG_ACTIONS : report ? [report] : []),
     ...LINKED_PERMISSION_TARGETS.filter(target => linkedPermissionPrerequisites(target).includes(permission)),
