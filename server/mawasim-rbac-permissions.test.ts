@@ -5,7 +5,10 @@ import {
   canApproveMawasimRequests,
   canCreateMawasim,
   canDeleteMawasimRequests,
+  canIssueMawasimClosingOrder,
   canManageMawasim,
+  canRevokeMawasimApproval,
+  canScheduleMawasimExecution,
   canViewMawasim,
   canViewMawasimRequests,
   isMawasimPermission,
@@ -20,7 +23,7 @@ import {
 import { isStrictPermission } from "../client/src/hooks/usePermission";
 
 describe("Mawasim RBAC Permissions", () => {
-  it("defines dedicated permissions under mawasim module including create, settings, view_requests, approve_requests, and delete_requests", () => {
+  it("defines dedicated permissions under mawasim module including create, settings, view_requests, approve_requests, revoke_approval, schedule_execution, issue_closing_order, and delete_requests", () => {
     expect(MAWASIM_PERMISSION_IDS).toEqual([
       "mawasim.view",
       "mawasim.view_assigned",
@@ -28,6 +31,9 @@ describe("Mawasim RBAC Permissions", () => {
       "mawasim.manage",
       "mawasim.view_requests",
       "mawasim.approve_requests",
+      "mawasim.revoke_approval",
+      "mawasim.schedule_execution",
+      "mawasim.issue_closing_order",
       "mawasim.delete_requests",
     ]);
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "view")?.nameAr).toBe("عرض كافة المواسم");
@@ -36,6 +42,9 @@ describe("Mawasim RBAC Permissions", () => {
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "manage")?.nameAr).toBe("إعدادات الموسم");
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "view_requests")?.nameAr).toBe("عرض طلبات برنامج مواسم");
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "approve_requests")?.nameAr).toBe("اعتماد طلبات برنامج مواسم");
+    expect(MAWASIM_PERMISSIONS.find(p => p.action === "revoke_approval")?.nameAr).toBe("إلغاء الاعتماد");
+    expect(MAWASIM_PERMISSIONS.find(p => p.action === "schedule_execution")?.nameAr).toBe("جدولة التنفيذ");
+    expect(MAWASIM_PERMISSIONS.find(p => p.action === "issue_closing_order")?.nameAr).toBe("إصدار أمر الإغلاق");
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "delete_requests")?.nameAr).toBe("حذف طلبات برنامج مواسم");
     expect(isMawasimPermission("mawasim")).toBe(true);
     expect(isMawasimPermission("mawasim.view")).toBe(true);
@@ -44,6 +53,9 @@ describe("Mawasim RBAC Permissions", () => {
     expect(isMawasimPermission("mawasim.manage")).toBe(true);
     expect(isMawasimPermission("mawasim.view_requests")).toBe(true);
     expect(isMawasimPermission("mawasim.approve_requests")).toBe(true);
+    expect(isMawasimPermission("mawasim.revoke_approval")).toBe(true);
+    expect(isMawasimPermission("mawasim.schedule_execution")).toBe(true);
+    expect(isMawasimPermission("mawasim.issue_closing_order")).toBe(true);
     expect(isMawasimPermission("mawasim.delete_requests")).toBe(true);
     expect(isMawasimPermission("mosques.view")).toBe(false);
   });
@@ -55,6 +67,9 @@ describe("Mawasim RBAC Permissions", () => {
     expect(isStrictPermission("mawasim.manage")).toBe(true);
     expect(isStrictPermission("mawasim.view_requests")).toBe(true);
     expect(isStrictPermission("mawasim.approve_requests")).toBe(true);
+    expect(isStrictPermission("mawasim.revoke_approval")).toBe(true);
+    expect(isStrictPermission("mawasim.schedule_execution")).toBe(true);
+    expect(isStrictPermission("mawasim.issue_closing_order")).toBe(true);
     expect(isStrictPermission("mawasim.delete_requests")).toBe(true);
   });
 
@@ -63,9 +78,18 @@ describe("Mawasim RBAC Permissions", () => {
     expect(sectionPermissionPrerequisite("mawasim.manage")).toBeNull();
     expect(sectionPermissionPrerequisite("mawasim.view_requests")).toBeNull();
     expect(sectionPermissionPrerequisite("mawasim.approve_requests")).toBe("mawasim.view_requests");
+    expect(sectionPermissionPrerequisite("mawasim.revoke_approval")).toBe("mawasim.view_requests");
+    expect(sectionPermissionPrerequisite("mawasim.schedule_execution")).toBe("mawasim.view_requests");
+    expect(sectionPermissionPrerequisite("mawasim.issue_closing_order")).toBe("mawasim.view_requests");
     expect(sectionPermissionPrerequisite("mawasim.delete_requests")).toBe("mawasim.view_requests");
     expect(sectionPermissionDependents("mawasim.view_requests")).toEqual(
-      expect.arrayContaining(["mawasim.approve_requests", "mawasim.delete_requests"]),
+      expect.arrayContaining([
+        "mawasim.approve_requests",
+        "mawasim.revoke_approval",
+        "mawasim.schedule_execution",
+        "mawasim.issue_closing_order",
+        "mawasim.delete_requests",
+      ]),
     );
 
     // sectionPermissionSelection filters out dependent perms if prerequisite is missing
@@ -73,12 +97,33 @@ describe("Mawasim RBAC Permissions", () => {
     expect(sectionPermissionSelection(["mawasim.manage"])).not.toContain("mawasim.manage");
     expect(sectionPermissionSelection(["mawasim.view_requests"])).not.toContain("mawasim.view_requests");
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.approve_requests"])).not.toContain("mawasim.approve_requests");
+    expect(sectionPermissionSelection(["mawasim.view", "mawasim.revoke_approval"])).not.toContain("mawasim.revoke_approval");
+    expect(sectionPermissionSelection(["mawasim.view", "mawasim.schedule_execution"])).not.toContain("mawasim.schedule_execution");
+    expect(sectionPermissionSelection(["mawasim.view", "mawasim.issue_closing_order"])).not.toContain("mawasim.issue_closing_order");
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.delete_requests"])).not.toContain("mawasim.delete_requests");
     expect(sectionPermissionSelection(["mawasim.view_assigned", "mawasim.view_requests", "mawasim.delete_requests"])).toEqual(
       expect.arrayContaining(["mawasim.view_assigned", "mawasim.view_requests", "mawasim.delete_requests"]),
     );
-    expect(sectionPermissionSelection(["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests", "mawasim.delete_requests"])).toEqual(
-      expect.arrayContaining(["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests", "mawasim.delete_requests"])
+    expect(
+      sectionPermissionSelection([
+        "mawasim.view",
+        "mawasim.view_requests",
+        "mawasim.approve_requests",
+        "mawasim.revoke_approval",
+        "mawasim.schedule_execution",
+        "mawasim.issue_closing_order",
+        "mawasim.delete_requests",
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        "mawasim.view",
+        "mawasim.view_requests",
+        "mawasim.approve_requests",
+        "mawasim.revoke_approval",
+        "mawasim.schedule_execution",
+        "mawasim.issue_closing_order",
+        "mawasim.delete_requests",
+      ]),
     );
   });
 
@@ -175,17 +220,41 @@ describe("Mawasim RBAC Permissions", () => {
     expect(canManageMawasim(role, ["mawasim.view", "mawasim.manage"])).toBe(true);
     expect(canCreateMawasim(role, ["mawasim.view", "mawasim.manage"])).toBe(false);
 
-    // View + View Requests (عرض طلبات برنامج مواسم) - approve and delete must still be false!
+    // View + View Requests (عرض طلبات برنامج مواسم) - action perms must still be false!
     expect(canViewMawasimRequests(role, ["mawasim.view", "mawasim.view_requests"])).toBe(true);
     expect(canApproveMawasimRequests(role, ["mawasim.view", "mawasim.view_requests"])).toBe(false);
+    expect(canRevokeMawasimApproval(role, ["mawasim.view", "mawasim.view_requests"])).toBe(false);
+    expect(canScheduleMawasimExecution(role, ["mawasim.view", "mawasim.view_requests"])).toBe(false);
+    expect(canIssueMawasimClosingOrder(role, ["mawasim.view", "mawasim.view_requests"])).toBe(false);
     expect(canDeleteMawasimRequests(role, ["mawasim.view", "mawasim.view_requests"])).toBe(false);
 
+    // Each new permission is strictly independent
+    expect(canRevokeMawasimApproval(role, ["mawasim.view", "mawasim.view_requests", "mawasim.revoke_approval"])).toBe(true);
+    expect(canApproveMawasimRequests(role, ["mawasim.view", "mawasim.view_requests", "mawasim.revoke_approval"])).toBe(false);
+    expect(canScheduleMawasimExecution(role, ["mawasim.view", "mawasim.view_requests", "mawasim.schedule_execution"])).toBe(true);
+    expect(canIssueMawasimClosingOrder(role, ["mawasim.view", "mawasim.view_requests", "mawasim.schedule_execution"])).toBe(false);
+    expect(canIssueMawasimClosingOrder(role, ["mawasim.view", "mawasim.view_requests", "mawasim.issue_closing_order"])).toBe(true);
+    expect(canScheduleMawasimExecution(role, ["mawasim.view", "mawasim.view_requests", "mawasim.issue_closing_order"])).toBe(false);
+
     // All permissions
-    const allPerms = ["mawasim.view", "mawasim.create", "mawasim.manage", "mawasim.view_requests", "mawasim.approve_requests", "mawasim.delete_requests"];
+    const allPerms = [
+      "mawasim.view",
+      "mawasim.create",
+      "mawasim.manage",
+      "mawasim.view_requests",
+      "mawasim.approve_requests",
+      "mawasim.revoke_approval",
+      "mawasim.schedule_execution",
+      "mawasim.issue_closing_order",
+      "mawasim.delete_requests",
+    ];
     expect(canCreateMawasim(role, allPerms)).toBe(true);
     expect(canManageMawasim(role, allPerms)).toBe(true);
     expect(canViewMawasimRequests(role, allPerms)).toBe(true);
     expect(canApproveMawasimRequests(role, allPerms)).toBe(true);
+    expect(canRevokeMawasimApproval(role, allPerms)).toBe(true);
+    expect(canScheduleMawasimExecution(role, allPerms)).toBe(true);
+    expect(canIssueMawasimClosingOrder(role, allPerms)).toBe(true);
     expect(canDeleteMawasimRequests(role, allPerms)).toBe(true);
 
     // requests.create_seasonal_request grants /requests/seasonal access to any role without requiring mawasim.* or super_admin
