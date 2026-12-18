@@ -285,11 +285,30 @@ export default function MawasimStaff() {
   const hasManagePerm = usePermission("mawasim.manage");
   const hasViewRequestsPerm = usePermission("mawasim.view_requests");
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
+  const hasRevokeApprovalPerm = usePermission("mawasim.revoke_approval");
+  const hasScheduleExecutionPerm = usePermission("mawasim.schedule_execution");
+  const hasIssueClosingOrderPerm = usePermission("mawasim.issue_closing_order");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
-  const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
+  const canView =
+    hasViewPerm ||
+    hasViewAssignedPerm ||
+    hasCreatePerm ||
+    hasManagePerm ||
+    hasViewRequestsPerm ||
+    hasApproveRequestsPerm ||
+    hasRevokeApprovalPerm ||
+    hasScheduleExecutionPerm ||
+    hasIssueClosingOrderPerm ||
+    hasDeleteRequestsPerm;
   const canCreate = hasCreatePerm;
   const canManage = hasManagePerm;
-  const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
+  const canViewRequests =
+    hasViewRequestsPerm ||
+    hasApproveRequestsPerm ||
+    hasRevokeApprovalPerm ||
+    hasScheduleExecutionPerm ||
+    hasIssueClosingOrderPerm ||
+    hasDeleteRequestsPerm;
   const canApproveRequests = hasApproveRequestsPerm;
   useEffect(() => {
     const requestId = Number(new URLSearchParams(search).get("requestId"));
@@ -1218,12 +1237,15 @@ export function MawasimRequestDetailsPage() {
   const { user } = useAuth();
   const canView = usePermission("mawasim.view_requests");
   const canApprove = usePermission("mawasim.approve_requests");
+  const canRevokeApproval = usePermission("mawasim.revoke_approval");
+  const canScheduleExecution = usePermission("mawasim.schedule_execution");
+  const canIssueClosingOrder = usePermission("mawasim.issue_closing_order");
   const canManage = usePermission("mawasim.manage");
   const canDelete = usePermission("mawasim.delete_requests");
   const canCreateDisbursement = usePermission("disbursement_orders.create_direct");
   const canViewDisbursement = usePermission("disbursement_orders.view");
   const valid = Number.isSafeInteger(seasonId) && seasonId > 0 && Number.isSafeInteger(requestId) && requestId > 0;
-  const canViewDetails = canView || canApprove || canDelete;
+  const canViewDetails = canView || canApprove || canRevokeApproval || canScheduleExecution || canIssueClosingOrder || canDelete;
   const detailsInput = { seasonId, requestId, forDetails: true };
   const query = trpc.mawasim.workOrder.useQuery(detailsInput, { enabled: valid && canViewDetails });
   const utils = trpc.useUtils();
@@ -1263,7 +1285,9 @@ export function MawasimRequestDetailsPage() {
               </header>
               <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}`}
                 request={data.request} season={data.season} employees={data.employees}
-                canApprove={canApprove} canManage={canManage} canDelete={canDelete} canAdjustQuantities={user?.role === "projects_office"}
+                canApprove={canApprove} canRevokeApproval={canRevokeApproval}
+                canScheduleExecution={canScheduleExecution} canIssueClosingOrder={canIssueClosingOrder}
+                canManage={canManage} canDelete={canDelete} canAdjustQuantities={user?.role === "projects_office"}
                 canIssueDisbursement={canCreateDisbursement && canViewDisbursement}
                 onApproved={() => setReceipt({ id: requestId, mosqueName: data.request.mosqueName })}
                 onDeleted={() => navigate(backHref)} refresh={refresh} />
@@ -1714,6 +1738,9 @@ export function RequestDetails({
   season,
   employees = [],
   canApprove,
+  canRevokeApproval = false,
+  canScheduleExecution = false,
+  canIssueClosingOrder = false,
   canManage = false,
   canIssueDisbursement = false,
   canDelete = false,
@@ -1726,6 +1753,9 @@ export function RequestDetails({
   season: Season;
   employees?: CompanyEmployee[];
   canApprove: boolean;
+  canRevokeApproval?: boolean;
+  canScheduleExecution?: boolean;
+  canIssueClosingOrder?: boolean;
   canManage?: boolean;
   canIssueDisbursement?: boolean;
   canDelete?: boolean;
@@ -1744,7 +1774,7 @@ export function RequestDetails({
 
   const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
-  const showRevokeApproval = canApprove && canRevokeSeasonalApproval(request);
+  const showRevokeApproval = canRevokeApproval && canRevokeSeasonalApproval(request);
 
   const [editingApproved, setEditingApproved] = useState(false);
   const editableApprovedServices = canAdjustQuantities && !["completed", "rejected"].includes(request.status)
@@ -1837,6 +1867,7 @@ export function RequestDetails({
   const confirmApprovalAction = () => {
     if (!approvalConfirmation || isReviewPending) return;
     if (approvalConfirmation.action === "revoke") {
+      if (!canRevokeApproval) return;
       revokeApproval.mutate(key);
       return;
     }
@@ -2333,7 +2364,8 @@ export function RequestDetails({
         request={request}
         season={season}
         employees={employees}
-        canManageWorkflow={canApprove || canManage}
+        canScheduleExecution={canScheduleExecution}
+        canIssueClosingOrder={canIssueClosingOrder}
         canIssueDisbursement={canIssueDisbursement}
         refresh={refresh}
       />
