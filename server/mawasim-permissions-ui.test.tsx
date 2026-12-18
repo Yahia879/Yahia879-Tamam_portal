@@ -859,8 +859,42 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
         />,
       );
       expect(detailsWithExtraHtml).toContain("خدمات إضافية مرفقة (مصرف على الموسم)");
+      expect(detailsWithExtraHtml).not.toContain("إضافة خدمة إضافية");
       expect(detailsWithExtraHtml).not.toContain("إجمالي المصرف:");
       expect(detailsWithExtraHtml).not.toContain("ر.س");
+
+      const detailsWithApproveHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={(state.data["mawasim.staff"] as any).requests[0]}
+          season={base.season}
+          canApprove={true}
+          canRevokeApproval={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsWithApproveHtml).toContain("إضافة خدمة إضافية");
+
+      const submittedReviewHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...(state.data["mawasim.staff"] as any).requests[0], status: "submitted", approved: null }}
+          season={base.season}
+          canApprove={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(submittedReviewHtml).toContain("إضافة خدمات إضافية للطلب");
+      expect(submittedReviewHtml).toContain("إضافة خدمة إضافية");
+
+      const completedHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...(state.data["mawasim.staff"] as any).requests[0], status: "completed" }}
+          season={base.season}
+          canApprove={true}
+          canRevokeApproval={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(completedHtml).not.toContain("إضافة خدمة إضافية");
 
       const workOrderHtml = renderToStaticMarkup(
         <MawasimScheduleReportDocument
@@ -871,6 +905,77 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       );
       expect(workOrderHtml).toContain("خدمات إضافية مرفقة (مصرف للموسم)");
       expect(workOrderHtml).toContain("توفير صوتيات");
+    });
+
+    it("renders RequestDetails sections in logical top-to-bottom operational order", () => {
+      const base = sampleStaffData(true);
+      const sampleReq = {
+        id: 11,
+        seasonId: 10,
+        mosqueName: "جامع الفاروق",
+        status: "approved" as const,
+        createdAt: "2026-04-01T10:00:00Z",
+        scheduledFor: "2026-04-15",
+        assignedTo: 5,
+        assignee: "فريق التنفيذ",
+        reviewNote: "اعتماد أولي",
+        specialRequest: "تنسيق مع إمام المسجد",
+        governorate: "عسير",
+        mosqueCity: "أبها",
+        snapshot: {
+          city: "أبها",
+          district: "المنسك",
+          address: "الشارع العام",
+          worshippers: 250,
+          men: { lengthCm: 1200, widthCm: 800 },
+        },
+        contact: { name: "عبدالله القحطاني", phone: "0500000011", reason: "قرب رمضان" },
+        requested: { carpet: 20, water: 10 },
+        approved: { carpet: 20 },
+        hasPhotos: true,
+        extraServices: [
+          {
+            id: "ex-order",
+            category: "maintenance" as const,
+            title: "صيانة عاجلة",
+            quantity: 1,
+            unit: "خدمة",
+            costHalalas: 50_000,
+          },
+        ],
+      };
+      const orderedHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={sampleReq}
+          season={base.season}
+          canApprove={true}
+          canRevokeApproval={true}
+          canScheduleExecution={true}
+          canIssueClosingOrder={true}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+
+      const headerBarIndex = orderedHtml.indexOf("ملخص الطلب والإجراءات الرئيسية");
+      const infoIndex = orderedHtml.indexOf("بيانات الموقع والقياسات");
+      const servicesIndex = orderedHtml.indexOf("ملخص الخدمات والكميات");
+      const extrasIndex = orderedHtml.indexOf("خدمات إضافية مرفقة (مصرف على الموسم)");
+      const executionIndex = orderedHtml.indexOf("تفاصيل التنفيذ والإغلاق");
+      const attachmentsIndex = orderedHtml.indexOf("المرفقات والملاحظات وسجل الحالة");
+      const photosButtonIndex = orderedHtml.indexOf("عرض صور المصليات");
+      const notesIndex = orderedHtml.indexOf("<span>الملاحظات</span>");
+      const historyIndex = orderedHtml.indexOf("<span>سجل الحالة والاعتماد</span>");
+
+      expect(headerBarIndex).toBeGreaterThan(-1);
+      expect(infoIndex).toBeGreaterThan(headerBarIndex);
+      expect(servicesIndex).toBeGreaterThan(infoIndex);
+      expect(extrasIndex).toBeGreaterThan(servicesIndex);
+      expect(executionIndex).toBeGreaterThan(extrasIndex);
+      expect(attachmentsIndex).toBeGreaterThan(executionIndex);
+      expect(photosButtonIndex).toBeGreaterThan(attachmentsIndex);
+      expect(notesIndex).toBeGreaterThan(photosButtonIndex);
+      expect(historyIndex).toBeGreaterThan(notesIndex);
     });
   },
 );
