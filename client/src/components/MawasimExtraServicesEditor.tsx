@@ -120,6 +120,8 @@ export function MawasimExtraServicesEditor({
   showErrors = false,
   showApprovalToggle = true,
   disabled = false,
+  hideHeader = false,
+  addLabel = "إضافة خدمة إضافية",
   title = "إضافة خدمات إضافية",
   description = "أضف خدمات إضافية لهذا الطلب مع الكمية والوحدة والملاحظات.",
   onSaveOnly,
@@ -133,6 +135,8 @@ export function MawasimExtraServicesEditor({
   showErrors?: boolean;
   showApprovalToggle?: boolean;
   disabled?: boolean;
+  hideHeader?: boolean;
+  addLabel?: string;
   title?: string;
   description?: string;
   onSaveOnly?: () => void;
@@ -155,28 +159,30 @@ export function MawasimExtraServicesEditor({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
-          <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
-            <Wallet className="size-3.5" />
+      {!hideHeader && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
+              <Wallet className="size-3.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-foreground">{title}</p>
+              <p className="text-[11px] text-muted-foreground">{description}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-foreground">{title}</p>
-            <p className="text-[11px] text-muted-foreground">{description}</p>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || !canAddMore}
+            onClick={() => onChange([...drafts, createStaffExtraServiceDraft("other", showApprovalToggle)])}
+            className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
+          >
+            <Plus className="size-3.5" />
+            <span>{addLabel}</span>
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled || !canAddMore}
-          onClick={() => onChange([...drafts, createStaffExtraServiceDraft("other", showApprovalToggle)])}
-          className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
-        >
-          <Plus className="size-3.5" />
-          <span>إضافة خدمة إضافية</span>
-        </Button>
-      </div>
+      )}
 
       {showErrors && validation.limitError && (
         <p role="alert" className="text-xs font-medium text-destructive">
@@ -342,19 +348,34 @@ export function MawasimExtraServicesEditor({
             );
           })}
 
-          {onSaveOnly && (
-            <div className="flex justify-end pt-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={disabled || savePending}
-                onClick={onSaveOnly}
-                className="gap-1.5 rounded-xl border-amber-400 bg-background text-xs font-bold text-amber-900 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-200 cursor-pointer"
-              >
-                {savePending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                <span>{saveLabel}</span>
-              </Button>
+          {(hideHeader || onSaveOnly) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {hideHeader ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled || !canAddMore}
+                  onClick={() => onChange([...drafts, createStaffExtraServiceDraft("other", showApprovalToggle)])}
+                  className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
+                >
+                  <Plus className="size-3.5" />
+                  <span>{addLabel}</span>
+                </Button>
+              ) : <span />}
+              {onSaveOnly && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled || savePending}
+                  onClick={onSaveOnly}
+                  className="gap-1.5 rounded-xl border-amber-400 bg-background text-xs font-bold text-amber-900 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-200 cursor-pointer"
+                >
+                  {savePending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                  <span>{saveLabel}</span>
+                </Button>
+              )}
             </div>
           )}
         </div>
