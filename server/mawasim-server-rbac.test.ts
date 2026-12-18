@@ -115,9 +115,18 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       await expect(caller().review({ seasonId: 1, requestId: 1, approved: { water: 1 }, note: "" })).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(caller().deleteRequest({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-      // Approve without delete: deleteRequest must still be denied
+      // Approve without delete, revoke_approval, schedule_execution, or issue_closing_order: all must be denied
       state.selected = ["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests"];
       await expect(caller().deleteRequest({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().revokeApproval({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().schedule({ seasonId: 1, requestId: 1, scheduledFor: "2026-05-01" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().createWorkOrder({ seasonId: 1, requestId: 1, services: ["water"], scheduledFor: "2026-05-01", assignedTo: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().rescheduleExecution({ seasonId: 1, requestId: 1, scheduledFor: "2026-05-01" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().cancelWorkOrder({ seasonId: 1, requestId: 1, workOrderId: "wo_1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller().closeWorkOrder({
+        seasonId: 1, requestId: 1,
+        items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون", approvedQuantity: 1, actualQuantity: 1, defaultUnitPriceSar: 1, unitPriceSar: 1, actualAmountSar: 1 }],
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       // requests.create_seasonal_request allows staff (with empty requests) and searchMosques, but blocks review/photos/saveSeason
       state.selected = ["requests.view", "requests.create_seasonal_request"];
@@ -162,6 +171,25 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       await expect(
         caller().saveSeason({ hijriYear: 1448, title: "موسم", isOpen: false, settings: defaultSeasonalSettings() }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // Revoking each of the three new actions independently leaves the others intact
+      for (const revoked of ["mawasim.revoke_approval", "mawasim.schedule_execution", "mawasim.issue_closing_order"] as const) {
+        state.selected = ["*", ...ids];
+        state.direct = [{ permissionId: revoked, granted: false }];
+        const remaining = (await calculateUserPermissions(1)).filter(p => p.startsWith("mawasim"));
+        expect(remaining).not.toContain(revoked);
+        expect(remaining).toContain("mawasim.approve_requests");
+      }
+      state.selected = ["*", ...ids];
+      state.direct = [{ permissionId: "mawasim.revoke_approval", granted: false }];
+      await expect(caller().revokeApproval({ seasonId: 1, requestId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      state.direct = [{ permissionId: "mawasim.schedule_execution", granted: false }];
+      await expect(caller().createWorkOrder({ seasonId: 1, requestId: 1, services: ["water"], scheduledFor: "2026-05-01", assignedTo: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      state.direct = [{ permissionId: "mawasim.issue_closing_order", granted: false }];
+      await expect(caller().closeWorkOrder({
+        seasonId: 1, requestId: 1,
+        items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون", approvedQuantity: 1, actualQuantity: 1, defaultUnitPriceSar: 1, unitPriceSar: 1, actualAmountSar: 1 }],
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
   },
 );
