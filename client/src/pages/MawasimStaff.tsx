@@ -5,6 +5,12 @@ import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
+import {
+  createStaffExtraServiceDraft,
+  MawasimExtraServicesEditor,
+  validateStaffExtraServiceDrafts,
+  type StaffExtraServiceDraft,
+} from "@/components/MawasimExtraServicesEditor";
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +42,7 @@ import {
   getSeasonalGovernorate,
   getServiceApprovalStatus,
   isSeasonalCapacityExhausted,
+  mergeSeasonalExtraServices,
   normalizeSeasonalReviewStatus,
   seasonalCapacity,
   seasonalMosqueLimit,
@@ -1281,6 +1288,13 @@ export default function MawasimStaff() {
   );
 }
 
+function formatRequestDate(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : null;
+  return new Intl.DateTimeFormat("ar-SA", { year: "numeric", month: "short", day: "numeric" }).format(date);
+}
+
 export function MawasimRequestDetailsPage() {
   const params = useParams<{ seasonId: string; requestId: string }>();
   const seasonId = Number(params.seasonId);
@@ -1326,9 +1340,26 @@ export function MawasimRequestDetailsPage() {
           : data && (
             <>
               <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 sm:p-5">
-                <div>
-                  <h1 className="text-xl font-bold">{data.request.mosqueName} <bdi dir="ltr">#{data.request.id}</bdi></h1>
-                  <p className="mt-1 text-sm text-muted-foreground">{data.season.title} · {seasonalStatusLabels[data.request.status]}</p>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl font-bold">{data.request.mosqueName} <bdi dir="ltr">#{data.request.id}</bdi></h1>
+                    <Badge
+                      variant="outline"
+                      className={cn("gap-1.5 rounded-full text-xs font-semibold", STATUS_STYLES[reviewStatus(data.request.status)].badge)}
+                    >
+                      <span className={cn("size-1.5 rounded-full", STATUS_STYLES[reviewStatus(data.request.status)].dot)} />
+                      {seasonalStatusLabels[reviewStatus(data.request.status)]}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>{data.season.title}</span>
+                    {formatRequestDate(data.request.createdAt) && (
+                      <span>تاريخ الطلب: {formatRequestDate(data.request.createdAt)}</span>
+                    )}
+                    {data.request.scheduledFor && (
+                      <span>موعد التنفيذ: {data.request.scheduledFor}</span>
+                    )}
+                  </div>
                 </div>
                 {data.request.status !== "rejected" && data.request.workOrders?.some(order => order.status !== "cancelled") && (
                   <Button asChild variant="outline">
@@ -1336,7 +1367,7 @@ export function MawasimRequestDetailsPage() {
                   </Button>
                 )}
               </header>
-              <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}`}
+              <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}-${JSON.stringify(data.request.extraServices)}`}
                 request={data.request} season={data.season} employees={data.employees}
                 canApprove={canApprove} canRevokeApproval={canRevokeApproval}
                 canScheduleExecution={canScheduleExecution} canIssueClosingOrder={canIssueClosingOrder}
@@ -1822,8 +1853,15 @@ export function RequestDetails({
   const { men, women } = request.snapshot;
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [approvalConfirmation, setApprovalConfirmation] = useState<
-    { action: "approve"; quantities: SeasonalQuantities; extraIds: string[]; note: string } | { action: "revoke" } | null
+    | { action: "approve"; quantities: SeasonalQuantities; extraIds: string[]; newExtras: SeasonalExtraServiceItem[]; note: string }
+    | { action: "revoke" }
+    | null
   >(null);
+  const [draftExtras, setDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
+  const [showExtraErrors, setShowExtraErrors] = useState(false);
+  const [showPostApprovalExtraEditor, setShowPostApprovalExtraEditor] = useState(false);
+  const [revokeDraftExtras, setRevokeDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
+  const [showRevokeExtraErrors, setShowRevokeExtraErrors] = useState(false);
 
   const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
@@ -1857,6 +1895,8 @@ export function RequestDetails({
     onSuccess: (changes, input) => {
       setApprovalConfirmation(null);
       setEditingApproved(false);
+      setDraftExtras([]);
+      setShowExtraErrors(false);
       refresh(changes);
       if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
       else if (onApproved) onApproved();
@@ -1866,10 +1906,23 @@ export function RequestDetails({
     onError: (error: { message: string }) => toast.error(error.message),
   });
 
+  const addExtraServices = trpc.mawasim.addExtraServices?.useMutation?.({
+    onSuccess: changes => {
+      toast.success("تمت إضافة الخدمات الإضافية إلى الطلب بنجاح.");
+      setDraftExtras([]);
+      setShowExtraErrors(false);
+      setShowPostApprovalExtraEditor(false);
+      refresh(changes);
+    },
+    onError: (error: { message: string }) => toast.error(error.message),
+  }) ?? { mutate: () => undefined, isPending: false };
+
   const revokeApproval = trpc.mawasim.revokeApproval.useMutation({
     onSuccess: result => {
       toast.success("تم إلغاء الاعتماد وإعادة الطلب للمراجعة.");
       setApprovalConfirmation(null);
+      setRevokeDraftExtras([]);
+      setShowRevokeExtraErrors(false);
       refresh(result.changes);
     },
     onError: error => toast.error(error.message),
@@ -1884,7 +1937,7 @@ export function RequestDetails({
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
-  const isReviewPending = review.isPending || revokeApproval.isPending;
+  const isReviewPending = review.isPending || revokeApproval.isPending || addExtraServices.isPending;
 
   const showReviewSection =
     canApprove &&
@@ -1900,6 +1953,15 @@ export function RequestDetails({
     review.mutate({ ...key, approved: null, note });
   };
 
+  const extraValidation = useMemo(
+    () => validateStaffExtraServiceDrafts(draftExtras, request.extraServices?.length ?? 0),
+    [draftExtras, request.extraServices?.length],
+  );
+  const revokeExtraValidation = useMemo(
+    () => validateStaffExtraServiceDrafts(revokeDraftExtras, request.extraServices?.length ?? 0),
+    [revokeDraftExtras, request.extraServices?.length],
+  );
+
   const quantitiesToSave: SeasonalQuantities = {};
   const selectedStandard = reviewableServices.filter(service => selectedServices.includes(service));
   const extrasToSave = pendingSummary.pendingExtras.filter(extra => selectedExtraIds.includes(extra.id)).map(extra => extra.id);
@@ -1910,24 +1972,66 @@ export function RequestDetails({
       quantitiesToSave[service] = quantity;
     }
   }
-  const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || extrasToSave.length > 0);
+  const hasNewExtrasToSave = draftExtras.length > 0;
+  const hasApprovedDraftExtras = extraValidation.approvedIds.length > 0;
+  const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || extrasToSave.length > 0 || hasApprovedDraftExtras);
+
+  const handleSaveDraftExtrasOnly = () => {
+    if (!canApprove || isReviewPending || deleteRequest.isPending || draftExtras.length === 0) return;
+    if (!extraValidation.valid) {
+      setShowExtraErrors(true);
+      toast.error(extraValidation.limitError || "يرجى استكمال بيانات الخدمات الإضافية بشكل صحيح.");
+      return;
+    }
+    addExtraServices.mutate({
+      ...key,
+      extraServices: extraValidation.items,
+      approvedExtraServiceIds: extraValidation.approvedIds,
+      ...(note.trim() ? { note: note.trim() } : {}),
+    });
+  };
 
   const handleApproveSelected = () => {
     if (!canSaveQuantities || isReviewPending || deleteRequest.isPending) return;
-    setApprovalConfirmation({ action: "approve", quantities: quantitiesToSave, extraIds: extrasToSave, note });
+    if (hasNewExtrasToSave && !extraValidation.valid) {
+      setShowExtraErrors(true);
+      toast.error(extraValidation.limitError || "يرجى استكمال بيانات الخدمات الإضافية بشكل صحيح.");
+      return;
+    }
+    setApprovalConfirmation({
+      action: "approve",
+      quantities: quantitiesToSave,
+      extraIds: [...extrasToSave, ...extraValidation.approvedIds],
+      newExtras: extraValidation.items,
+      note,
+    });
   };
 
   const confirmApprovalAction = () => {
     if (!approvalConfirmation || isReviewPending) return;
     if (approvalConfirmation.action === "revoke") {
       if (!canRevokeApproval) return;
-      revokeApproval.mutate(key);
+      if (revokeDraftExtras.length > 0 && !revokeExtraValidation.valid) {
+        setShowRevokeExtraErrors(true);
+        toast.error(revokeExtraValidation.limitError || "يرجى استكمال بيانات الخدمات الإضافية بشكل صحيح.");
+        return;
+      }
+      revokeApproval.mutate({
+        ...key,
+        ...(revokeExtraValidation.items.length > 0
+          ? { extraServices: mergeSeasonalExtraServices(request.extraServices, revokeExtraValidation.items) }
+          : {}),
+      });
       return;
     }
+    const mergedExtras = approvalConfirmation.newExtras.length > 0
+      ? mergeSeasonalExtraServices(request.extraServices, approvalConfirmation.newExtras)
+      : undefined;
     review.mutate({
       ...key,
       approved: approvalConfirmation.quantities,
       approvedExtraServiceIds: approvalConfirmation.extraIds,
+      ...(mergedExtras ? { extraServices: mergedExtras } : {}),
       note: approvalConfirmation.note,
     });
   };
@@ -1953,214 +2057,212 @@ export function RequestDetails({
   const disbursedOrdersCount = (request.workOrders ?? []).filter(wo => wo.closure?.disbursementOrderId).length;
   const isRevocation = approvalConfirmation?.action === "revoke";
 
+  const hasNotes = Boolean(
+    request.contact.reason ||
+      request.specialRequest ||
+      request.reviewNote ||
+      request.execution?.notes,
+  );
+  const serviceApprovalEntries = [
+    ...activeServices.map(service => ({
+      key: service,
+      label: seasonalServices[service].label,
+      state: getServiceApprovalStatus(request, service),
+    })),
+    ...(request.extraServices ?? []).map(item => ({
+      key: `extra:${item.id}`,
+      label: item.title,
+      state: getExtraServiceApprovalStatus(request, item.id),
+    })),
+  ];
+
+  const effectiveStatus = reviewStatus(request.status);
+  const statusStyle = STATUS_STYLES[effectiveStatus];
+  const hasPrimaryActions = Boolean(
+    (canApprove && editableApprovedServices.length > 0) ||
+      showRevokeApproval ||
+      (request.scheduledFor && request.status !== "rejected") ||
+      canDelete,
+  );
+
   return (
-    <div className="mt-4 space-y-4 border-t border-border/60 pt-4">
-      {/* 3-Stage Workflow Tracker */}
-      {request.status !== "rejected" && (
-        <div className="grid gap-2 sm:grid-cols-3">
-          <div className={cn(
-            "rounded-xl border px-3 py-2 text-xs",
-            approvedSummary.hasApproved
-              ? "border-sky-200 bg-sky-50/60 dark:border-sky-900/50 dark:bg-sky-950/20"
-              : "border-border/60 bg-muted/20",
-          )}>
-            <div className="font-bold text-foreground">1. نقطة الاعتماد</div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {approvedSummary.hasApproved
-                ? pendingSummary.hasPending
-                  ? `اعتماد جزئي (${approvedSummary.approvedServices.length + approvedSummary.approvedExtras.length} معتمد · ${pendingSummary.pendingServices.length + pendingSummary.pendingExtras.length} مؤجل)`
-                  : "تم اعتماد جميع الخدمات (بدون إلزام تاريخ)"
-                : "بانتظار مراجعة واعتماد الخدمات"}
-            </div>
-            {canApprove && editableApprovedServices.length > 0 && (
-              <Button type="button" size="sm" variant="outline" className="mt-2"
-                onClick={() => {
-                  if (editingApproved) setSelectedServices(services => services.filter(service => !editableApprovedServices.includes(service)));
-                  setEditingApproved(!editingApproved);
-                }}
-              >
-                {editingApproved ? "إخفاء تعديل الكميات" : "تعديل الكميات المعتمدة"}
-              </Button>
-            )}
-            {showRevokeApproval && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isReviewPending || deleteRequest.isPending}
-                onClick={() => setApprovalConfirmation({ action: "revoke" })}
-                className="mt-2 gap-1.5 rounded-lg text-destructive hover:text-destructive"
-              >
-                <RotateCcw className="size-3.5" />
-                إلغاء الاعتماد
-              </Button>
-            )}
+    <div className="space-y-4">
+      {/* 1. Primary Action Bar & 3-Stage Workflow Tracker */}
+      <section aria-label="ملخص الطلب والإجراءات الرئيسية" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge variant="outline" className={cn("gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold", statusStyle.badge)}>
+              <span className={cn("size-1.5 rounded-full", statusStyle.dot)} />
+              {seasonalStatusLabels[effectiveStatus]}
+            </Badge>
+            <span className="font-semibold text-foreground tabular-nums">طلب #{request.id}</span>
+            <span className="text-muted-foreground">·</span>
+            <span className="text-muted-foreground">{activeServices.length} خدمة مطلوبة</span>
           </div>
-          <div className={cn(
-            "rounded-xl border px-3 py-2 text-xs",
-            activeOrdersCount > 0
-              ? "border-indigo-200 bg-indigo-50/60 dark:border-indigo-900/50 dark:bg-indigo-950/20"
-              : "border-border/60 bg-muted/20",
-          )}>
-            <div className="font-bold text-foreground">2. نقطة التكليف وأمر العمل</div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {activeOrdersCount > 0
-                ? `${activeOrdersCount} أمر عمل صادر ومجدول`
-                : approvedSummary.hasApproved
-                  ? "جاهز للجدولة وتفكيك أوامر العمل"
-                  : "تُفعّل بعد اعتماد خدمة واحدة على الأقل"}
-            </div>
-          </div>
-          <div className={cn(
-            "rounded-xl border px-3 py-2 text-xs",
-            closedOrdersCount > 0 || request.status === "completed"
-              ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20"
-              : "border-border/60 bg-muted/20",
-          )}>
-            <div className="font-bold text-foreground">3. نقطة الإغلاق وأمر الصرف</div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {closedOrdersCount > 0
-                ? `${closedOrdersCount} تقرير إغلاق · ${disbursedOrdersCount} أمر صرف`
-                : "رفع الكميات والتكاليف الفعلية ثم إصدار أمر الصرف"}
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Info Summary Cards */}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3.5 text-sm">
-          <div className="flex items-center gap-2 font-bold text-foreground">
-            <MapPin className="size-4 text-primary" />
-            <span>بيانات الموقع والقياسات</span>
-          </div>
-          <p className="text-muted-foreground">
-            {[requestGovernorate(request), requestCity(request), request.snapshot.district, request.snapshot.address].filter(Boolean).join(" · ")} · {request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ
-          </p>
-          {men && (
-            <>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 border border-border/50">
-                  <Ruler className="size-3.5 text-primary" />
-                  مصلى الرجال: {men.lengthCm / 100} × {men.widthCm / 100} م
-                </span>
-                {women && (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 border border-border/50">
-                    <Ruler className="size-3.5 text-primary" />
-                    مصلى النساء: {women.lengthCm / 100} × {women.widthCm / 100} م
-                  </span>
-                )}
-              </div>
-              {hasPhotos && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setShowPhotos(!showPhotos)}
-                    className="h-8 gap-1.5 rounded-lg text-xs cursor-pointer"
-                  >
-                    <ImageIcon className="size-3.5" />
-                    {showPhotos ? "إخفاء الصور" : "عرض صور المصليات"}
-                  </Button>
-                </div>
+          {hasPrimaryActions && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canApprove && editableApprovedServices.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (editingApproved) setSelectedServices(services => services.filter(service => !editableApprovedServices.includes(service)));
+                    setEditingApproved(!editingApproved);
+                  }}
+                  className="gap-1.5 rounded-xl cursor-pointer"
+                >
+                  {editingApproved ? "إخفاء تعديل الكميات" : "تعديل الكميات المعتمدة"}
+                </Button>
               )}
-            </>
+              {showRevokeApproval && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isReviewPending || deleteRequest.isPending}
+                  onClick={() => {
+                    setRevokeDraftExtras([]);
+                    setShowRevokeExtraErrors(false);
+                    setApprovalConfirmation({ action: "revoke" });
+                  }}
+                  className="gap-1.5 rounded-xl text-destructive hover:text-destructive cursor-pointer"
+                >
+                  <RotateCcw className="size-3.5" />
+                  إلغاء الاعتماد
+                </Button>
+              )}
+              {request.scheduledFor && request.status !== "rejected" && (
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 rounded-xl border-[#1a5f4a]/35 bg-background text-xs font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
+                >
+                  <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
+                    <Printer className="size-3.5" />
+                    <span>طباعة أمر العمل</span>
+                  </Link>
+                </Button>
+              )}
+              {canDelete && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isReviewPending || deleteRequest.isPending}
+                  onClick={() => setShowDeleteModal(true)}
+                  className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
+                >
+                  <Trash2 className="size-3.5" />
+                  حذف الطلب
+                </Button>
+              )}
+            </div>
           )}
         </div>
 
-        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3.5 text-sm">
-          <div className="flex items-center gap-2 font-bold text-foreground">
+        {/* 3-Stage Workflow Tracker */}
+        {request.status !== "rejected" && (
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className={cn(
+              "rounded-2xl border px-3.5 py-2.5 text-xs",
+              approvedSummary.hasApproved
+                ? "border-sky-200 bg-sky-50/60 dark:border-sky-900/50 dark:bg-sky-950/20"
+                : "border-border/60 bg-card",
+            )}>
+              <div className="font-bold text-foreground">1. نقطة الاعتماد</div>
+              <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                {approvedSummary.hasApproved
+                  ? pendingSummary.hasPending
+                    ? `اعتماد جزئي (${approvedSummary.approvedServices.length + approvedSummary.approvedExtras.length} معتمد · ${pendingSummary.pendingServices.length + pendingSummary.pendingExtras.length} مؤجل)`
+                    : "تم اعتماد جميع الخدمات (بدون إلزام تاريخ)"
+                  : "بانتظار مراجعة واعتماد الخدمات"}
+              </div>
+            </div>
+            <div className={cn(
+              "rounded-2xl border px-3.5 py-2.5 text-xs",
+              activeOrdersCount > 0
+                ? "border-indigo-200 bg-indigo-50/60 dark:border-indigo-900/50 dark:bg-indigo-950/20"
+                : "border-border/60 bg-card",
+            )}>
+              <div className="font-bold text-foreground">2. نقطة التكليف وأمر العمل</div>
+              <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                {activeOrdersCount > 0
+                  ? `${activeOrdersCount} أمر عمل صادر ومجدول`
+                  : approvedSummary.hasApproved
+                    ? "جاهز للجدولة وتفكيك أوامر العمل"
+                    : "تُفعّل بعد اعتماد خدمة واحدة على الأقل"}
+              </div>
+            </div>
+            <div className={cn(
+              "rounded-2xl border px-3.5 py-2.5 text-xs",
+              closedOrdersCount > 0 || request.status === "completed"
+                ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+                : "border-border/60 bg-card",
+            )}>
+              <div className="font-bold text-foreground">3. نقطة الإغلاق وأمر الصرف</div>
+              <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                {closedOrdersCount > 0
+                  ? `${closedOrdersCount} تقرير إغلاق · ${disbursedOrdersCount} أمر صرف`
+                  : "رفع الكميات والتكاليف الفعلية ثم إصدار أمر الصرف"}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Mosque and Requester Core Information */}
+      <section aria-label="بيانات المسجد ومقدم الطلب" className="grid gap-3 md:grid-cols-2">
+        <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-sm shadow-2xs">
+          <div className="flex items-center gap-2 border-b border-border/50 pb-2 font-bold text-foreground">
+            <MapPin className="size-4 text-primary" />
+            <span>بيانات الموقع والقياسات</span>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {[requestGovernorate(request), requestCity(request), request.snapshot.district, request.snapshot.address].filter(Boolean).join(" · ")} · {request.snapshot.worshippers.toLocaleString("ar-SA")} مصلٍ
+          </p>
+          {men && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/30 px-2.5 py-1">
+                <Ruler className="size-3.5 text-primary" />
+                مصلى الرجال: {men.lengthCm / 100} × {men.widthCm / 100} م
+              </span>
+              {women && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/30 px-2.5 py-1">
+                  <Ruler className="size-3.5 text-primary" />
+                  مصلى النساء: {women.lengthCm / 100} × {women.widthCm / 100} م
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-sm shadow-2xs">
+          <div className="flex items-center gap-2 border-b border-border/50 pb-2 font-bold text-foreground">
             <User className="size-4 text-primary" />
             <span>بيانات مقدم الطلب والمتابعة</span>
           </div>
-          <p className="text-foreground font-medium">{request.contact.name}</p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <p className="font-medium text-foreground">{request.contact.name}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
             {request.contact.phone && (
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1.5">
                 <Phone className="size-3.5" />
                 {request.contact.phone}
               </span>
             )}
             {request.contact.email && <span>{request.contact.email}</span>}
           </div>
-          {request.contact.reason && (
-            <p className="text-xs text-muted-foreground">
-              <strong className="text-foreground">ملاحظة التسجيل:</strong> {request.contact.reason}
-            </p>
-          )}
-          {request.specialRequest && (
-            <p className="rounded-lg border border-amber-200/70 bg-amber-50/50 p-2 text-xs text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
-              <strong>طلب خاص:</strong> {request.specialRequest}
-            </p>
-          )}
-          {request.reviewNote && (
-            <p className="text-xs text-muted-foreground">
-              <strong className="text-foreground">ملاحظة المراجعة:</strong> {request.reviewNote}
-            </p>
-          )}
-          {request.scheduledFor && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-2.5 py-2 text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/30 dark:text-indigo-200">
-              <span>
-                <strong>موعد التنفيذ المجدول:</strong> {request.scheduledFor}
-                {request.assignee ? ` · المكلّف: ${request.assignee}` : ""}
-              </span>
-              <Button
-                asChild
-                size="sm"
-                variant="outline"
-                className="h-7 gap-1.5 rounded-lg border-[#1a5f4a]/35 bg-background px-2.5 text-[11px] font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
-              >
-                <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
-                  <FileText className="size-3.5" />
-                  <span>أمر العمل</span>
-                </Link>
-              </Button>
-            </div>
-          )}
-          {request.execution && (request.execution.men || request.execution.notes) && (
-            <p className="text-xs text-emerald-700 dark:text-emerald-300">
-              {request.execution.men
-                ? `قياسات التنفيذ الفعلية: الرجال ${request.execution.men.lengthCm / 100} × ${request.execution.men.widthCm / 100} م`
-                : "تم تسجيل بيانات التنفيذ الفعلي"}
-              {request.execution.women &&
-                ` · النساء ${request.execution.women.lengthCm / 100} × ${request.execution.women.widthCm / 100} م`}
-              {request.execution.notes && ` · ${request.execution.notes}`}
-            </p>
-          )}
         </div>
-      </div>
+      </section>
 
-      {/* Photos Viewer */}
-      {hasPhotos && showPhotos && photos.isLoading && (
-        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          جارٍ تحميل الصور…
-        </p>
-      )}
-      {hasPhotos && showPhotos && photos.error && (
-        <p role="alert" className="text-xs text-destructive">{photos.error.message}</p>
-      )}
-      {hasPhotos && showPhotos && photos.data && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {photos.data.menPhoto && (
-            <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
-              <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى الرجال</p>
-              <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.menPhoto} alt="مصلى الرجال" />
-            </div>
-          )}
-          {photos.data.womenPhoto && (
-            <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
-              <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى النساء</p>
-              <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.womenPhoto} alt="مصلى النساء" />
-            </div>
-          )}
-        </div>
-      )}
+      {/* 3. Requested Items, Approved Quantities, Additional Services & Review */}
+      <section aria-label="الخدمات والكميات والخدمات الإضافية" className="space-y-4">
 
       {/* Services Quantities Summary */}
       {activeServices.length > 0 && (
-        <div className="rounded-xl border border-border/60 bg-background p-3.5">
-          <h4 className="mb-2.5 text-xs font-bold text-foreground">ملخص الخدمات والكميات</h4>
+        <div className="rounded-2xl border bg-card p-4 shadow-2xs">
+          <h4 className="mb-3 border-b border-border/50 pb-2 text-xs font-bold text-foreground">ملخص الخدمات والكميات</h4>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {activeServices.map(service => {
               const meta = seasonalServices[service];
@@ -2219,27 +2321,85 @@ export function RequestDetails({
       )}
 
       {/* Extra Services & Season Expense Summary */}
-      {request.extraServices && request.extraServices.length > 0 && (
+      {((request.extraServices && request.extraServices.length > 0) ||
+        (canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status))) && (
         <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
               <Wallet className="size-3.5 text-amber-600 dark:text-amber-400" />
               <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
             </h4>
+            {canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (!showPostApprovalExtraEditor) {
+                    if (draftExtras.length === 0) {
+                      setDraftExtras([createStaffExtraServiceDraft("other", true)]);
+                    }
+                    setShowExtraErrors(false);
+                    setShowPostApprovalExtraEditor(true);
+                  } else {
+                    setShowPostApprovalExtraEditor(false);
+                  }
+                }}
+                className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
+              >
+                <Plus className="size-3.5" />
+                <span>{showPostApprovalExtraEditor ? "إخفاء نموذج الإضافة" : "إضافة خدمة إضافية"}</span>
+              </Button>
+            )}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {request.extraServices.map(item => (
-              <div key={item.id} className="rounded-lg border border-amber-200/70 bg-background p-2.5 text-xs dark:border-amber-900/50">
-                <p className="font-bold text-foreground">{item.title}</p>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
-                  <span>
-                    الكمية: <strong className="text-foreground tabular-nums">{item.quantity} {item.unit}</strong>
-                  </span>
+          {request.extraServices && request.extraServices.length > 0 && (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {request.extraServices.map(item => (
+                <div key={item.id} className="rounded-lg border border-amber-200/70 bg-background p-2.5 text-xs dark:border-amber-900/50">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <p className="font-bold text-foreground">{item.title}</p>
+                    {request.status !== "submitted" && request.status !== "rejected" && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "rounded-full text-[10px]",
+                          getExtraServiceApprovalStatus(request, item.id) === "approved"
+                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                            : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+                        )}
+                      >
+                        {getExtraServiceApprovalStatus(request, item.id) === "approved" ? "معتمد" : "مؤجل"}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                    <span>
+                      الكمية: <strong className="text-foreground tabular-nums">{item.quantity} {item.unit}</strong>
+                    </span>
+                  </div>
+                  {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
                 </div>
-                {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+          {canApprove && !showReviewSection && showPostApprovalExtraEditor && !["completed", "rejected"].includes(request.status) && (
+            <div className="mt-3">
+              <MawasimExtraServicesEditor
+                hideHeader
+                addLabel="إضافة خدمة أخرى"
+                drafts={draftExtras}
+                onChange={next => {
+                  setDraftExtras(next);
+                  if (next.length === 0) setShowPostApprovalExtraEditor(false);
+                }}
+                existingCount={request.extraServices?.length ?? 0}
+                showErrors={showExtraErrors}
+                disabled={isReviewPending || deleteRequest.isPending}
+                onSaveOnly={handleSaveDraftExtrasOnly}
+                savePending={addExtraServices.isPending}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2356,6 +2516,18 @@ export function RequestDetails({
             </div>
           )}
 
+          <MawasimExtraServicesEditor
+            drafts={draftExtras}
+            onChange={setDraftExtras}
+            existingCount={request.extraServices?.length ?? 0}
+            showErrors={showExtraErrors}
+            disabled={isReviewPending || deleteRequest.isPending}
+            title={editingApproved ? "إضافة خدمات إضافية أثناء اعتماد الكميات" : "إضافة خدمات إضافية للطلب"}
+            description="يمكنك إرفاق خدمات إضافية مع المراجعة أو حفظها مباشرة دون التأثير على الكميات الحالية."
+            onSaveOnly={handleSaveDraftExtrasOnly}
+            savePending={addExtraServices.isPending}
+          />
+
           <MawasimField label="ملاحظة الاعتماد أو سبب الاعتذار">
             <Textarea
               ref={noteInputRef}
@@ -2396,47 +2568,178 @@ export function RequestDetails({
                 الاعتذار عن الطلب
               </Button>
             )}
-            {canDelete && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isReviewPending || deleteRequest.isPending}
-                onClick={() => setShowDeleteModal(true)}
-                className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
-              >
-                <Trash2 className="size-4" />
-                حذف الطلب
-              </Button>
-            )}
           </div>
         </section>
       )}
+      </section>
 
-      {/* Stage 2, 3, 4: Work Orders (Scheduling/Splitting), Closure Reports, Disbursement Orders */}
-      <MawasimWorkOrdersSection
-        request={request}
-        season={season}
-        employees={employees}
-        canScheduleExecution={canScheduleExecution}
-        canIssueClosingOrder={canIssueClosingOrder}
-        canIssueDisbursement={canIssueDisbursement}
-        refresh={refresh}
-      />
+      {/* 4. Execution and Closing Details */}
+      <section aria-label="تفاصيل التنفيذ والإغلاق" className="space-y-3">
+        {(request.scheduledFor || (request.execution && (request.execution.men || request.execution.notes))) && (
+          <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-sm shadow-2xs">
+            <div className="flex items-center gap-2 border-b border-border/50 pb-2 font-bold text-foreground">
+              <Wrench className="size-4 text-primary" />
+              <span>تفاصيل التنفيذ والجدولة</span>
+            </div>
+            {request.scheduledFor && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/30 dark:text-indigo-200">
+                <span>
+                  <strong>موعد التنفيذ المجدول:</strong> {request.scheduledFor}
+                  {request.assignee ? ` · المكلّف: ${request.assignee}` : ""}
+                </span>
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1.5 rounded-lg border-[#1a5f4a]/35 bg-background px-2.5 text-[11px] font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
+                >
+                  <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
+                    <FileText className="size-3.5" />
+                    <span>أمر العمل</span>
+                  </Link>
+                </Button>
+              </div>
+            )}
+            {request.execution && (request.execution.men || request.execution.notes) && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                {request.execution.men
+                  ? `قياسات التنفيذ الفعلية: الرجال ${request.execution.men.lengthCm / 100} × ${request.execution.men.widthCm / 100} م`
+                  : "تم تسجيل بيانات التنفيذ الفعلي"}
+                {request.execution.women &&
+                  ` · النساء ${request.execution.women.lengthCm / 100} × ${request.execution.women.widthCm / 100} م`}
+                {request.execution.notes && ` · ${request.execution.notes}`}
+              </p>
+            )}
+          </div>
+        )}
 
-      {!showReviewSection && canDelete && (
-        <div className="flex justify-end border-t border-border/50 pt-3">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isReviewPending || deleteRequest.isPending}
-            onClick={() => setShowDeleteModal(true)}
-            className="gap-1.5 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 cursor-pointer"
-          >
-            <Trash2 className="size-4" />
-            حذف الطلب
-          </Button>
+        {/* Stage 2, 3, 4: Work Orders (Scheduling/Splitting), Closure Reports, Disbursement Orders */}
+        <MawasimWorkOrdersSection
+          request={request}
+          season={season}
+          employees={employees}
+          canScheduleExecution={canScheduleExecution}
+          canIssueClosingOrder={canIssueClosingOrder}
+          canIssueDisbursement={canIssueDisbursement}
+          refresh={refresh}
+        />
+      </section>
+
+      {/* 5. Attachments, Notes & Status/Approval History */}
+      <section aria-label="المرفقات والملاحظات وسجل الحالة" className="space-y-3">
+        {/* Attachments & Prayer Hall Photos */}
+        {hasPhotos && (
+          <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                <ImageIcon className="size-4 text-primary" />
+                <span>المرفقات وصور المصليات</span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowPhotos(!showPhotos)}
+                className="h-8 gap-1.5 rounded-xl text-xs cursor-pointer"
+              >
+                <ImageIcon className="size-3.5" />
+                {showPhotos ? "إخفاء الصور" : "عرض صور المصليات"}
+              </Button>
+            </div>
+            {showPhotos && photos.isLoading && (
+              <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                جارٍ تحميل الصور…
+              </p>
+            )}
+            {showPhotos && photos.error && (
+              <p role="alert" className="text-xs text-destructive">{photos.error.message}</p>
+            )}
+            {showPhotos && photos.data && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {photos.data.menPhoto && (
+                  <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
+                    <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى الرجال</p>
+                    <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.menPhoto} alt="مصلى الرجال" />
+                  </div>
+                )}
+                {photos.data.womenPhoto && (
+                  <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
+                    <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى النساء</p>
+                    <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.womenPhoto} alt="مصلى النساء" />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Notes & Status History */}
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-xs shadow-2xs">
+            <div className="flex items-center gap-2 border-b border-border/50 pb-2 text-sm font-bold text-foreground">
+              <FileText className="size-4 text-primary" />
+              <span>الملاحظات</span>
+            </div>
+            {hasNotes ? (
+              <div className="space-y-2">
+                {request.contact.reason && (
+                  <p className="text-muted-foreground">
+                    <strong className="text-foreground">ملاحظة التسجيل:</strong> {request.contact.reason}
+                  </p>
+                )}
+                {request.specialRequest && (
+                  <p className="rounded-xl border border-amber-200/70 bg-amber-50/50 p-2.5 text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
+                    <strong>طلب خاص:</strong> {request.specialRequest}
+                  </p>
+                )}
+                {request.reviewNote && (
+                  <p className="text-muted-foreground">
+                    <strong className="text-foreground">ملاحظة المراجعة:</strong> {request.reviewNote}
+                  </p>
+                )}
+                {request.execution?.notes && (
+                  <p className="text-emerald-700 dark:text-emerald-300">
+                    <strong>ملاحظات التنفيذ:</strong> {request.execution.notes}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-muted-foreground">لا توجد ملاحظات مسجلة.</p>
+            )}
+          </div>
+
+          <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-xs shadow-2xs">
+            <div className="flex items-center gap-2 border-b border-border/50 pb-2 text-sm font-bold text-foreground">
+              <Clock className="size-4 text-primary" />
+              <span>سجل الحالة والاعتماد</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              <span>تاريخ تقديم الطلب: <strong className="text-foreground">{formatRequestDate(request.createdAt)}</strong></span>
+              <span>·</span>
+              <span>الحالة الحالية: <strong className="text-foreground">{seasonalStatusLabels[effectiveStatus]}</strong></span>
+            </div>
+            {serviceApprovalEntries.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {serviceApprovalEntries.map(entry => (
+                  <Badge
+                    key={entry.key}
+                    variant="outline"
+                    className={cn(
+                      "rounded-full text-[10px]",
+                      entry.state === "approved"
+                        ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                        : "border-border/70 bg-muted/30 text-muted-foreground",
+                    )}
+                  >
+                    {entry.label}: {entry.state === "approved" ? "معتمد" : "مؤجل"}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </section>
 
       <AlertDialog open={approvalConfirmation !== null} onOpenChange={open => {
         if (!open && !isReviewPending) setApprovalConfirmation(null);
@@ -2464,7 +2767,27 @@ export function RequestDetails({
                   <span className="font-semibold">{extra.quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} {extra.unit}</span>
                 </li>
               ))}
+              {approvalConfirmation.newExtras
+                .filter(extra => approvalConfirmation.extraIds.includes(extra.id))
+                .map(extra => (
+                  <li key={extra.id} className="flex flex-wrap justify-between gap-x-3">
+                    <span>+ {extra.title}</span>
+                    <span className="font-semibold">{extra.quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} {extra.unit}</span>
+                  </li>
+                ))}
             </ul>
+          )}
+          {isRevocation && (
+            <MawasimExtraServicesEditor
+              drafts={revokeDraftExtras}
+              onChange={setRevokeDraftExtras}
+              existingCount={request.extraServices?.length ?? 0}
+              showErrors={showRevokeExtraErrors}
+              showApprovalToggle={false}
+              disabled={isReviewPending}
+              title="إضافة خدمات إضافية عند إلغاء الاعتماد (اختياري)"
+              description="تُحفظ هذه الخدمات مع الطلب وتظهر في حالة قيد المراجعة فور إلغاء الاعتماد."
+            />
           )}
           {(isRevocation ? revokeApproval.error : review.error) && (
             <p role="alert" className="text-sm text-destructive">{(isRevocation ? revokeApproval.error : review.error)?.message}</p>
