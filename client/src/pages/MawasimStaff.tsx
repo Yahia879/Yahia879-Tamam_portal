@@ -325,12 +325,22 @@ export default function MawasimStaff() {
   const [page, setPage, resetPage] = usePersistedPage("mawasim_requests_page");
   const [isExporting, setIsExporting] = useState(false);
 
+  const trimmedSearch = searchQuery.trim();
   useEffect(() => {
+    if (!trimmedSearch) {
+      if (debouncedSearch !== "") {
+        setDebouncedSearch("");
+        resetPage();
+      }
+      return;
+    }
+    if (trimmedSearch === debouncedSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
+      setDebouncedSearch(trimmedSearch);
+      resetPage();
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [trimmedSearch, debouncedSearch, resetPage]);
 
   const isFirstFilterMount = useRef(true);
   useEffect(() => {
@@ -339,7 +349,7 @@ export default function MawasimStaff() {
       return;
     }
     resetPage();
-  }, [seasonId, debouncedSearch, statusFilter, governorateFilter, cityFilter, sortBy, resetPage]);
+  }, [seasonId, statusFilter, governorateFilter, cityFilter, sortBy, resetPage]);
 
   const utils = trpc.useUtils();
   const dashboard = trpc.mawasim.staff.useQuery(
@@ -353,7 +363,10 @@ export default function MawasimStaff() {
       page,
       limit: PAGE_SIZE,
     },
-    { enabled: canView },
+    {
+      enabled: canView,
+      placeholderData: previousData => previousData,
+    },
   );
   const data = dashboard.data;
   const season = data?.season;
@@ -446,21 +459,31 @@ export default function MawasimStaff() {
     ? seasonalServiceIds.filter(service => season.settings.services[service].enabled).length
     : 0;
 
+  const clearAllFilters = () => {
+    setStatusFilter("all");
+    setGovernorateFilter("all");
+    setCityFilter("all");
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setSortBy("newest");
+    resetPage();
+  };
+
   async function handleExportExcel() {
     if (isExporting || totalFilteredItems === 0) return;
     setIsExporting(true);
     try {
       let rowsToExport = filteredRequests;
-      if (hasBackendPagination && totalFilteredItems > filteredRequests.length) {
+      if (hasBackendPagination && (totalFilteredItems > filteredRequests.length || trimmedSearch !== debouncedSearch)) {
         const fetched = await utils.mawasim.exportRequests.fetch({
           seasonId: season?.id,
-          search: debouncedSearch || undefined,
+          search: trimmedSearch || undefined,
           status: statusFilter,
           governorate: effectiveGovernorate !== "all" ? effectiveGovernorate : undefined,
           city: effectiveCity !== "all" ? effectiveCity : undefined,
           sortBy,
         });
-        if (Array.isArray(fetched) && fetched.length > 0) {
+        if (Array.isArray(fetched)) {
           rowsToExport = fetched;
         }
       }
@@ -1010,9 +1033,29 @@ export default function MawasimStaff() {
                     <Input
                       value={searchQuery}
                       onChange={event => setSearchQuery(event.target.value)}
-                      placeholder="ابحث باسم المسجد أو المحافظة أو المدينة..."
-                      className="h-9 rounded-xl bg-background pr-9 text-xs sm:text-sm"
+                      placeholder="ابحث برقم الطلب، المسجد، مقدم الطلب، الجوال، المدينة..."
+                      aria-label="بحث في طلبات الموسم"
+                      className="h-9 rounded-xl bg-background pr-9 pl-9 text-xs sm:text-sm"
                     />
+                    {dashboard.isFetching && (trimmedSearch !== "" || debouncedSearch !== "") ? (
+                      <Loader2
+                        aria-label="جارٍ البحث"
+                        className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 animate-spin text-muted-foreground"
+                      />
+                    ) : searchQuery.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setDebouncedSearch("");
+                          resetPage();
+                        }}
+                        aria-label="مسح البحث"
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
                   </div>
 
                   <div className="lg:col-span-3">
@@ -1078,13 +1121,7 @@ export default function MawasimStaff() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => {
-                          setStatusFilter("all");
-                          setGovernorateFilter("all");
-                          setCityFilter("all");
-                          setSearchQuery("");
-                          setSortBy("newest");
-                        }}
+                        onClick={clearAllFilters}
                         className="h-9 w-full gap-1 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         <X className="size-3.5" />
@@ -1102,13 +1139,29 @@ export default function MawasimStaff() {
                       <Inbox className="size-6" />
                     </div>
                     <p className="text-sm font-semibold text-foreground">
-                      {requestStats.total === 0 ? "لا توجد طلبات في هذا الموسم بعد" : "لا توجد طلبات تطابق الفلتر المحدد"}
+                      {requestStats.total === 0
+                        ? "لا توجد طلبات في هذا الموسم بعد"
+                        : trimmedSearch
+                          ? "لا توجد طلبات مطابقة لعبارة البحث المحددة"
+                          : "لا توجد طلبات تطابق الفلتر المحدد"}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {requestStats.total === 0
                         ? "يمكنك تسجيل طلب موسمي جديد من صفحة إدارة الطلبات عبر زر «طلب موسمي»."
-                        : "اختر حالة أخرى أو اضغط على «الكل» لعرض جميع طلبات الموسم."}
+                        : "جرّب تغيير كلمات البحث أو اختيار حالة أخرى لعرض الطلبات."}
                     </p>
+                    {requestStats.total > 0 && hasActiveFilters && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={clearAllFilters}
+                        className="mt-4 gap-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                        <span>مسح البحث والتصفية</span>
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               ) : (
