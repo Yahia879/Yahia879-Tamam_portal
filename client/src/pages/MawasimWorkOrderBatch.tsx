@@ -15,8 +15,11 @@ export default function MawasimWorkOrderBatch() {
   const valid = Number.isSafeInteger(seasonId) && seasonId > 0 && Number.isSafeInteger(requestId) && requestId > 0;
   const canView = usePermission("mawasim.view_requests");
   const canApprove = usePermission("mawasim.approve_requests");
+  const canRevoke = usePermission("mawasim.revoke_approval");
+  const canSchedule = usePermission("mawasim.schedule_execution");
+  const canClose = usePermission("mawasim.issue_closing_order");
   const canDelete = usePermission("mawasim.delete_requests");
-  const canPrint = canView || canApprove || canDelete;
+  const canPrint = canView || canApprove || canRevoke || canSchedule || canClose || canDelete;
   const [excluded, setExcluded] = useState<string[]>([]);
   const query = trpc.mawasim.workOrder.useQuery({ seasonId, requestId }, { enabled: valid && canPrint });
   const request = query.data?.request;
