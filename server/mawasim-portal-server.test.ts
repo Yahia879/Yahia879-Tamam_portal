@@ -620,6 +620,45 @@ describe("Mawasim requester portal & submit server enforcement", () => {
         sortBy: "newest",
       }).map(r => r.id),
     ).toEqual([1]);
+
+    const richRows = [
+      {
+        id: 12,
+        mosqueName: "جامع الأنصار بالمصلّى",
+        governorate: "منطقة المدينة المنورة",
+        mosqueCity: "المدينة المنورة",
+        status: "submitted",
+        snapshot: { city: "المدينة المنورة", district: "العوالي", address: "طريق الملك فهد" },
+        applicantName: "أحمد بن علي الشهري",
+        applicantPhone: "0501234567",
+        applicantNationalId: "1023456789",
+        contact: { name: "خالد الحربي", phone: "0559876543", email: "ansar@mosque.sa" },
+        assignee: "سعيد القحطاني",
+        workOrders: [{ orderNumber: "WO-12-01" }],
+      },
+      {
+        id: 24,
+        mosqueName: "مسجد النور",
+        governorate: "منطقة عسير",
+        mosqueCity: "أبها",
+        status: "approved",
+        snapshot: { city: "أبها", district: "المَنسك", address: "حي النزهة" },
+        applicantName: "فهد العتيبي",
+        applicantPhone: "0561112233",
+        workOrders: [{ orderNumber: "WO-24-01" }],
+      },
+    ];
+    const baseOpts = { statusFilter: "all" as const, governorateFilter: "all", cityFilter: "all", sortBy: "newest" as const };
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "  الانصار   بالمصلي  " }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "المدينه المنوره" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "احمد  العوالي" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "٠٥٠١٢٣٤٥٦٧" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "#١٢" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "wo-24-01" }).map(r => r.id)).toEqual([24]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "فهد ابها" }).map(r => r.id)).toEqual([24]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "1023456789" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "القحطاني" }).map(r => r.id)).toEqual([12]);
+    expect(filterAndSortSeasonalRequests(richRows, { ...baseOpts, searchQuery: "كلمة غير موجودة" })).toEqual([]);
   });
 
   it("returns company employees in mawasim.staff and saves/validates season managerId", async () => {
