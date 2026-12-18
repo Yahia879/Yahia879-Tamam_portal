@@ -12,7 +12,7 @@ import {
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
-  MAWASIM_PERMISSION_IDS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
+  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
@@ -84,16 +84,28 @@ async function userCanManage(user: NonNullable<TrpcContext["user"]>): Promise<bo
 }
 
 async function userCanViewRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
-  const [viewReqs, approveReqs, deleteReqs] = await Promise.all([
-    checkPermission(user.id, "mawasim.view_requests").catch(() => false),
-    checkPermission(user.id, "mawasim.approve_requests").catch(() => false),
-    checkPermission(user.id, "mawasim.delete_requests").catch(() => false),
-  ]);
-  return viewReqs || approveReqs || deleteReqs;
+  const checks = await Promise.all(
+    ["mawasim.view_requests", ...MAWASIM_REQUEST_ACTION_PERMISSIONS].map(permission =>
+      checkPermission(user.id, permission).catch(() => false),
+    ),
+  );
+  return checks.some(Boolean);
 }
 
 async function userCanApproveRequests(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
   return checkPermission(user.id, "mawasim.approve_requests").catch(() => false);
+}
+
+async function userCanRevokeApproval(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
+  return checkPermission(user.id, "mawasim.revoke_approval").catch(() => false);
+}
+
+async function userCanScheduleExecution(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
+  return checkPermission(user.id, "mawasim.schedule_execution").catch(() => false);
+}
+
+async function userCanIssueClosingOrder(user: NonNullable<TrpcContext["user"]>): Promise<boolean> {
+  return checkPermission(user.id, "mawasim.issue_closing_order").catch(() => false);
 }
 
 async function assertDisbursementPermissions(user: NonNullable<TrpcContext["user"]>) {
@@ -1183,7 +1195,7 @@ export const mawasimRouter = router({
     scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ تنفيذ صالحاً."),
     assignedTo: id.nullable().optional(),
   })).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user))) denied();
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
     const db = await database();
     await db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
@@ -1420,7 +1432,7 @@ export const mawasimRouter = router({
   }),
 
   revokeApproval: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user))) denied();
+    if (!(await userCanRevokeApproval(ctx.user))) denied();
     const db = await database();
     const outcome = await db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
@@ -1479,7 +1491,7 @@ export const mawasimRouter = router({
     contractorName: z.string().trim().max(200).nullable().optional(),
     notes: z.string().trim().max(2000).optional(),
   })).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
     if (input.services.length === 0 && input.extraServiceIds.length === 0) {
       invalid("اختر خدمة معتمدة واحدة على الأقل لتضمينها في أمر العمل.");
     }
@@ -1607,7 +1619,7 @@ export const mawasimRouter = router({
     startTime: z.iso.time({ precision: -1 }).optional(),
     endTime: z.iso.time({ precision: -1 }).optional(),
   })).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
     const db = await database();
     const outcome = await db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
@@ -1678,7 +1690,7 @@ export const mawasimRouter = router({
   cancelWorkOrder: mawasimProcedure.input(requestInput.extend({
     workOrderId: z.string().trim().min(1).max(64),
   })).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
     const db = await database();
     return db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
@@ -1711,7 +1723,7 @@ export const mawasimRouter = router({
     attachmentUrl: z.string().trim().max(1000).nullable().optional(),
     closeEntireRequest: z.boolean().optional(),
   })).mutation(async ({ input, ctx }) => {
-    if (!(await userCanApproveRequests(ctx.user)) && !(await userCanManage(ctx.user))) denied();
+    if (!(await userCanIssueClosingOrder(ctx.user))) denied();
     const db = await database();
     const outcome = await db.transaction(async tx => {
       const { season, request } = await lockedRequest(tx, input);
