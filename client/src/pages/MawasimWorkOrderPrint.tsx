@@ -26,8 +26,11 @@ export default function MawasimWorkOrderPrint() {
 
   const canView = usePermission("mawasim.view_requests");
   const canApprove = usePermission("mawasim.approve_requests");
+  const canRevoke = usePermission("mawasim.revoke_approval");
+  const canSchedule = usePermission("mawasim.schedule_execution");
+  const canClose = usePermission("mawasim.issue_closing_order");
   const canDelete = usePermission("mawasim.delete_requests");
-  const canViewRequests = canView || canApprove || canDelete;
+  const canViewRequests = canView || canApprove || canRevoke || canSchedule || canClose || canDelete;
   const seasonId = params.seasonId ? parseInt(params.seasonId, 10) : 0;
   const requestId = params.requestId ? parseInt(params.requestId, 10) : 0;
 
