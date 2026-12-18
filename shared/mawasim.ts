@@ -542,6 +542,20 @@ export const seasonalExtraServicesSchema = z.array(seasonalExtraServiceItemSchem
 
 export type SeasonalExtraServiceItem = z.infer<typeof seasonalExtraServiceItemSchema>;
 
+export function mergeSeasonalExtraServices(
+  existing: ReadonlyArray<SeasonalExtraServiceItem> | null | undefined,
+  incoming: ReadonlyArray<SeasonalExtraServiceItem> | null | undefined,
+): SeasonalExtraServiceItem[] {
+  const merged = new Map<string, SeasonalExtraServiceItem>();
+  for (const item of existing ?? []) {
+    merged.set(item.id, item);
+  }
+  for (const item of incoming ?? []) {
+    merged.set(item.id, item);
+  }
+  return Array.from(merged.values());
+}
+
 export interface SeasonalExtraExpenseEntry extends SeasonalExtraServiceItem {
   requestId: number;
   mosqueName: string;
