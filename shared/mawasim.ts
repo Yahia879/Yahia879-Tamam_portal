@@ -353,7 +353,41 @@ export interface SeasonalFilterableRequest {
   snapshot: {
     city?: string | null;
     district?: string | null;
+    address?: string | null;
   };
+  contact?: {
+    name?: string | null;
+    phone?: string | null;
+    email?: string | null;
+  } | null;
+  applicantName?: string | null;
+  applicantPhone?: string | null;
+  applicantEmail?: string | null;
+  applicantNationalId?: string | null;
+  applicantCity?: string | null;
+  imamName?: string | null;
+  imamPhone?: string | null;
+  assignee?: string | null;
+  workOrders?: ReadonlyArray<{ orderNumber?: string | null }> | null;
+}
+
+const ARABIC_INDIC_DIGITS_OFFSET = 0x0660 - 48;
+const EASTERN_ARABIC_DIGITS_OFFSET = 0x06f0 - 48;
+
+export function normalizeSeasonalSearchText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .toString()
+    .replace(/[\u0660-\u0669]/g, ch => String.fromCharCode(ch.charCodeAt(0) - ARABIC_INDIC_DIGITS_OFFSET))
+    .replace(/[\u06F0-\u06F9]/g, ch => String.fromCharCode(ch.charCodeAt(0) - EASTERN_ARABIC_DIGITS_OFFSET))
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "")
+    .replace(/[أإآء]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/[ىي]/g, "ي")
+    .replace(/ـ/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function normalizeSeasonalReviewStatus(status: string): "submitted" | "scheduled" | "approved" | "completed" | "rejected" {
@@ -401,8 +435,9 @@ export function filterAndSortSeasonalRequests<T extends SeasonalFilterableReques
     sortBy: SeasonalRequestSort;
   },
 ): T[] {
-  const term = options.searchQuery.trim().toLowerCase();
-  const requestNumber = /^#(\d+)$/.exec(term)?.[1];
+  const normalizedTerm = normalizeSeasonalSearchText(options.searchQuery);
+  const requestNumber = /^#\s*(\d+)$/.exec(normalizedTerm)?.[1];
+  const queryWords = requestNumber ? [] : normalizedTerm.split(/\s+/).filter(Boolean);
   const filtered = list.filter(row => {
     if (options.statusFilter !== "all" && normalizeSeasonalReviewStatus(row.status) !== options.statusFilter) {
       return false;
@@ -412,9 +447,32 @@ export function filterAndSortSeasonalRequests<T extends SeasonalFilterableReques
     if (options.governorateFilter !== "all" && gov !== options.governorateFilter) return false;
     if (options.cityFilter !== "all" && city !== options.cityFilter) return false;
     if (requestNumber) return String(row.id) === requestNumber;
-    if (term) {
-      const hay = `${row.id} ${row.mosqueName} ${gov} ${city} ${row.snapshot.district ?? ""}`.toLowerCase();
-      if (!hay.includes(term)) return false;
+    if (queryWords.length > 0) {
+      const workOrderNumbers = (row.workOrders ?? [])
+        .map(wo => wo.orderNumber)
+        .filter(Boolean)
+        .join(" ");
+      const hay = normalizeSeasonalSearchText([
+        row.id,
+        row.mosqueName,
+        gov,
+        city,
+        row.snapshot.district,
+        row.snapshot.address,
+        row.applicantName,
+        row.applicantPhone,
+        row.applicantEmail,
+        row.applicantNationalId,
+        row.applicantCity,
+        row.contact?.name,
+        row.contact?.phone,
+        row.contact?.email,
+        row.imamName,
+        row.imamPhone,
+        row.assignee,
+        workOrderNumbers,
+      ].filter(v => v !== null && v !== undefined && v !== "").join(" "));
+      if (!queryWords.every(word => hay.includes(word))) return false;
     }
     return true;
   });
