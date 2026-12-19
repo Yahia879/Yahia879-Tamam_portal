@@ -10,6 +10,7 @@ export const seasonalServices = {
 export type SeasonalService = keyof typeof seasonalServices;
 export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalService[];
 
+export const MAWASIM_NOTIFICATION_RELATED_TYPE = "mawasim_request";
 export const MAWASIM_APPROVAL_TRIGGER = "beneficiary_mawasim_request_approved";
 export const MAWASIM_APPROVAL_REVOKED_TRIGGER = "beneficiary_mawasim_request_approval_revoked";
 export const MAWASIM_SCHEDULE_TRIGGER = "beneficiary_mawasim_request_scheduled";

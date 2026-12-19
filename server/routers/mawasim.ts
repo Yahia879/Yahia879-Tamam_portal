@@ -11,6 +11,7 @@ import {
   getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
+  MAWASIM_NOTIFICATION_RELATED_TYPE,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
   MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
@@ -1179,7 +1180,7 @@ export const mawasimRouter = router({
             type: "success",
             title: "تم استلام طلب برنامج مواسم",
             message: `تم استلام طلبك في برنامج مواسم رقم #${txResult.created.id} لمسجد ${txResult.mosqueName} (${txResult.seasonTitle}) وهو قيد المراجعة.`,
-            relatedType: "mawasim_request",
+            relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
             relatedId: txResult.created.id,
             triggerId: "beneficiary_mawasim_request_submitted",
           });
@@ -1192,7 +1193,7 @@ export const mawasimRouter = router({
             type: "request",
             title: "وصول طلب برنامج موسم",
             message: `وصل طلب جديد في برنامج مواسم رقم #${txResult.created.id} لمسجد ${txResult.mosqueName} (${txResult.seasonTitle}) من ${txResult.applicantDisplayName} وهو بانتظار المراجعة.`,
-            relatedType: "mawasim_request",
+            relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
             relatedId: txResult.created.id,
             triggerId: "mawasim_request_submitted",
           });
@@ -1428,7 +1429,7 @@ export const mawasimRouter = router({
             type: "warning",
             title: "الاعتذار عن طلب برنامج مواسم",
             message: `نعتذر عن عدم إمكانية تنفيذ طلب برنامج مواسم رقم #${outcome.requestId} لمسجد ${outcome.mosqueName} بسبب: ${outcome.reason}.`,
-            relatedType: "mawasim_request",
+            relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
             relatedId: outcome.requestId,
             triggerId: "beneficiary_mawasim_request_rejected",
           });
@@ -1460,7 +1461,7 @@ export const mawasimRouter = router({
             title: "اعتماد طلب برنامج مواسم",
             message: renderTemplate(MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE),
             renderTemplate,
-            relatedType: "mawasim_request",
+            relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
             relatedId: outcome.requestId,
             triggerId: MAWASIM_APPROVAL_TRIGGER,
           });
@@ -1569,7 +1570,7 @@ export const mawasimRouter = router({
           message: MAWASIM_APPROVAL_REVOKED_TEMPLATE.replace(/\{(رقم_الطلب|اسم_المسجد)\}/g, (_, name) =>
             name === "رقم_الطلب" ? String(request.id) : request.mosqueName,
           ),
-          relatedType: "mawasim_request",
+          relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
           relatedId: request.id,
           triggerId: MAWASIM_APPROVAL_REVOKED_TRIGGER,
         });
@@ -1703,7 +1704,7 @@ export const mawasimRouter = router({
           type: "info",
           title: "تحديد موعد تنفيذ خدمات برنامج مواسم",
           message: `تم تحديد موعد تنفيذ (${outcome.serviceLabels.join("، ")}) لطلب برنامج مواسم رقم #${outcome.requestId} لمسجد ${outcome.mosqueName} بتاريخ ${outcome.workOrder.scheduledFor} — ${periodLabel}${assigneeText ? ` (المكلّف: ${assigneeText})` : ""}.`,
-          relatedType: "mawasim_request",
+          relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
           relatedId: outcome.requestId,
           triggerId: MAWASIM_SCHEDULE_TRIGGER,
         });
@@ -1780,7 +1781,7 @@ export const mawasimRouter = router({
         await createNotification({
           userId: recipientUserId, type: "info", title: "تعديل موعد تنفيذ خدمات برنامج مواسم",
           message: renderTemplate(MAWASIM_RESCHEDULE_TEMPLATE), renderTemplate,
-          relatedType: "mawasim_request", relatedId: request.id, triggerId: MAWASIM_RESCHEDULE_TRIGGER,
+          relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE, relatedId: request.id, triggerId: MAWASIM_RESCHEDULE_TRIGGER,
         });
       }
     } catch (error) {
@@ -1963,7 +1964,7 @@ export const mawasimRouter = router({
             type: "warning",
             title: "تنبيه تجاوز كمية في تقرير إغلاق برنامج مواسم",
             message: `تم تسجيل تجاوز عن الكمية المعتمدة في تقرير إغلاق أمر العمل ${outcome.workOrder.orderNumber} لطلب #${outcome.requestId} لمسجد ${outcome.mosqueName}: ${outcome.overrunSummary}`,
-            relatedType: "mawasim_request",
+            relatedType: MAWASIM_NOTIFICATION_RELATED_TYPE,
             relatedId: outcome.requestId,
           });
         }

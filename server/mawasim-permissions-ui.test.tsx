@@ -25,6 +25,7 @@ vi.mock("wouter", () => ({
   useSearch: () => state.search,
 }));
 vi.mock("@/components/DashboardLayout", () => ({ default: ({ children }: any) => children }));
+vi.mock("@/components/BeneficiaryLayout", () => ({ default: ({ children }: any) => children }));
 vi.mock("@/components/EnhancedPagination", () => ({ default: () => null, usePersistedPage: () => [1, vi.fn(), vi.fn()] }));
 vi.mock("@/components/FileUpload", () => ({ FileUpload: () => null }));
 vi.mock("@/lib/trpc", () => {
@@ -116,6 +117,42 @@ beforeEach(() => {
     "mawasim.searchMosques": [],
     "requests.search": { requests: [], total: 0 },
   };
+});
+
+it("labels and routes Mawasim notifications by their relation even if the mosque name mentions Sedana", async () => {
+  const { default: Notifications } = await import("../client/src/pages/Notifications");
+  const mawasim = {
+    id: 1,
+    title: "تم استلام طلب برنامج مواسم",
+    message: "تم استلام طلب مواسم لمسجد تجربة سدانة.",
+    relatedType: "mawasim_request",
+    relatedId: 145,
+    mawasimSeasonId: 2,
+  };
+  state.data["notifications.getMyNotifications"] = { notifications: [mawasim], totalPages: 1 };
+
+  const staffHtml = renderToStaticMarkup(<Notifications />);
+  expect(staffHtml).toContain(">برنامج مواسم</span>");
+  expect(staffHtml).toContain('href="/mawasim/requests/2/145"');
+  expect(staffHtml).not.toContain(">برنامج سدانة</span>");
+  expect(staffHtml).not.toContain("/sedana/execution");
+
+  state.role = "service_requester";
+  const beneficiaryHtml = renderToStaticMarkup(<Notifications />);
+  expect(beneficiaryHtml).toContain('href="/my-requests?seasonal=mawasim"');
+  expect(beneficiaryHtml).not.toContain("تأكيد الاستلام");
+
+  state.data["notifications.getMyNotifications"].notifications.push({
+    id: 2,
+    title: "شحنة مستلزمات",
+    message: "تم تجهيز الشحنة.",
+    relatedType: "sedana_execution",
+    relatedId: 301,
+  });
+  const mixedHtml = renderToStaticMarkup(<Notifications />);
+  expect(mixedHtml).toContain(">برنامج سدانة</span>");
+  expect(mixedHtml).toContain('href="/requests/301"');
+  expect(mixedHtml).toContain("تأكيد الاستلام");
 });
 
 it.each([
@@ -1070,11 +1107,17 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       const settingsPanel = adminHtml.slice(adminHtml.indexOf('id="mawasim-panel-settings"'));
       expect(settingsPanel).toContain("إلغاء الاعتماد");
       expect(settingsPanel).toContain("حذف الطلب");
-      expect(settingsPanel).toContain("طباعة أمر العمل");
+      expect(settingsPanel).not.toContain("طباعة أمر العمل");
+
+      const deleteOnly = renderToStaticMarkup(
+        <RequestDetails request={req} season={base.season} canApprove={false} canDelete refresh={vi.fn()} />,
+      );
+      expect(deleteOnly).toContain("حذف الطلب");
+      expect(deleteOnly).not.toContain("إعدادات الاعتماد");
 
       const readOnlyHtml = renderToStaticMarkup(
         <RequestDetails
-          request={{ ...req, scheduledFor: null }}
+          request={req}
           season={base.season}
           canApprove={false}
           canRevokeApproval={false}

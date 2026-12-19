@@ -4,7 +4,6 @@ import BeneficiaryLayout from "@/components/BeneficiaryLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { 
   Bell, 
   CheckCheck, 
@@ -17,7 +16,7 @@ import {
   ArrowLeft, 
   Star,
   Boxes,
-  Package,
+  MoonStar,
   Truck,
   PackageCheck,
   ShoppingCart,
@@ -31,6 +30,7 @@ import { format } from "date-fns";
 import { ar } from "date-fns/locale";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Link, useLocation } from "wouter";
+import { MAWASIM_NOTIFICATION_RELATED_TYPE } from "@shared/mawasim";
 
 const notificationIcons: Record<string, any> = {
   request_update: FileText,
@@ -141,7 +141,7 @@ export default function Notifications() {
                 {isEn ? "Notifications" : "الإشعارات"}
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground">
-                {isEn ? "All notifications, warehouse alerts and system updates" : "جميع الإشعارات والتنبيهات وحركات سدانة والمشاريع"}
+                {isEn ? "Program alerts, request updates and system notifications" : "تنبيهات البرامج وتحديثات الطلبات والنظام"}
               </p>
             </div>
           </div>
@@ -191,10 +191,19 @@ export default function Notifications() {
                 <div className="divide-y divide-border">
                   {notifications.map((notification) => {
                     const isEvalNotif = notification.relatedType === "request_evaluation";
-                    const isSedanaNotif = 
-                      Boolean(notification.relatedType && notification.relatedType.startsWith("sedana")) || 
-                      notification.title.includes("سدانة") || 
-                      notification.message.includes("سدانة");
+                    const isMawasimNotif = notification.relatedType === MAWASIM_NOTIFICATION_RELATED_TYPE;
+                    const isSedanaNotif = !isMawasimNotif && (
+                      notification.relatedType?.startsWith("sedana") ||
+                      notification.title.includes("سدانة") ||
+                      notification.message.includes("سدانة")
+                    );
+                    const mawasimHref = isMawasimNotif && (
+                      isRequester
+                        ? "/my-requests?seasonal=mawasim"
+                        : notification.mawasimSeasonId && notification.relatedId
+                          ? `/mawasim/requests/${notification.mawasimSeasonId}/${notification.relatedId}`
+                          : "/mawasim"
+                    );
 
                     // اختيار الأيقونة الأنسب لنوع الإشعار
                     let SedanaIcon = Boxes;
@@ -222,10 +231,9 @@ export default function Notifications() {
                       SedanaIcon = PackageCheck;
                     }
 
-                    const Icon = isEvalNotif 
-                      ? Star 
-                      : isSedanaNotif 
-                      ? SedanaIcon 
+                    const Icon = isMawasimNotif ? MoonStar
+                      : isEvalNotif ? Star
+                      : isSedanaNotif ? SedanaIcon
                       : (notificationIcons[notification.type || "info"] || Bell);
 
                     // تخصيص الحدود والتلوين بناءً على القراءة وتصنيف سدانة
@@ -253,7 +261,9 @@ export default function Notifications() {
                           if (!notification.isRead) {
                             handleMarkAsRead(notification.id, false);
                           }
-                          if (isEvalNotif && notification.relatedId) {
+                          if (mawasimHref) {
+                            setLocation(mawasimHref);
+                          } else if (isEvalNotif && notification.relatedId) {
                             setLocation(`/requests/${notification.relatedId}/evaluation`);
                           } else if (notification.relatedType === "sedana_inquiry") {
                             setLocation(isRequester ? "/sedana-request" : "/sedana/inquiries");
@@ -279,6 +289,12 @@ export default function Notifications() {
                                 <p className={`text-sm sm:text-base font-medium break-words ${!notification.isRead ? "text-foreground font-bold" : "text-muted-foreground"}`} title={notification.title}>
                                   {notification.title}
                                 </p>
+                                {isMawasimNotif && (
+                                  <span className="inline-flex items-center gap-1 rounded border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                                    <MoonStar className="size-2.5" />
+                                    {isEn ? "Mawasim" : "برنامج مواسم"}
+                                  </span>
+                                )}
                                 {isSedanaNotif && (
                                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
                                     <Sparkles className="w-2.5 h-2.5" />
@@ -309,6 +325,20 @@ export default function Notifications() {
                               </Button>
                             </Link>
                           </div>
+                        )}
+
+                        {mawasimHref && (
+                          <Button asChild size="sm" variant="outline" className="shrink-0 gap-1.5 self-end text-xs sm:self-center">
+                            <Link href={mawasimHref} onClick={event => {
+                              event.stopPropagation();
+                              handleMarkAsRead(notification.id, Boolean(notification.isRead));
+                            }}>
+                              <MoonStar className="size-3.5" />
+                              {isRequester
+                                ? (isEn ? "View Mawasim" : "عرض طلبات المواسم")
+                                : (isEn ? "View Details" : "عرض التفاصيل")}
+                            </Link>
+                          </Button>
                         )}
 
                         {/* زر العمل المباشر الخاص بإشعارات سدانة */}

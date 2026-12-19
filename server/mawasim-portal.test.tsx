@@ -359,6 +359,11 @@ describe("Mawasim service requester portal UI & routing", () => {
     expect(html).not.toContain("md:grid-cols-2");
     expect(html).not.toContain("لا توجد طلبات سابقة");
 
+    state.search = "?seasonal=mawasim";
+    const notificationLinkHtml = renderToStaticMarkup(<MyRequests />);
+    expect(notificationLinkHtml).toContain("موسم رمضان 1448");
+    expect(notificationLinkHtml).not.toContain("تم إرسال طلبك في برنامج مواسم بنجاح");
+
     // Default regular view on /my-requests renders top tabs + regular KPI cards only
     state.search = "";
     const regularHtml = renderToStaticMarkup(<MyRequests />);

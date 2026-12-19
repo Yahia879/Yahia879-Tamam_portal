@@ -8,14 +8,15 @@ import { router, protectedProcedure, adminProcedure } from "../_core/trpc";
 
 dotenv.config();
 import { getDb } from "../db";
+import { mawasimRequests } from "../../drizzle/mawasim";
 import { notifications, users, roles as rolesTable, suppliers, mosqueRequests, mosques, projects, notificationTriggerSettings, notificationTemplates } from "../../drizzle/schema";
-import { eq, desc, and, sql, inArray, ne, or, like, isNull } from "drizzle-orm";
+import { eq, desc, and, sql, inArray, ne, or, like, isNull, getTableColumns } from "drizzle-orm";
 import { notifyOwner } from "../_core/notification";
 import { TRPCError } from "@trpc/server";
 import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
 import { recordHandledException } from "../_core/runtime-log";
-import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_RESCHEDULE_TRIGGER, mawasimNotificationFallback } from "../../shared/mawasim";
+import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_NOTIFICATION_RELATED_TYPE, MAWASIM_RESCHEDULE_TRIGGER, mawasimNotificationFallback } from "../../shared/mawasim";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -2136,6 +2137,15 @@ export const notificationsRouter = router({
       }
 
       const offset = (input.page - 1) * input.limit;
+      const relatedType = sql<string>`coalesce(${notifications.relatedType}, '')`;
+      const isSedanaNotification = and(
+        ne(relatedType, MAWASIM_NOTIFICATION_RELATED_TYPE),
+        or(
+          like(relatedType, "%sedana%"),
+          like(notifications.title, "%سدانة%"),
+          like(notifications.message, "%سدانة%"),
+        ),
+      );
 
       const conditions: any[] = [
         eq(notifications.userId, ctx.user.id),
@@ -2146,13 +2156,7 @@ export const notificationsRouter = router({
       }
 
       if (input.category === "sedana") {
-        conditions.push(
-          or(
-            like(notifications.relatedType, "%sedana%"),
-            like(notifications.title, "%سدانة%"),
-            like(notifications.message, "%سدانة%")
-          )
-        );
+        conditions.push(isSedanaNotification);
       } else if (input.category === "financial") {
         conditions.push(
           or(
@@ -2168,20 +2172,25 @@ export const notificationsRouter = router({
           and(
             or(
               eq(notifications.relatedType, "request"),
+              eq(notifications.relatedType, MAWASIM_NOTIFICATION_RELATED_TYPE),
               eq(notifications.relatedType, "mosque"),
               eq(notifications.relatedType, "request_evaluation"),
               eq(notifications.type, "request"),
               eq(notifications.type, "request_update")
             ),
-            sql`NOT (${notifications.relatedType} LIKE '%sedana%' OR ${notifications.title} LIKE '%سدانة%' OR ${notifications.message} LIKE '%سدانة%')`
+            sql`NOT (${isSedanaNotification})`
           )
         );
       }
 
       const [notificationsList, countResult, sedanaCountResult, unreadCountResult] = await Promise.all([
         db
-          .select()
+          .select({ ...getTableColumns(notifications), mawasimSeasonId: mawasimRequests.seasonId })
           .from(notifications)
+          .leftJoin(mawasimRequests, and(
+            eq(notifications.relatedType, MAWASIM_NOTIFICATION_RELATED_TYPE),
+            eq(notifications.relatedId, mawasimRequests.id),
+          ))
           .where(and(...conditions))
           .orderBy(desc(notifications.createdAt))
           .limit(input.limit)
@@ -2197,11 +2206,7 @@ export const notificationsRouter = router({
             and(
               eq(notifications.userId, ctx.user.id),
               or(eq(notifications.channel, "in_app"), isNull(notifications.channel)),
-              or(
-                like(notifications.relatedType, "%sedana%"),
-                like(notifications.title, "%سدانة%"),
-                like(notifications.message, "%سدانة%")
-              )
+              isSedanaNotification
             )
           ),
         db

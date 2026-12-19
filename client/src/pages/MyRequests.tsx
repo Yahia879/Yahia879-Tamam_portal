@@ -107,8 +107,10 @@ const getStatusBadge = (status: string) => {
 export default function MyRequests() {
   const { user } = useAuth();
   const searchString = useSearch();
-  const seasonalSubmitted = new URLSearchParams(searchString).get("seasonal") === "submitted";
-  const [viewMode, setViewMode] = useState<"regular" | "mawasim">(seasonalSubmitted ? "mawasim" : "regular");
+  const seasonal = new URLSearchParams(searchString).get("seasonal");
+  const seasonalSubmitted = seasonal === "submitted";
+  const showSeasonalRequests = seasonalSubmitted || seasonal === "mawasim";
+  const [viewMode, setViewMode] = useState<"regular" | "mawasim">(showSeasonalRequests ? "mawasim" : "regular");
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusTab, setStatusTab] = useState<string>("all");
@@ -118,10 +120,10 @@ export default function MyRequests() {
   const [page, setPage, resetPage] = usePersistedPage("my_requests_page");
 
   useEffect(() => {
-    if (seasonalSubmitted) {
+    if (showSeasonalRequests) {
       setViewMode("mawasim");
     }
-  }, [seasonalSubmitted]);
+  }, [showSeasonalRequests]);
 
   // البحث المؤجل لتخفيف الاستعلامات على الخادم
   useEffect(() => {

@@ -2281,11 +2281,9 @@ export function RequestDetails({
   const isRevocation = approvalConfirmation?.action === "revoke";
 
   const hasEditableApproved = canApprove && editableApprovedServices.length > 0;
-  const hasPrintableOrder = Boolean(request.scheduledFor && request.status !== "rejected");
   const hasSettingsActions = Boolean(
     hasEditableApproved ||
       showRevokeApproval ||
-      hasPrintableOrder ||
       canDelete,
   );
   const effectiveTab = activeTab === "settings" && !hasSettingsActions ? "info" : activeTab;
@@ -3081,11 +3079,11 @@ export function RequestDetails({
           className="space-y-4"
         >
           <section aria-label="إعدادات وإجراءات الطلب" className="space-y-4">
-            {(hasEditableApproved || hasPrintableOrder || showRevokeApproval) && (
+            {(hasEditableApproved || showRevokeApproval) && (
               <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-2xs sm:p-5">
                 <div className="flex items-center gap-2 border-b border-border/50 pb-2.5 text-sm font-bold text-foreground">
                   <Settings2 className="size-4 text-primary" />
-                  <span>إعدادات الاعتماد والطباعة</span>
+                  <span>إعدادات الاعتماد</span>
                 </div>
                 <div className="divide-y divide-border/50">
                   {hasEditableApproved && (
@@ -3108,28 +3106,6 @@ export function RequestDetails({
                       >
                         <ClipboardList className="size-3.5" />
                         <span>فتح تعديل الكميات</span>
-                      </Button>
-                    </div>
-                  )}
-
-                  {hasPrintableOrder && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-1">
-                      <div className="space-y-0.5">
-                        <p className="text-sm font-semibold text-foreground">طباعة أمر العمل</p>
-                        <p className="text-xs text-muted-foreground">
-                          عرض وطباعة نموذج أمر العمل الرسمي وجدول التنفيذ لهذا الطلب.
-                        </p>
-                      </div>
-                      <Button
-                        asChild
-                        size="sm"
-                        variant="outline"
-                        className="gap-1.5 rounded-xl border-[#1a5f4a]/35 bg-background text-xs font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
-                      >
-                        <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
-                          <Printer className="size-3.5" />
-                          <span>طباعة أمر العمل</span>
-                        </Link>
                       </Button>
                     </div>
                   )}
