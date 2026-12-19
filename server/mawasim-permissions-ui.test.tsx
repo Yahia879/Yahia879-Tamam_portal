@@ -1065,7 +1065,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
         />,
       );
       expect(readOnlyHtml).not.toContain('id="mawasim-tab-settings"');
-      expect(readOnlyHtml).toContain("لا توجد صور مرفقة للمصليات في هذا الطلب.");
+      expect(readOnlyHtml).not.toContain("المرفقات وصور المصليات");
 
       const submittedHtml = renderToStaticMarkup(
         <RequestDetails
@@ -1076,6 +1076,9 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
         />,
       );
       expect(submittedHtml).toContain("لا توجد أوامر تنفيذ أو جدولة حالياً");
+      expect(submittedHtml).not.toContain("خدمة أخرى");
+      expect(submittedHtml).not.toContain("اسم / وصف الخدمة");
+      expect(submittedHtml).not.toContain("ملاحظات (اختياري)");
     });
   },
 );

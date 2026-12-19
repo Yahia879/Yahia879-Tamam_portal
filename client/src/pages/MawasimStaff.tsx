@@ -1361,49 +1361,50 @@ export function MawasimRequestDetailsPage() {
           : query.isLoading ? <MawasimRequestDetailsSkeleton />
           : data && (
             <>
-              <header className="relative overflow-hidden rounded-2xl border border-teal-700/20 bg-gradient-to-l from-teal-700 via-teal-600 to-emerald-700 p-5 text-white shadow-md sm:p-6">
-                <div className="pointer-events-none absolute -left-10 -top-10 size-44 rounded-full bg-white/10 blur-2xl" />
-                <div className="pointer-events-none absolute -bottom-14 left-20 size-48 rounded-full bg-amber-300/15 blur-3xl" />
+              <header className="relative overflow-hidden rounded-2xl border border-primary/20 bg-gradient-to-l from-primary/[0.08] via-primary/[0.03] to-card p-4 shadow-2xs sm:p-5">
                 <div className="relative flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-start gap-3.5 min-w-0">
-                    <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur-sm sm:size-12">
-                      <Building2 className="size-5 text-amber-200 sm:size-6" />
+                    <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary/12 text-primary ring-1 ring-primary/20 sm:size-12">
+                      <Building2 className="size-5 sm:size-6" />
                     </div>
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h1 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
-                          {data.request.mosqueName} <bdi dir="ltr" className="font-mono text-amber-200">#{data.request.id}</bdi>
+                        <h1 className="text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
+                          {data.request.mosqueName}{" "}
+                          <bdi dir="ltr" className="rounded-lg bg-primary/10 px-2 py-0.5 font-mono text-sm font-bold text-primary">
+                            #{data.request.id}
+                          </bdi>
                         </h1>
                         <Badge
                           variant="outline"
-                          className="gap-1.5 rounded-full border-white/30 bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white backdrop-blur-xs"
+                          className={cn("gap-1.5 rounded-full text-xs font-semibold", STATUS_STYLES[reviewStatus(data.request.status)].badge)}
                         >
                           <span className={cn("size-1.5 rounded-full", STATUS_STYLES[reviewStatus(data.request.status)].dot)} />
                           {seasonalStatusLabels[reviewStatus(data.request.status)]}
                         </Badge>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/85">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
-                          <MoonStar className="size-3.5 text-amber-200" />
+                          <MoonStar className="size-3.5 text-primary" />
                           {data.season.title}
                         </span>
                         {data.request.linkedMosqueName && data.request.linkedMosqueName !== data.request.mosqueName && (
                           <span className="inline-flex items-center gap-1">
                             <span>·</span>
-                            <span>المسجد: <strong className="font-bold text-white">{data.request.linkedMosqueName}</strong></span>
+                            <span>المسجد: <strong className="font-bold text-foreground">{data.request.linkedMosqueName}</strong></span>
                           </span>
                         )}
                         {formatRequestDate(data.request.createdAt) && (
                           <span className="inline-flex items-center gap-1">
                             <span>·</span>
-                            <CalendarDays className="size-3.5 text-teal-100" />
+                            <CalendarDays className="size-3.5 text-primary/80" />
                             <span>تاريخ الطلب: {formatRequestDate(data.request.createdAt)}</span>
                           </span>
                         )}
                         {data.request.scheduledFor && (
                           <span className="inline-flex items-center gap-1">
                             <span>·</span>
-                            <Calendar className="size-3.5 text-amber-200" />
+                            <Calendar className="size-3.5 text-primary/80" />
                             <span>موعد التنفيذ: {data.request.scheduledFor}</span>
                           </span>
                         )}
@@ -1411,7 +1412,7 @@ export function MawasimRequestDetailsPage() {
                     </div>
                   </div>
                   {data.request.status !== "rejected" && data.request.workOrders?.some(order => order.status !== "cancelled") && (
-                    <Button asChild variant="outline" className="border-white/30 bg-white/95 font-bold text-teal-900 hover:bg-white">
+                    <Button asChild variant="outline" className="rounded-xl border-primary/30 bg-background font-bold text-primary hover:bg-primary/5">
                       <Link href={`/mawasim/requests/${seasonId}/${requestId}/orders`}><Printer className="size-4" /> تجميع أوامر عمل هذا الطلب</Link>
                     </Button>
                   )}
@@ -2240,6 +2241,13 @@ export function RequestDetails({
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
   );
+  const availableExtraCategories = useMemo(() => {
+    const existing = new Set<string>(activeServices);
+    for (const extra of request.extraServices ?? []) {
+      existing.add(extra.category);
+    }
+    return seasonalServiceIds.filter(service => !existing.has(service));
+  }, [activeServices, request.extraServices]);
 
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
@@ -2764,22 +2772,24 @@ export function RequestDetails({
 
       {/* Extra Services & Season Expense Summary */}
       {((request.extraServices && request.extraServices.length > 0) ||
-        (canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status))) && (
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20">
+        (canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (availableExtraCategories.length > 0 || showPostApprovalExtraEditor))) && (
+        <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-2xs">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-              <Wallet className="size-3.5 text-amber-600 dark:text-amber-400" />
+              <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Wallet className="size-3.5" />
+              </span>
               <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
             </h4>
-            {canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (
+            {canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (availableExtraCategories.length > 0 || showPostApprovalExtraEditor) && (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => {
                   if (!showPostApprovalExtraEditor) {
-                    if (draftExtras.length === 0) {
-                      setDraftExtras([createStaffExtraServiceDraft("other", true)]);
+                    if (draftExtras.length === 0 && availableExtraCategories[0]) {
+                      setDraftExtras([createStaffExtraServiceDraft(availableExtraCategories[0], true)]);
                     }
                     setShowExtraErrors(false);
                     setShowPostApprovalExtraEditor(true);
@@ -2787,7 +2797,7 @@ export function RequestDetails({
                     setShowPostApprovalExtraEditor(false);
                   }
                 }}
-                className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
+                className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
               >
                 <Plus className="size-3.5" />
                 <span>{showPostApprovalExtraEditor ? "إخفاء نموذج الإضافة" : "إضافة خدمة إضافية"}</span>
@@ -2797,7 +2807,7 @@ export function RequestDetails({
           {request.extraServices && request.extraServices.length > 0 && (
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {request.extraServices.map(item => (
-                <div key={item.id} className="rounded-lg border border-amber-200/70 bg-background p-2.5 text-xs dark:border-amber-900/50">
+                <div key={item.id} className="rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <p className="font-bold text-foreground">{item.title}</p>
                     {request.status !== "submitted" && request.status !== "rejected" && (
@@ -2806,7 +2816,7 @@ export function RequestDetails({
                         className={cn(
                           "rounded-full text-[10px]",
                           getExtraServiceApprovalStatus(request, item.id) === "approved"
-                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                            ? "border-primary/30 bg-primary/10 text-primary"
                             : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
                         )}
                       >
@@ -2830,6 +2840,7 @@ export function RequestDetails({
                 hideHeader
                 addLabel="إضافة خدمة أخرى"
                 drafts={draftExtras}
+                availableCategories={availableExtraCategories}
                 onChange={next => {
                   setDraftExtras(next);
                   if (next.length === 0) setShowPostApprovalExtraEditor(false);
@@ -2961,11 +2972,12 @@ export function RequestDetails({
           <MawasimExtraServicesEditor
             drafts={draftExtras}
             onChange={setDraftExtras}
+            availableCategories={availableExtraCategories}
             existingCount={request.extraServices?.length ?? 0}
             showErrors={showExtraErrors}
             disabled={isReviewPending || deleteRequest.isPending}
             title={editingApproved ? "إضافة خدمات إضافية أثناء اعتماد الكميات" : "إضافة خدمات إضافية للطلب"}
-            description="يمكنك إرفاق خدمات إضافية مع المراجعة أو حفظها مباشرة دون التأثير على الكميات الحالية."
+            description="يمكنك إرفاق خدمات غير موجودة في الطلب مع المراجعة أو حفظها مباشرة."
             onSaveOnly={handleSaveDraftExtrasOnly}
             savePending={addExtraServices.isPending}
           />
@@ -3114,7 +3126,7 @@ export function RequestDetails({
       >
       <section aria-label="المرفقات والملاحظات وسجل الحالة" className="space-y-3">
         {/* Attachments & Prayer Hall Photos */}
-        {hasPhotos ? (
+        {hasPhotos && (
           <div className="space-y-3 rounded-2xl border border-border/60 bg-card p-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-foreground">
@@ -3159,18 +3171,6 @@ export function RequestDetails({
                 )}
               </div>
             )}
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-border/70 bg-muted/15 px-4 py-4">
-            <div className="flex items-center gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <ImageIcon className="size-4" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-foreground">المرفقات وصور المصليات</p>
-                <p className="text-[11px] text-muted-foreground">لا توجد صور مرفقة للمصليات في هذا الطلب.</p>
-              </div>
-            </div>
           </div>
         )}
 
@@ -3417,6 +3417,7 @@ export function RequestDetails({
             <MawasimExtraServicesEditor
               drafts={revokeDraftExtras}
               onChange={setRevokeDraftExtras}
+              availableCategories={availableExtraCategories}
               existingCount={request.extraServices?.length ?? 0}
               showErrors={showRevokeExtraErrors}
               showApprovalToggle={false}

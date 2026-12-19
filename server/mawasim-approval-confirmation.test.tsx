@@ -151,20 +151,31 @@ it("validates and submits additional services during quantity approval and insid
   // 1. Quantity approval mode ("تعديل الكميات المعتمدة") -> add extra service -> validate -> confirm
   render().find(element => element.props.onClick && text(element) === "تعديل الكميات المعتمدة")!.props.onClick();
   render().find(element => element.props.onClick && text(element).includes("إضافة خدمة إضافية"))!.props.onClick();
-  // Empty title blocks approval confirmation
+  // Should not include "other" or already-present services ("water", "audio")
+  const extraSelect = render().find(el => el.props.onValueChange && el.props.value === "carpet")!;
+  expect(extraSelect).toBeDefined();
+  const extraOptions = elements(extraSelect).filter(el => el.props.value && el.props.value !== "carpet").map(el => el.props.value);
+  expect(extraOptions).not.toContain("other");
+  expect(extraOptions).not.toContain("water");
+  expect(extraOptions).not.toContain("audio");
+  expect(render().some(el => el.props.placeholder === "مثال: توفير مكيفات أو صيانة إضافية")).toBe(false);
+  expect(render().some(el => el.props.placeholder === "تفاصيل إضافية حول هذه الخدمة...")).toBe(false);
+
+  // Invalid quantity (0) blocks approval confirmation
+  const qtyInputs = () => render().filter(el => el.props.type === "number");
+  qtyInputs()[qtyInputs().length - 2].props.onChange({ target: { value: "0" } });
   render().find(element => element.props.onClick && text(element) === "حفظ الكميات المحددة")!.props.onClick();
-  expect(elements(RequestDetails({ request, season, canApprove: true, canRevokeApproval: true, canAdjustQuantities: true, refresh: vi.fn() }))).toBeDefined();
   expect(state.approve).not.toHaveBeenCalled();
 
-  const titleInput = render().find(el => el.props.placeholder === "مثال: توفير مكيفات أو صيانة إضافية")!;
-  titleInput.props.onChange({ target: { value: "توفير مكيفات" } });
+  qtyInputs()[qtyInputs().length - 2].props.onChange({ target: { value: "3" } });
+  render().find(el => el.props.onValueChange && el.props.value === "carpet")!.props.onValueChange("fragrance");
   render().find(element => element.props.onClick && text(element) === "حفظ الكميات المحددة")!.props.onClick();
   render().find(element => element.props.onClick && text(element) === "تأكيد الاعتماد")!.props.onClick();
   expect(state.approve).toHaveBeenCalledWith(expect.objectContaining({
     requestId: 93,
     extraServices: expect.arrayContaining([
       existingExtra,
-      expect.objectContaining({ title: "توفير مكيفات", quantity: 1 }),
+      expect.objectContaining({ category: "fragrance", title: "تعطير المسجد", unit: "مسجد", quantity: 3 }),
     ]),
   }));
 
@@ -173,14 +184,14 @@ it("validates and submits additional services during quantity approval and insid
   render().find(element => element.props.onClick && text(element).includes("إلغاء الاعتماد"))!.props.onClick();
   const revokeDialog = () => render().find(el => el.props.open === true && text(el).includes("تأكيد إلغاء الاعتماد"))!;
   elements(revokeDialog()).find(el => el.props.onClick && text(el).includes("إضافة خدمة إضافية"))!.props.onClick();
-  elements(revokeDialog()).find(el => el.props.placeholder === "مثال: توفير مكيفات أو صيانة إضافية")!.props.onChange({ target: { value: "صيانة إضافية عاجلة" } });
+  elements(revokeDialog()).find(el => el.props.onValueChange && el.props.value === "carpet")!.props.onValueChange("maintenance");
   elements(revokeDialog()).find(el => el.props.onClick && text(el) === "تأكيد إلغاء الاعتماد")!.props.onClick();
   expect(state.revoke).toHaveBeenCalledWith(expect.objectContaining({
     seasonId: 10,
     requestId: 93,
     extraServices: expect.arrayContaining([
       existingExtra,
-      expect.objectContaining({ title: "صيانة إضافية عاجلة", quantity: 1 }),
+      expect.objectContaining({ category: "maintenance", title: "صيانة دورات المياه والكهرباء", unit: "مسجد", quantity: 1 }),
     ]),
   }));
 });

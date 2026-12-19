@@ -34,7 +34,7 @@ export interface StaffExtraServiceDraftError {
 }
 
 export function createStaffExtraServiceDraft(
-  category: SeasonalExtraServiceCategory = "other",
+  category: SeasonalExtraServiceCategory = "carpet",
   approveNow = true,
 ): StaffExtraServiceDraft {
   const isStandard = category !== "other";
@@ -116,6 +116,7 @@ function isStandardCategory(category: SeasonalExtraServiceCategory): category is
 export function MawasimExtraServicesEditor({
   drafts,
   onChange,
+  availableCategories = seasonalServiceIds,
   existingCount = 0,
   showErrors = false,
   showApprovalToggle = true,
@@ -123,7 +124,7 @@ export function MawasimExtraServicesEditor({
   hideHeader = false,
   addLabel = "إضافة خدمة إضافية",
   title = "إضافة خدمات إضافية",
-  description = "أضف خدمات إضافية لهذا الطلب مع الكمية والوحدة والملاحظات.",
+  description = "اختر الخدمة غير الموجودة في الطلب وسيتم تعبئة وحدتها تلقائياً.",
   onSaveOnly,
   savePending = false,
   saveLabel = "حفظ الخدمات الإضافية",
@@ -131,6 +132,7 @@ export function MawasimExtraServicesEditor({
 }: {
   drafts: StaffExtraServiceDraft[];
   onChange: (next: StaffExtraServiceDraft[]) => void;
+  availableCategories?: readonly SeasonalService[];
   existingCount?: number;
   showErrors?: boolean;
   showApprovalToggle?: boolean;
@@ -145,7 +147,9 @@ export function MawasimExtraServicesEditor({
   className?: string;
 }) {
   const validation = validateStaffExtraServiceDrafts(drafts, existingCount);
-  const canAddMore = existingCount + drafts.length < 20;
+  const selectedInDrafts = new Set(drafts.map(row => row.category));
+  const nextAvailableCategory = availableCategories.find(cat => !selectedInDrafts.has(cat));
+  const canAddMore = existingCount + drafts.length < 20 && Boolean(nextAvailableCategory);
 
   const updateRow = (id: string, patch: Partial<StaffExtraServiceDraft>) => {
     onChange(drafts.map(row => (row.id === id ? { ...row, ...patch } : row)));
@@ -155,32 +159,39 @@ export function MawasimExtraServicesEditor({
     <div
       dir="rtl"
       className={cn(
-        "space-y-3 rounded-xl border border-dashed border-amber-300/80 bg-amber-50/35 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/15",
+        "space-y-3 rounded-xl border border-dashed border-primary/30 bg-primary/[0.02] p-3.5",
         className,
       )}
     >
       {!hideHeader && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-start gap-2 min-w-0">
-            <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
+            <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Wallet className="size-3.5" />
             </div>
             <div className="min-w-0">
               <p className="text-xs font-bold text-foreground">{title}</p>
-              <p className="text-[11px] text-muted-foreground">{description}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {availableCategories.length === 0 ? "جميع خدمات الموسم مضافة بالفعل في هذا الطلب." : description}
+              </p>
             </div>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled || !canAddMore}
-            onClick={() => onChange([...drafts, createStaffExtraServiceDraft("other", showApprovalToggle)])}
-            className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
-          >
-            <Plus className="size-3.5" />
-            <span>{addLabel}</span>
-          </Button>
+          {availableCategories.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled || !canAddMore}
+              onClick={() => {
+                if (!nextAvailableCategory) return;
+                onChange([...drafts, createStaffExtraServiceDraft(nextAvailableCategory, showApprovalToggle)]);
+              }}
+              className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
+            >
+              <Plus className="size-3.5" />
+              <span>{addLabel}</span>
+            </Button>
+          )}
         </div>
       )}
 
@@ -194,11 +205,18 @@ export function MawasimExtraServicesEditor({
         <div className="space-y-2.5">
           {drafts.map((item, idx) => {
             const rowErr = showErrors ? validation.fieldErrors[item.id] : undefined;
-            const isStd = isStandardCategory(item.category);
+            const rowCategories = availableCategories.filter(
+              cat => cat === item.category || !drafts.some(other => other.id !== item.id && other.category === cat),
+            );
+            const activeCategory = isStandardCategory(item.category) && rowCategories.includes(item.category)
+              ? item.category
+              : (rowCategories[0] ?? item.category);
+            const autoUnit = isStandardCategory(activeCategory) ? seasonalServices[activeCategory].unit : item.unit;
+
             return (
               <div key={item.id} className="space-y-2.5 rounded-xl border border-border/70 bg-background p-3 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
-                  <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  <span className="text-xs font-bold text-primary">
                     خدمة إضافية جديدة #{idx + 1}
                   </span>
                   <div className="flex items-center gap-3">
@@ -226,62 +244,35 @@ export function MawasimExtraServicesEditor({
                   </div>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="space-y-1">
                     <Label className="text-xs font-semibold">تصنيف الخدمة</Label>
                     <Select
-                      value={item.category}
-                      disabled={disabled}
+                      value={activeCategory}
+                      disabled={disabled || rowCategories.length === 0}
                       onValueChange={val => {
-                        const nextCat = val as SeasonalExtraServiceCategory;
-                        if (isStandardCategory(nextCat)) {
-                          const meta = seasonalServices[nextCat];
-                          updateRow(item.id, {
-                            category: nextCat,
-                            title: meta.label,
-                            unit: meta.unit,
-                          });
-                        } else {
-                          const prevStdLabel = isStd ? seasonalServices[item.category as SeasonalService].label : "";
-                          updateRow(item.id, {
-                            category: nextCat,
-                            title: item.title === prevStdLabel ? "" : item.title,
-                            unit: item.unit || "خدمة",
-                          });
-                        }
+                        const nextCat = val as SeasonalService;
+                        const meta = seasonalServices[nextCat];
+                        updateRow(item.id, {
+                          category: nextCat,
+                          title: meta.label,
+                          unit: meta.unit,
+                        });
                       }}
                     >
                       <SelectTrigger aria-label="تصنيف الخدمة الإضافية" className="h-9 w-full rounded-lg bg-background text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {seasonalExtraServiceCategoryIds.map(cat => (
+                        {rowCategories.map(cat => (
                           <SelectItem key={cat} value={cat}>
-                            {seasonalExtraServiceCategoryLabels[cat]}
+                            {seasonalServices[cat].label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
 
-                  <div className="space-y-1">
-                    <Label className="text-xs font-semibold">اسم / وصف الخدمة *</Label>
-                    <Input
-                      value={item.title}
-                      disabled={disabled}
-                      maxLength={160}
-                      placeholder="مثال: توفير مكيفات أو صيانة إضافية"
-                      aria-invalid={Boolean(rowErr?.title)}
-                      className="h-9 rounded-lg bg-background text-xs"
-                      onChange={event => updateRow(item.id, { title: event.target.value })}
-                    />
-                    {rowErr?.title && (
-                      <p role="alert" className="text-[11px] text-destructive">{rowErr.title}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <Label className="text-xs font-semibold">الكمية *</Label>
                     <Input
@@ -300,19 +291,14 @@ export function MawasimExtraServicesEditor({
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">الوحدة *</Label>
+                    <Label className="text-xs font-semibold">الوحدة</Label>
                     <Input
-                      value={item.unit}
-                      disabled={disabled}
-                      maxLength={40}
-                      placeholder="مثال: قطعة، مسجد، كرتون"
-                      aria-invalid={Boolean(rowErr?.unit)}
-                      className="h-9 rounded-lg bg-background text-xs"
-                      onChange={event => updateRow(item.id, { unit: event.target.value })}
+                      value={autoUnit}
+                      readOnly
+                      aria-readonly="true"
+                      tabIndex={-1}
+                      className="h-9 rounded-lg bg-muted/40 text-xs text-muted-foreground"
                     />
-                    {rowErr?.unit && (
-                      <p role="alert" className="text-[11px] text-destructive">{rowErr.unit}</p>
-                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -332,18 +318,6 @@ export function MawasimExtraServicesEditor({
                     )}
                   </div>
                 </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold">ملاحظات (اختياري)</Label>
-                  <Input
-                    value={item.notes}
-                    disabled={disabled}
-                    maxLength={500}
-                    placeholder="تفاصيل إضافية حول هذه الخدمة..."
-                    className="h-9 rounded-lg bg-background text-xs"
-                    onChange={event => updateRow(item.id, { notes: event.target.value })}
-                  />
-                </div>
               </div>
             );
           })}
@@ -351,17 +325,22 @@ export function MawasimExtraServicesEditor({
           {(hideHeader || onSaveOnly) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {hideHeader ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={disabled || !canAddMore}
-                  onClick={() => onChange([...drafts, createStaffExtraServiceDraft("other", showApprovalToggle)])}
-                  className="h-8 gap-1.5 rounded-xl border-amber-300 bg-background text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 cursor-pointer"
-                >
-                  <Plus className="size-3.5" />
-                  <span>{addLabel}</span>
-                </Button>
+                availableCategories.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={disabled || !canAddMore}
+                    onClick={() => {
+                      if (!nextAvailableCategory) return;
+                      onChange([...drafts, createStaffExtraServiceDraft(nextAvailableCategory, showApprovalToggle)]);
+                    }}
+                    className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
+                  >
+                    <Plus className="size-3.5" />
+                    <span>{addLabel}</span>
+                  </Button>
+                ) : <span />
               ) : <span />}
               {onSaveOnly && (
                 <Button
@@ -370,7 +349,7 @@ export function MawasimExtraServicesEditor({
                   variant="outline"
                   disabled={disabled || savePending}
                   onClick={onSaveOnly}
-                  className="gap-1.5 rounded-xl border-amber-400 bg-background text-xs font-bold text-amber-900 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-200 cursor-pointer"
+                  className="gap-1.5 rounded-xl border-primary/35 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
                 >
                   {savePending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
                   <span>{saveLabel}</span>
