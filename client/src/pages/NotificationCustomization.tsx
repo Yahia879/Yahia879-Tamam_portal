@@ -1015,14 +1015,14 @@ export default function NotificationCustomization() {
       category: "mawasim",
       categoryNameAr: "برنامج مواسم",
       nameAr: "قبول واعتماد طلب برنامج مواسم (كلي أو جزئي)",
-      description: "إشعار المستفيد بالخدمات المعتمدة وكميات كل خدمة في برنامج مواسم مع الملاحظات",
+      description: "يظهر «الملاحظات: {السبب}» في الرسالة فقط عند كتابة ملاحظة في اعتماد الطلب.",
       defaultTemplate: MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE,
       variables: [
         { placeholder: "{رقم_الطلب}", nameAr: "رقم الطلب" },
         { placeholder: "{اسم_المسجد}", nameAr: "اسم المسجد" },
         { placeholder: "{الخدمات_المعتمدة}", nameAr: "الخدمات المعتمدة مع كمياتها ووحداتها" },
         { placeholder: "{تفاصيل_الجدولة}", nameAr: "تفاصيل جدولة التنفيذ" },
-        { placeholder: "{السبب}", nameAr: "السبب / الملاحظة" }
+        { placeholder: "{السبب}", nameAr: "نص الملاحظة فقط (اختياري)" }
       ]
     },
     {
@@ -1677,6 +1677,9 @@ export default function NotificationCustomization() {
   const lastInitializedTriggerId = useRef<string | null>(null);
   const debounceTimerRef = useRef<any>(null);
 
+  const variableChipHtml = (placeholder: string) =>
+    `<span dir="rtl" data-placeholder="${placeholder}" contenteditable="false" class="relative inline-flex items-center bg-[#09707e]/10 dark:bg-[#09707e]/20 text-[#09707e] dark:text-teal-350 ps-6 pe-2.5 py-0.5 rounded-lg border border-[#09707e]/25 dark:border-[#09707e]/40 text-[11px] sm:text-xs font-bold mx-1.5 select-all cursor-grab active:cursor-grabbing align-middle" draggable="true" data-type="variable-chip">${placeholder}<button type="button" class="absolute -top-1.5 -start-1.5 inline-flex items-center justify-center w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-red-50 hover:bg-red-500 text-red-600 hover:text-white rounded-full text-[10px] font-extrabold transition-all duration-150 select-none shadow-xs border border-red-200/80 dark:bg-red-950/60 dark:border-red-900/60 leading-none cursor-pointer">×</button></span>`;
+
   // تحويل القالب من نص عادي إلى HTML يحتوي على أزرار المتغيرات كـ spans غير قابلة للتعديل
   const convertTemplateToHtml = (template: string, variables: { placeholder: string; nameAr: string }[]) => {
     let html = template;
@@ -1690,10 +1693,7 @@ export default function NotificationCustomization() {
     variables.forEach(v => {
       const escapedPlaceholder = v.placeholder.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
       const regex = new RegExp(escapedPlaceholder, 'g');
-      html = html.replace(
-        regex,
-        `<span data-placeholder="${v.placeholder}" contenteditable="false" class="relative inline-flex items-center bg-[#09707e]/10 dark:bg-[#09707e]/20 text-[#09707e] dark:text-teal-350 pr-6 pl-2.5 py-0.5 rounded-lg border border-[#09707e]/25 dark:border-[#09707e]/40 text-[11px] sm:text-xs font-bold mx-1.5 select-all cursor-grab active:cursor-grabbing align-middle" draggable="true" data-type="variable-chip">${v.placeholder}<button type="button" class="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-red-50 hover:bg-red-500 text-red-600 hover:text-white rounded-full text-[10px] font-extrabold transition-all duration-150 select-none shadow-xs border border-red-200/80 dark:bg-red-950/60 dark:border-red-900/60 leading-none cursor-pointer">×</button></span>`
-      );
+      html = html.replace(regex, variableChipHtml(v.placeholder));
     });
     return html;
   };
@@ -1881,7 +1881,11 @@ export default function NotificationCustomization() {
 
   const getTemplateMessage = (triggerId: string) => {
     const custom = customTemplates?.find(t => t.triggerId === triggerId);
-    if (custom) return custom.templateMessage;
+    if (custom) {
+      return triggerId === MAWASIM_APPROVAL_TRIGGER
+        ? custom.templateMessage.replaceAll("{سطر_الملاحظات}", "الملاحظات: {السبب}")
+        : custom.templateMessage;
+    }
     const trigger = NOTIFICATION_TRIGGERS.find(t => t.id === triggerId)
       || BENEFICIARY_NOTIFICATION_TRIGGERS.find(t => t.id === triggerId);
     return trigger?.defaultTemplate || "";
@@ -1934,6 +1938,9 @@ export default function NotificationCustomization() {
     if (triggerId.startsWith("custody_")) {
       samples["{رقم_الطلب}"] = "CR-2026-0001";
     }
+    if (triggerId === MAWASIM_APPROVAL_TRIGGER) {
+      samples["{السبب}"] = "يُرجى التنسيق مع الإمام قبل التنفيذ.";
+    }
     Object.entries(samples).forEach(([placeholder, sample]) => {
       template = template.replace(new RegExp(placeholder, 'g'), sample);
     });
@@ -1972,7 +1979,7 @@ export default function NotificationCustomization() {
   const handleInsertVariable = (placeholder: string) => {
     if (!editorRef.current || !selectedTriggerForEdit) return;
 
-    const chipHtml = `<span data-placeholder="${placeholder}" contenteditable="false" class="relative inline-flex items-center bg-[#09707e]/10 dark:bg-[#09707e]/20 text-[#09707e] dark:text-teal-350 pr-6 pl-2.5 py-0.5 rounded-lg border border-[#09707e]/25 dark:border-[#09707e]/40 text-[11px] sm:text-xs font-bold mx-1.5 select-all cursor-grab active:cursor-grabbing align-middle" draggable="true" data-type="variable-chip">${placeholder}<button type="button" class="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-red-50 hover:bg-red-500 text-red-600 hover:text-white rounded-full text-[10px] font-extrabold transition-all duration-150 select-none shadow-xs border border-red-200/80 dark:bg-red-950/60 dark:border-red-900/60 leading-none cursor-pointer">×</button></span> `;
+    const chipHtml = `${variableChipHtml(placeholder)} `;
 
     editorRef.current.focus();
 
@@ -2123,14 +2130,14 @@ export default function NotificationCustomization() {
     const placeholder = editorRef.current?.querySelector('[data-type="drop-placeholder"]');
     if (placeholder) {
       const data = e.dataTransfer.getData('text/plain');
-      if (data && selectedTriggerForEdit) {
+      if (data && selectedTriggerForEdit?.variables?.some((variable: { placeholder: string }) => variable.placeholder === data)) {
         // إزالة العنصر الأصلي المسحوب لتفادي التكرار
         const draggedElement = editorRef.current?.querySelector('.is-dragging');
         if (draggedElement) {
           draggedElement.remove();
         }
 
-        const chipHtml = `<span data-placeholder="${data}" contenteditable="false" class="relative inline-flex items-center bg-[#09707e]/10 dark:bg-[#09707e]/20 text-[#09707e] dark:text-teal-350 pr-6 pl-2.5 py-0.5 rounded-lg border border-[#09707e]/25 dark:border-[#09707e]/40 text-[11px] sm:text-xs font-bold mx-1.5 select-all cursor-grab active:cursor-grabbing align-middle" draggable="true" data-type="variable-chip">${data}<button type="button" class="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-red-50 hover:bg-red-500 text-red-600 hover:text-white rounded-full text-[10px] font-extrabold transition-all duration-150 select-none shadow-xs border border-red-200/80 dark:bg-red-950/60 dark:border-red-900/60 leading-none cursor-pointer">×</button></span> `;
+        const chipHtml = `${variableChipHtml(data)} `;
         
         const tempDiv = document.createElement("div");
         tempDiv.innerHTML = chipHtml;
@@ -2143,7 +2150,7 @@ export default function NotificationCustomization() {
         
         placeholder.replaceWith(fragment);
       } else {
-        placeholder.remove();
+        placeholder.replaceWith(document.createTextNode(data));
       }
     }
     
@@ -3016,6 +3023,9 @@ export default function NotificationCustomization() {
                                       <TableCell className="py-3 sm:py-4 pr-4 sm:pr-6 text-right">
                                         <div className="font-semibold text-xs sm:text-sm text-foreground">{trig.nameAr}</div>
                                         {renderTruncatedPreview(trig.id)}
+                                        {trig.id === MAWASIM_APPROVAL_TRIGGER && (
+                                          <p className="mt-1 text-[11px] text-muted-foreground">{trig.description}</p>
+                                        )}
                                       </TableCell>
                                       {canEditBeneficiaryFormats && (
                                         <TableCell className="text-center py-3 sm:py-4">
@@ -3077,6 +3087,9 @@ export default function NotificationCustomization() {
                                       <div className="min-w-0 flex-1">
                                         <div className="font-semibold text-xs sm:text-sm text-foreground">{trig.nameAr}</div>
                                         {renderTruncatedPreview(trig.id)}
+                                        {trig.id === MAWASIM_APPROVAL_TRIGGER && (
+                                          <p className="mt-1 text-[11px] text-muted-foreground">{trig.description}</p>
+                                        )}
                                       </div>
                                       {canEditBeneficiaryFormats && (
                                         <Button
@@ -3125,30 +3138,37 @@ export default function NotificationCustomization() {
 
         {/* مودال تخصيص رسالة الإشعار */}
         <Dialog open={isEditTemplateOpen} onOpenChange={setIsEditTemplateOpen}>
-          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto text-right p-4 sm:p-6" dir="rtl" showCloseButton={false}>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto text-start p-4 sm:p-6" dir="rtl" lang="ar" showCloseButton={false}>
             {/* زر إغلاق مخصص لتفادي تداخله جهة اليمين مع العناوين العربية */}
             <DialogClose className="absolute top-4 sm:top-5 left-4 sm:left-5 text-muted-foreground hover:text-foreground opacity-75 hover:opacity-100 transition-all rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-slate-900 border border-transparent hover:border-border/40 focus:outline-none select-none active:scale-95 shadow-sm">
               <X className="h-4 w-4 sm:h-5 sm:w-5" />
               <span className="sr-only">إغلاق</span>
             </DialogClose>
-            <DialogHeader className="text-right">
+            <DialogHeader className="pe-8 text-start sm:text-start">
               <DialogTitle className="text-base sm:text-lg font-bold text-foreground flex items-center justify-start gap-2">
                 <Pencil className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                 <span>تخصيص نص رسالة الإشعار</span>
               </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground mt-1 text-right">
+              <DialogDescription className="text-xs text-muted-foreground mt-1 text-start">
                 قم بتخصيص صياغة الإشعار للحدث: <strong className="text-foreground">{selectedTriggerForEdit?.nameAr}</strong>
               </DialogDescription>
+              {selectedTriggerForEdit?.id === MAWASIM_APPROVAL_TRIGGER && (
+                <p className="text-xs text-muted-foreground">{selectedTriggerForEdit.description}</p>
+              )}
             </DialogHeader>
 
-            <div className="space-y-4 my-4 text-right">
+            <div className="space-y-4 my-4 text-start">
               <div className="space-y-2">
-                <label className="text-xs sm:text-sm font-bold text-foreground block text-right">
+                <div id="template-editor-label" className="text-xs sm:text-sm font-bold text-foreground">
                   نص رسالة الإشعار:
-                </label>
+                </div>
                 <div
                   ref={editorRefCallback}
                   id="template-editor"
+                  dir="rtl"
+                  role="textbox"
+                  aria-labelledby="template-editor-label"
+                  aria-multiline="true"
                   contentEditable
                   suppressContentEditableWarning
                   onInput={debouncedSyncContent}
@@ -3158,8 +3178,7 @@ export default function NotificationCustomization() {
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
                   onDragEnd={handleDragEnd}
-                  className="w-full min-h-[120px] max-h-[250px] overflow-y-auto rounded-xl border border-border bg-background p-3 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-500/20 leading-relaxed text-right rtl cursor-text scrollbar-thin"
-                  style={{ direction: 'rtl' }}
+                  className="w-full min-h-[120px] max-h-[250px] overflow-y-auto whitespace-pre-wrap rounded-xl border border-border bg-background p-3 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-500/20 leading-relaxed text-start cursor-text scrollbar-thin"
                 />
               </div>
 

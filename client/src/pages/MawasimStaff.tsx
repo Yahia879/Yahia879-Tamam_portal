@@ -48,6 +48,7 @@ import {
   isSeasonalCapacityExhausted,
   normalizeSeasonalReviewStatus,
   seasonalCapacity,
+  seasonalExtraServiceItemSchema,
   seasonalMosqueLimit,
   seasonalServiceIds,
   seasonalServiceLimitLabel,
@@ -1429,7 +1430,7 @@ export function MawasimRequestDetailsPage() {
                   )}
                 </div>
               </header>
-              <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}-${JSON.stringify(data.request.extraServices)}`}
+              <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals?.services ?? {})}`}
                 request={data.request} season={data.season} employees={data.employees}
                 tab={{ active: activeTab, onChange: changeTab }}
                 canApprove={canApprove} canRevokeApproval={canRevokeApproval}
@@ -2057,14 +2058,23 @@ export function RequestDetails({
   const { men, women } = request.snapshot;
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [approvalConfirmation, setApprovalConfirmation] = useState<
-    | { action: "approve"; quantities: SeasonalQuantities; extraIds: string[]; newExtras: SeasonalExtraServiceItem[]; note: string }
+    | {
+        action: "approve";
+        quantities: SeasonalQuantities;
+        selectedExtras: SeasonalExtraServiceItem[];
+        extraQuantityChanges: Record<string, number>;
+        newExtras: SeasonalExtraServiceItem[];
+        note: string;
+      }
     | { action: "revoke" }
     | null
   >(null);
   const [draftExtras, setDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
   const [showExtraErrors, setShowExtraErrors] = useState(false);
   const [showPostApprovalExtraEditor, setShowPostApprovalExtraEditor] = useState(false);
+  const [savedExtraId, setSavedExtraId] = useState<string | null>(null);
 
+  const extraServices = request.extraServices ?? [];
   const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
   const showRevokeApproval = canRevokeApproval && canRevokeSeasonalApproval(request);
@@ -2074,23 +2084,18 @@ export function RequestDetails({
     ? approvedSummary.approvedServices.filter(service => (service !== "carpet" || men) &&
         !(request.workOrders ?? []).some(order => (order.status === "completed" || order.closure) && order.services.includes(service)))
     : [];
-  const reviewableServices = seasonalServiceIds.filter(service => {
-    if (service === "carpet" && !men) return false;
-    const pending = getServiceApprovalStatus(request, service) === "pending" &&
-      ((request.requested[service] ?? 0) > 0 || Boolean(request.specialRequest));
-    return pending || (editingApproved && editableApprovedServices.includes(service));
-  });
+  const pendingStandardServices = pendingSummary.pendingServices.filter(service => service !== "carpet" || men);
+  const reviewableServices = seasonalServiceIds.filter(service =>
+    pendingStandardServices.includes(service) || (editingApproved && editableApprovedServices.includes(service)),
+  );
 
-  const [selectedServices, setSelectedServices] = useState<SeasonalService[]>(() =>
-    reviewableServices.filter(s => (request.requested[s] ?? 0) > 0 && getServiceApprovalStatus(request, s) === "pending"),
-  );
-  const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
-    pendingSummary.pendingExtras.map(ex => ex.id),
-  );
+  const [selectedServices, setSelectedServices] = useState<SeasonalService[]>(pendingStandardServices);
+  const [unselectedExtraIds, setUnselectedExtraIds] = useState<string[]>([]);
+  const [extraQuantityInputs, setExtraQuantityInputs] = useState<Record<string, string>>({});
   const [approved, setApproved] = useState<SeasonalQuantities>(() => ({ ...request.requested, ...request.approved }));
   const [note, setNote] = useState("");
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
-  const servicesSummaryRef = useRef<HTMLDivElement>(null);
+  const reviewSectionRef = useRef<HTMLElement>(null);
   const key = { seasonId: request.seasonId, requestId: request.id };
 
   const review = trpc.mawasim.review.useMutation({
@@ -2098,9 +2103,9 @@ export function RequestDetails({
       setApprovalConfirmation(null);
       setEditingApproved(false);
       setDraftExtras([]);
+      setExtraQuantityInputs({});
       setShowExtraErrors(false);
       refresh(changes);
-      if (input.extraServices?.length) servicesSummaryRef.current?.scrollIntoView({ block: "start" });
       if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
       else if (onApproved) onApproved();
       else toast.success("تم اعتماد الخدمات المحددة بنجاح.");
@@ -2110,13 +2115,13 @@ export function RequestDetails({
   });
 
   const addExtraServices = trpc.mawasim.addExtraServices.useMutation({
-    onSuccess: async changes => {
-      servicesSummaryRef.current?.scrollIntoView({ block: "start" });
-      await refresh(changes);
+    onSuccess: async (changes, input) => {
       setDraftExtras([]);
       setShowExtraErrors(false);
       setShowPostApprovalExtraEditor(false);
-      toast.success("تمت إضافة الخدمات الإضافية إلى الطلب بنجاح.");
+      setSavedExtraId(input.extraServices[0]?.id ?? null);
+      await refresh(changes);
+      toast.success("تمت إضافة الخدمات إلى قائمة الخدمات بانتظار الاعتماد.");
     },
     onError: (error: { message: string }) => toast.error(error.message),
   });
@@ -2146,6 +2151,14 @@ export function RequestDetails({
     !["completed", "rejected"].includes(request.status) &&
     (request.status === "submitted" || pendingSummary.hasPending || editingApproved);
 
+  const savedExtraIsPending = pendingSummary.pendingExtras.some(extra => extra.id === savedExtraId);
+  useEffect(() => {
+    if (activeTab === "services" && savedExtraIsPending && reviewSectionRef.current) {
+      reviewSectionRef.current.scrollIntoView({ block: "start" });
+      setSavedExtraId(null);
+    }
+  }, [activeTab, savedExtraIsPending]);
+
   const handleDeclineClick = () => {
     if (!note.trim()) {
       toast.error("يرجى كتابة سبب الاعتذار في خانة الملاحظة أولاً.");
@@ -2162,8 +2175,13 @@ export function RequestDetails({
 
   const quantitiesToSave: SeasonalQuantities = {};
   const selectedStandard = reviewableServices.filter(service => selectedServices.includes(service));
-  const extrasToSave = pendingSummary.pendingExtras.filter(extra => selectedExtraIds.includes(extra.id)).map(extra => extra.id);
-  const invalidQuantity = selectedStandard.some(service => !Number.isSafeInteger(approved[service]) || (approved[service] ?? 0) <= 0);
+  const getExtraQuantity = (extra: SeasonalExtraServiceItem) => extraQuantityInputs[extra.id] ?? extra.quantity;
+  const selectedExtras = pendingSummary.pendingExtras
+    .filter(extra => !unselectedExtraIds.includes(extra.id))
+    .map(extra => ({ ...extra, quantity: Number(getExtraQuantity(extra)) }));
+  const invalidQuantity =
+    selectedStandard.some(service => !Number.isSafeInteger(approved[service]) || (approved[service] ?? 0) <= 0) ||
+    selectedExtras.some(extra => !seasonalExtraServiceItemSchema.shape.quantity.safeParse(extra.quantity).success);
   for (const service of selectedStandard) {
     const quantity = approved[service] ?? 0;
     if (quantity > 0 && (getServiceApprovalStatus(request, service) !== "approved" || quantity !== request.approved?.[service])) {
@@ -2171,8 +2189,7 @@ export function RequestDetails({
     }
   }
   const hasNewExtrasToSave = draftExtras.length > 0;
-  const hasApprovedDraftExtras = extraValidation.approvedIds.length > 0;
-  const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || extrasToSave.length > 0 || hasApprovedDraftExtras);
+  const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || selectedExtras.length > 0);
 
   const handleSaveDraftExtrasOnly = () => {
     if (!canApprove || isReviewPending || deleteRequest.isPending || draftExtras.length === 0) return;
@@ -2184,8 +2201,6 @@ export function RequestDetails({
     addExtraServices.mutate({
       ...key,
       extraServices: extraValidation.items,
-      approvedExtraServiceIds: extraValidation.approvedIds,
-      ...(note.trim() ? { note: note.trim() } : {}),
     });
   };
 
@@ -2199,7 +2214,12 @@ export function RequestDetails({
     setApprovalConfirmation({
       action: "approve",
       quantities: quantitiesToSave,
-      extraIds: [...extrasToSave, ...extraValidation.approvedIds],
+      selectedExtras,
+      extraQuantityChanges: Object.fromEntries(
+        selectedExtras
+          .filter(extra => Object.hasOwn(extraQuantityInputs, extra.id))
+          .map(extra => [extra.id, extra.quantity]),
+      ),
       newExtras: extraValidation.items,
       note,
     });
@@ -2215,7 +2235,10 @@ export function RequestDetails({
     review.mutate({
       ...key,
       approved: approvalConfirmation.quantities,
-      approvedExtraServiceIds: approvalConfirmation.extraIds,
+      approvedExtraServiceIds: approvalConfirmation.selectedExtras.map(extra => extra.id),
+      ...(Object.keys(approvalConfirmation.extraQuantityChanges).length > 0
+        ? { approvedExtraServiceQuantities: approvalConfirmation.extraQuantityChanges }
+        : {}),
       ...(approvalConfirmation.newExtras.length > 0 ? { extraServices: approvalConfirmation.newExtras } : {}),
       note: approvalConfirmation.note,
     });
@@ -2228,7 +2251,7 @@ export function RequestDetails({
   };
 
   const toggleApprovalExtra = (extraId: string) => {
-    setSelectedExtraIds(prev =>
+    setUnselectedExtraIds(prev =>
       prev.includes(extraId) ? prev.filter(id => id !== extraId) : [...prev, extraId],
     );
   };
@@ -2236,7 +2259,6 @@ export function RequestDetails({
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
   );
-  const extraServices = request.extraServices ?? [];
   const availableExtraCategories = getAvailableSeasonalExtraCategories(request);
   const firstExtraCategory = availableExtraCategories[0];
   const canAddExtraServices = canApprove && !["completed", "rejected"].includes(request.status) &&
@@ -2649,7 +2671,7 @@ export function RequestDetails({
       )}
 
       {/* Services Quantities Summary */}
-      <div ref={servicesSummaryRef} className="scroll-mt-24 overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xs">
+      <div id="mawasim-services-summary" className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xs">
         <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-4 py-2.5">
           <h4 className="flex items-center gap-2 text-xs font-bold text-foreground">
             <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -2821,11 +2843,11 @@ export function RequestDetails({
 
       {/* Review Actions (Stage 1: Partial or Full Approval — NO Mandatory Date!) */}
       {showReviewSection && (
-        <section className="space-y-3 rounded-2xl border border-primary/25 bg-primary/[0.03] p-4">
+        <section ref={reviewSectionRef} aria-label="اعتماد خدمات الطلب" className="scroll-mt-24 space-y-3 rounded-2xl border border-primary/25 bg-primary/[0.03] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-bold text-foreground">
-                {approvedSummary.hasApproved
+                {approvedSummary.hasApproved || request.status === "approved" || request.status === "scheduled"
                   ? editingApproved ? "مراجعة الكميات المعتمدة والخدمات المؤجلة" : "استكمال اعتماد الخدمات المؤجلة في الطلب"
                   : "1. مراجعة الطلب والاعتماد وحجز السعة (كلي أو جزئي)"}
               </h4>
@@ -2843,8 +2865,7 @@ export function RequestDetails({
             </p>
           )}
 
-          {/* Standard services with per-service partial approval checkboxes */}
-          {reviewableServices.length > 0 && (
+          {(reviewableServices.length > 0 || pendingSummary.pendingExtras.length > 0) && (
             <div className="grid gap-2.5 sm:grid-cols-2">
               {reviewableServices.map(service => {
                 const { label, unit, scale } = seasonalServices[service];
@@ -2899,42 +2920,45 @@ export function RequestDetails({
                   </div>
                 );
               })}
-            </div>
-          )}
-
-          {/* Extra services pending approval */}
-          {pendingSummary.pendingExtras.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-foreground">خدمات إضافية بانتظار الاعتماد:</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {pendingSummary.pendingExtras.map(extra => {
-                  const isChecked = selectedExtraIds.includes(extra.id);
-                  return (
-                    <label
-                      key={extra.id}
-                      className={cn(
-                        "flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition-colors",
-                        isChecked
-                          ? "border-amber-400 bg-background shadow-2xs"
-                          : "border-border/60 bg-muted/20 opacity-80",
-                      )}
-                    >
+              {pendingSummary.pendingExtras.map(extra => {
+                const isChecked = !unselectedExtraIds.includes(extra.id);
+                return (
+                  <div
+                    key={extra.id}
+                    className={cn(
+                      "rounded-xl border p-3 transition-colors",
+                      isChecked
+                        ? "border-primary/45 bg-background shadow-2xs"
+                        : "border-border/60 bg-muted/20 opacity-80",
+                    )}
+                  >
+                    <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
                       <span className="flex items-center gap-2">
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() => toggleApprovalExtra(extra.id)}
-                        />
-                        <span className="font-bold text-foreground">
-                          {extra.title} ({extra.quantity} {extra.unit})
-                        </span>
+                        <Checkbox checked={isChecked} onCheckedChange={() => toggleApprovalExtra(extra.id)} />
+                        <span className="text-xs font-bold text-foreground">{extra.title}</span>
                       </span>
                       <Badge variant="outline" className="text-[10px]">
-                        {isChecked ? "سيُعتمد الآن" : "مؤجل"}
+                        {isChecked ? "سيُعتمد الآن" : "مؤجل لاحقاً"}
                       </Badge>
                     </label>
-                  );
-                })}
-              </div>
+                    <MawasimField label={`الكمية المعتمدة (${extra.unit})`}>
+                      <Input
+                        id={`approved-quantity-${extra.id}`}
+                        type="number"
+                        min="0"
+                        step="any"
+                        disabled={!isChecked || isReviewPending}
+                        className="h-9 rounded-lg bg-background tabular-nums"
+                        value={getExtraQuantity(extra)}
+                        onChange={event => {
+                          const value = event.target.value;
+                          setExtraQuantityInputs(previous => ({ ...previous, [extra.id]: value }));
+                        }}
+                      />
+                    </MawasimField>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -2946,7 +2970,7 @@ export function RequestDetails({
             showErrors={showExtraErrors}
             disabled={isReviewPending || deleteRequest.isPending}
             title={editingApproved ? "إضافة خدمات إضافية أثناء اعتماد الكميات" : "إضافة خدمات إضافية للطلب"}
-            description="يمكنك إرفاق خدمات إضافية مع المراجعة أو حفظها مباشرة."
+            description="تظهر الخدمات هنا بانتظار الاعتماد بعد حفظها."
             onSaveOnly={handleSaveDraftExtrasOnly}
             savePending={addExtraServices.isPending}
           />}
@@ -3187,20 +3211,12 @@ export function RequestDetails({
                   <span className="font-semibold">{displayQuantity(service, approvalConfirmation.quantities[service] ?? 0)} {seasonalServices[service].unit}</span>
                 </li>
               ))}
-              {pendingSummary.pendingExtras.filter(extra => approvalConfirmation.extraIds.includes(extra.id)).map(extra => (
+              {approvalConfirmation.selectedExtras.map(extra => (
                 <li key={extra.id} className="flex flex-wrap justify-between gap-x-3">
                   <span>{extra.title}</span>
                   <span className="font-semibold">{extra.quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} {extra.unit}</span>
                 </li>
               ))}
-              {approvalConfirmation.newExtras
-                .filter(extra => approvalConfirmation.extraIds.includes(extra.id))
-                .map(extra => (
-                  <li key={extra.id} className="flex flex-wrap justify-between gap-x-3">
-                    <span>+ {extra.title}</span>
-                    <span className="font-semibold">{extra.quantity.toLocaleString("ar-SA", { maximumSignificantDigits: 21 })} {extra.unit}</span>
-                  </li>
-                ))}
             </ul>
           )}
           {(isRevocation ? revokeApproval.error : review.error) && (

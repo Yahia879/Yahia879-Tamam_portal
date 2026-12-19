@@ -1123,10 +1123,28 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       expect(approval?.message).toContain(approvedServices);
       expect(approval?.message).not.toContain("تعطير المسجد");
       expect(approval?.message).toContain("موعد التنفيذ المجدول 2026-04-22");
+      expect(approval?.message).toContain("الملاحظات: اعتماد الخدمات المحددة");
       expect(approval?.renderTemplate?.("اعتماد طلب {رقم_الطلب} لمسجد {اسم_المسجد}.")).toBe(
         `اعتماد طلب 91 لمسجد مسجد النور.\nالخدمات المعتمدة: ${approvedServices}.`,
       );
       expect(approval?.renderTemplate?.("تم اعتماد {الخدمات_المعتمدة}.")).toBe(`تم اعتماد ${approvedServices}.`);
+      expect(approval?.renderTemplate?.("تم اعتماد {الخدمات_المعتمدة}. الملاحظات: {السبب}")).toContain("الملاحظات: اعتماد الخدمات المحددة");
+
+      notifMocks.createNotification.mockClear();
+      state.lockedRequestRow = { ...state.lockedRequestRow, reviewNote: "ملاحظة سابقة" };
+      await adminApi.review({ seasonId: 10, requestId: 91, approved: { water: 8 }, note: "   " });
+      const approvalWithoutNotes = notifMocks.createNotification.mock.calls.find(([notification]) =>
+        notification.triggerId === "beneficiary_mawasim_request_approved",
+      )?.[0];
+      expect(approvalWithoutNotes?.message).toContain("سقيا الماء: ٨ كرتون");
+      expect(approvalWithoutNotes?.message).not.toMatch(/الملاحظات|ملاحظة سابقة/);
+      expect(approvalWithoutNotes?.message).not.toContain("{السبب}");
+      expect(approvalWithoutNotes?.renderTemplate?.("تم اعتماد {الخدمات_المعتمدة}. الملاحظات: {السبب}")).toBe(
+        "تم اعتماد سقيا الماء: ٨ كرتون.",
+      );
+      expect(approvalWithoutNotes?.renderTemplate?.("تم اعتماد {الخدمات_المعتمدة}.\n{سطر_الملاحظات}\nشكرًا لكم.")).toBe(
+        "تم اعتماد سقيا الماء: ٨ كرتون.\nشكرًا لكم.",
+      );
 
       notifMocks.createNotification.mockClear();
       await adminApi.review({
@@ -1338,6 +1356,45 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }));
   });
 
+  it("approves additional water without requiring a note for a quantity increase", async () => {
+    const api = callerFor({ id: 25, role: "project_manager" });
+    const source = { seasonId: 2, requestId: 145 };
+    const settings = buildSettings();
+    settings.services.carpet = { ...settings.services.carpet, capacity: 300_000, budgetHalalas: 0 };
+    settings.services.maintenance = { ...settings.services.maintenance, enabled: true, capacity: 10 };
+    state.seasons = [{ id: 2, managerId: 25, settings }];
+    state.grantedPermissions = ["mawasim.view_assigned", "mawasim.approve_requests"];
+    const request = {
+      id: 145, seasonId: 2, status: "submitted", mosqueName: "مسجد النور", applicantId: 42,
+      approved: null, requested: { carpet: 200_000, maintenance: 1 },
+      specialRequest: "تنسيق تنفيذ الخدمات",
+      snapshot: { men: { lengthCm: 4000, widthCm: 5000 } },
+    };
+    state.lockedRequestRow = request;
+
+    await expect(api.review({ ...source, approved: { water: 10 }, note: "" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("نموذج الخدمات الإضافية"),
+    });
+
+    const waterExtra = { id: "extra-water", category: "water" as const, title: "سقيا الماء", quantity: 10, unit: "كرتون", costHalalas: 0 };
+    const added = await api.addExtraServices({ ...source, extraServices: [waterExtra] });
+    expect(added.serviceApprovals.extraServices?.[waterExtra.id]?.status).toBe("pending");
+    state.lockedRequestRow = { ...request, ...added };
+
+    await expect(api.review({
+      ...source,
+      approved: request.requested,
+      approvedExtraServiceIds: [waterExtra.id],
+      note: "",
+    })).resolves.toMatchObject({
+      status: "approved",
+      approved: request.requested,
+      serviceApprovals: { extraServices: { [waterExtra.id]: { status: "approved" } } },
+    });
+    expect(state.updatedMosques.at(-1)?.vals.approved).not.toHaveProperty("water");
+  });
+
   it("adds distinct extra services during review and preserves them through approval revocation", async () => {
     const api = callerFor({ id: 25, role: "projects_office" });
     const source = { seasonId: 10, requestId: 93 };
@@ -1365,6 +1422,22 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
     await expect(api.addExtraServices({ ...source, extraServices: [reviewExtra, { ...reviewExtra, id: "ex_duplicate" }] }))
       .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
+
+    state.lockedRequestRow = {
+      ...baseRequest,
+      status: "approved",
+      serviceApprovals: { services: { carpet: { status: "pending" } } },
+    };
+    const deferredStandard = { ...reviewExtra, category: "carpet" as const, title: "غسيل الفرش", unit: "م²" };
+    await expect(api.addExtraServices({ ...source, extraServices: [deferredStandard] }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
+    const addedToApproved = await api.addExtraServices({ ...source, extraServices: [reviewExtra] });
+    expect(addedToApproved.serviceApprovals.extraServices).toMatchObject({
+      ex_old: { status: "approved" },
+      ex_rev: { status: "pending" },
+    });
+
+    state.lockedRequestRow = baseRequest;
     const addedPending = await api.addExtraServices({ ...source, extraServices: [reviewExtra], approveImmediately: false });
     expect(addedPending.status).toBe("submitted");
     expect(addedPending.extraServices).toEqual([existingExtra, reviewExtra]);
@@ -1380,19 +1453,32 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     const approvalExtra = { id: "ex_qty", category: "fragrance" as const, title: "تعطير المسجد", quantity: 3, unit: "مسجد", costHalalas: 30_000 };
     await expect(api.review({ ...source, approved: { water: 15 }, extraServices: [duplicateStandard], note: "" }))
       .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
+    await expect(api.review({ ...source, approved: { water: 15 }, approvedExtraServiceIds: [],
+      approvedExtraServiceQuantities: { ex_rev: 9.5 }, note: "" }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    notifMocks.createNotification.mockClear();
     const reviewed = await api.review({
       ...source,
       approved: { water: 15 },
       extraServices: [approvalExtra],
       approvedExtraServiceIds: ["ex_rev", "ex_qty"],
+      approvedExtraServiceQuantities: { ex_rev: 9.5 },
       note: "اعتماد الكميات والخدمات الإضافية",
     });
     expect(reviewed.status).toBe("approved");
-    expect(reviewed.extraServices).toEqual([existingExtra, reviewExtra, approvalExtra]);
+    expect(reviewed.extraServices).toEqual([existingExtra, { ...reviewExtra, quantity: 9.5 }, approvalExtra]);
+    expect(state.updatedMosques.at(-1)?.vals.extraServices).toEqual(reviewed.extraServices);
+    expect(notifMocks.createNotification).toHaveBeenCalledWith(expect.objectContaining({
+      triggerId: "beneficiary_mawasim_request_approved",
+      message: expect.stringContaining("صيانة دورات المياه والكهرباء: ٩٫٥ مسجد"),
+    }));
     expect(reviewed.serviceApprovals.extraServices?.ex_rev).toMatchObject({ status: "approved" });
     expect(reviewed.serviceApprovals.extraServices?.ex_qty).toMatchObject({ status: "approved" });
 
     state.lockedRequestRow = { ...baseRequest, ...reviewed, workOrders: [] };
+    await expect(api.review({ ...source, approved: {}, approvedExtraServiceIds: ["ex_rev"],
+      approvedExtraServiceQuantities: { ex_rev: 12 }, note: "" }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     state.grantedPermissions.push("mawasim.revoke_approval");

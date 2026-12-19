@@ -2,7 +2,7 @@ import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { defaultSeasonalSettings } from "../shared/mawasim";
 
-const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), revoke: vi.fn(), addExtra: vi.fn(), reschedule: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null, onExtraSaved: null as ((data: unknown) => Promise<void>) | null }));
+const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), revoke: vi.fn(), addExtra: vi.fn(), reschedule: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null, onExtraSaved: null as ((data: unknown, input: unknown) => Promise<void>) | null }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -14,6 +14,7 @@ vi.mock("react", async original => ({
   },
   useRef: () => ({ current: null }),
   useMemo: (factory: () => unknown) => factory(),
+  useEffect: () => undefined,
 }));
 vi.mock("@/lib/trpc", () => ({ trpc: { mawasim: {
   photos: { useQuery: () => ({}) },
@@ -89,6 +90,42 @@ it("waits for confirmation before approving and shows a receipt only after succe
   expect(text(receipt)).toContain("#93");
 });
 
+it("offers only requested services for review and approves additional water as an extra", async () => {
+  const { RequestDetails } = await import("../client/src/pages/MawasimStaff");
+  const waterExtra = { id: "extra-water", category: "water" as const, title: "سقيا الماء", quantity: 10, unit: "كرتون", costHalalas: 0 };
+  let request = {
+    id: 145, seasonId: 2, mosqueName: "مسجد النور", status: "submitted", contact: { name: "إمام تجريبي" },
+    requested: { carpet: 200_000, maintenance: 1 }, specialRequest: "تنسيق تنفيذ الخدمات",
+    snapshot: { city: "أبها", worshippers: 100, men: { lengthCm: 4000, widthCm: 5000 } },
+  } as Parameters<typeof RequestDetails>[0]["request"];
+  const season = { id: 2, settings: defaultSeasonalSettings() } as Parameters<typeof RequestDetails>[0]["season"];
+  const render = () => {
+    state.cursor = 0;
+    return elements(RequestDetails({ request, season, canApprove: true, refresh: vi.fn() }));
+  };
+  const review = () => render().find(el => el.props["aria-label"] === "اعتماد خدمات الطلب");
+  expect(text(review())).toContain("غسيل الفرش");
+  expect(text(review())).toContain("صيانة دورات المياه والكهرباء");
+  expect(text(review())).not.toMatch(/سقيا الماء|ضبط الصوتيات|تعطير المسجد/);
+
+  request = {
+    ...request,
+    extraServices: [waterExtra],
+    serviceApprovals: { extraServices: { [waterExtra.id]: { status: "pending" } } },
+  };
+  expect(text(review()).match(/سقيا الماء/g)).toHaveLength(1);
+  expect(elements(review()).find(el => el.props.id === "approved-quantity-extra-water")?.props.value).toBe(10);
+  render().find(el => el.props.onClick && text(el) === "اعتماد الكميات المحددة")!.props.onClick();
+  render().find(el => el.props.onClick && text(el) === "تأكيد الاعتماد")!.props.onClick();
+  expect(state.approve).toHaveBeenCalledWith({
+    requestId: 145,
+    seasonId: 2,
+    approved: { carpet: 200_000, maintenance: 1 },
+    approvedExtraServiceIds: [waterExtra.id],
+    note: "",
+  });
+});
+
 it("allows projects office to save only quantities that actually changed", async () => {
   const { RequestDetails } = await import("../client/src/pages/MawasimStaff");
   const request = {
@@ -143,6 +180,7 @@ it("offers only new services during review and revokes approval without an add-s
   const request = {
     id: 93, seasonId: 10, mosqueName: "مسجد النور", status: "approved", contact: { name: "إمام تجريبي" },
     requested: { water: 20 }, approved: { water: 20 }, extraServices: [existingExtra],
+    serviceApprovals: { services: { maintenance: { status: "pending" } } },
     snapshot: { city: "أبها", worshippers: 100 },
   } as Parameters<typeof RequestDetails>[0]["request"];
   const season = { id: 10, settings: defaultSeasonalSettings() } as Parameters<typeof RequestDetails>[0]["season"];
@@ -157,16 +195,17 @@ it("offers only new services during review and revokes approval without an add-s
   const extraSelect = render().find(el => el.props.onValueChange && el.props.value === "carpet")!;
   expect(extraSelect).toBeDefined();
   const extraOptions = elements(extraSelect).slice(1).filter(el => el.props.value).map(el => el.props.value);
-  expect(extraOptions).toEqual(["carpet", "maintenance", "fragrance"]);
+  expect(extraOptions).toEqual(["carpet", "fragrance"]);
   expect(render().some(el => el.props["aria-readonly"])).toBe(false);
   expect(render().some(el => el.props.placeholder === "مثال: توفير مكيفات أو صيانة إضافية")).toBe(false);
   expect(render().some(el => el.props.placeholder === "تفاصيل إضافية حول هذه الخدمة...")).toBe(false);
 
-  // Invalid quantity (0) blocks approval confirmation
   const qtyInputs = () => render().filter(el => el.props.type === "number");
+  render().find(el => el.props.onCheckedChange)!.props.onCheckedChange(true);
+  qtyInputs()[0].props.onChange({ target: { value: "21" } });
   qtyInputs()[qtyInputs().length - 2].props.onChange({ target: { value: "0" } });
   render().find(element => element.props.onClick && text(element) === "حفظ الكميات المحددة")!.props.onClick();
-  expect(state.approve).not.toHaveBeenCalled();
+  expect(render().some(element => element.props.open === true)).toBe(false);
 
   qtyInputs()[qtyInputs().length - 2].props.onChange({ target: { value: "3" } });
   render().find(el => el.props.onValueChange && el.props.value === "carpet")!.props.onValueChange("fragrance");
@@ -174,6 +213,7 @@ it("offers only new services during review and revokes approval without an add-s
   render().find(element => element.props.onClick && text(element) === "تأكيد الاعتماد")!.props.onClick();
   expect(state.approve).toHaveBeenCalledWith(expect.objectContaining({
     requestId: 93,
+    approvedExtraServiceIds: [],
     extraServices: expect.arrayContaining([
       expect.objectContaining({ category: "fragrance", title: "تعطير المسجد", unit: "مسجد", quantity: 3 }),
     ]),
@@ -187,7 +227,7 @@ it("offers only new services during review and revokes approval without an add-s
   expect(state.revoke).toHaveBeenCalledWith({ seasonId: 10, requestId: 93 });
 });
 
-it("previews the additional quantity as it is entered and shows it after saving", async () => {
+it("lets staff edit a newly saved extra service quantity before approving it", async () => {
   const { RequestDetails } = await import("../client/src/pages/MawasimStaff");
   const quantities = { water: 20, maintenance: 1, audio: 1 };
   let request = {
@@ -205,7 +245,7 @@ it("previews the additional quantity as it is entered and shows it after saving"
   render().find(el => el.props.onClick && text(el) === "إضافة خدمة إضافية")!.props.onClick();
   render().find(el => el.props.onValueChange && el.props.value === "carpet")!.props.onValueChange("fragrance");
   render().find(el => el.props.id?.endsWith("-quantity"))!.props.onChange({ target: { value: "7.25" } });
-  const summary = () => text(render().find(el => el.props.className?.startsWith("scroll-mt-24")));
+  const summary = () => text(render().find(el => el.props.id === "mawasim-services-summary"));
   expect(summary()).toContain("تعطير المسجد");
   expect(summary()).toContain("7.25 مسجد");
   expect(summary()).toContain("غير محفوظة");
@@ -216,9 +256,26 @@ it("previews the additional quantity as it is entered and shows it after saving"
     seasonId: 2,
     requestId: 144,
     extraServices: [{ id: expect.any(String), category: "fragrance", title: "تعطير المسجد", quantity: 7.25, unit: "مسجد", costHalalas: 0 }],
-    approvedExtraServiceIds: [submitted.extraServices[0].id],
   });
-  await state.onExtraSaved?.({ extraServices: submitted.extraServices });
+  const saved = submitted.extraServices[0];
+  await state.onExtraSaved?.({ extraServices: [saved], serviceApprovals: { extraServices: { [saved.id]: { status: "pending" } } } }, submitted);
   expect(summary()).toContain("7.25 مسجد");
   expect(summary()).not.toContain("غير محفوظة");
+  const review = text(render().find(el => el.props["aria-label"] === "اعتماد خدمات الطلب"));
+  expect(review).toContain("استكمال اعتماد الخدمات المؤجلة");
+  expect(review).toContain("تعطير المسجد");
+  const quantityInput = () => render().find(el => el.props.id === `approved-quantity-${saved.id}`)!;
+  const approvalButton = () => render().find(el => el.props.onClick && text(el) === "اعتماد الخدمات المؤجلة المحددة")!;
+  expect(quantityInput().props.value).toBe(7.25);
+  quantityInput().props.onChange({ target: { value: "0" } });
+  expect(approvalButton().props.disabled).toBe(true);
+  quantityInput().props.onChange({ target: { value: "9.5" } });
+  approvalButton().props.onClick();
+  expect(text(render().find(el => el.props.open && text(el).includes("تأكيد اعتماد الخدمات")))).toContain("٩٫٥ مسجد");
+  render().find(el => el.props.onClick && text(el) === "تأكيد الاعتماد")!.props.onClick();
+  expect(state.approve).toHaveBeenCalledWith(expect.objectContaining({
+    approved: {},
+    approvedExtraServiceIds: [saved.id],
+    approvedExtraServiceQuantities: { [saved.id]: 9.5 },
+  }));
 });

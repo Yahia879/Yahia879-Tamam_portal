@@ -13,7 +13,7 @@ import {
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
   MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
-  seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
+  seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
   summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses,
@@ -1250,6 +1250,7 @@ export const mawasimRouter = router({
   review: mawasimProcedure.input(requestInput.extend({
     approved: seasonalQuantitiesSchema.nullable(),
     approvedExtraServiceIds: z.array(z.string().trim().min(1).max(64)).optional(),
+    approvedExtraServiceQuantities: z.record(z.string().trim().min(1).max(64), seasonalExtraServiceItemSchema.shape.quantity).optional(),
     extraServices: seasonalExtraServicesSchema.optional(),
     note: z.string().trim().max(2000),
     scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ تنفيذ صالحاً.").optional(),
@@ -1305,6 +1306,9 @@ export const mawasimRouter = router({
         const prevAmount = prevApproved[row.service] ?? 0;
         const delta = inputAmount - prevAmount;
         const requested = request.requested[row.service] ?? 0;
+        if (requested === 0 && prevAmount === 0) {
+          invalid(`أضف خدمة ${seasonalServices[row.service].label} من نموذج الخدمات الإضافية قبل اعتمادها.`);
+        }
         if (delta !== 0 && (request.workOrders ?? []).some(order => (order.status === "completed" || order.closure) && order.services.includes(row.service))) {
           invalid(`لا يمكن تعديل كمية ${seasonalServices[row.service].label} بعد إغلاق أمر العمل.`);
         }
@@ -1312,7 +1316,7 @@ export const mawasimRouter = router({
           invalid("السعة المتاحة لا تكفي لاعتماد " + seasonalServices[row.service].label + ".");
         }
         if (!officeCanAdjust && inputAmount > requested && (!request.specialRequest || !input.note)) {
-          invalid("الزيادة تحتاج إلى طلب خاص وملاحظة توضح سبب الاعتماد.");
+          invalid(`الزيادة تحتاج إلى طلب خاص وملاحظة توضح سبب اعتماد كمية ${seasonalServices[row.service].label}.`);
         }
         nextApproved[row.service] = inputAmount;
         prevServiceApprovals.services = prevServiceApprovals.services ?? {};
@@ -1341,14 +1345,26 @@ export const mawasimRouter = router({
       const effectiveExtraServices = input.extraServices !== undefined
         ? mergeRequestExtraServices({ ...request, approved: nextApproved }, input.extraServices)
         : (request.extraServices ?? null);
-      const requestedExtras = effectiveExtraServices ?? [];
-      if (requestedExtras.length > 0) {
-        const targetExtraIds = input.approvedExtraServiceIds !== undefined
-          ? new Set(input.approvedExtraServiceIds)
-          : approvedServices.length === 0
-            ? new Set(requestedExtras.filter(ex => getExtraServiceApprovalStatus(request, ex.id) === "pending").map(ex => ex.id))
-            : new Set<string>();
+      const extraQuantityChanges = new Map(Object.entries(input.approvedExtraServiceQuantities ?? {}));
+      const requestedExtras = (effectiveExtraServices ?? []).map(extra => {
+        const quantity = extraQuantityChanges.get(extra.id);
+        return quantity === undefined ? extra : { ...extra, quantity };
+      });
+      const targetExtraIds = input.approvedExtraServiceIds !== undefined
+        ? new Set(input.approvedExtraServiceIds)
+        : approvedServices.length === 0
+          ? new Set(requestedExtras.filter(ex => getExtraServiceApprovalStatus(request, ex.id) === "pending").map(ex => ex.id))
+          : new Set<string>();
+      const existingExtraIds = new Set((request.extraServices ?? []).map(item => item.id));
+      for (const extraId of Array.from(extraQuantityChanges.keys())) {
+        if (!existingExtraIds.has(extraId) || !targetExtraIds.has(extraId) ||
+            getExtraServiceApprovalStatus(request, extraId) !== "pending" ||
+            (request.workOrders ?? []).some(order => order.status !== "cancelled" && order.extraServiceIds?.includes(extraId))) {
+          invalid("يمكن تعديل الكمية عند اعتماد خدمة إضافية قائمة بانتظار الاعتماد.");
+        }
+      }
 
+      if (requestedExtras.length > 0) {
         prevServiceApprovals.extraServices = prevServiceApprovals.extraServices ?? {};
         for (const extra of requestedExtras) {
           if (targetExtraIds.has(extra.id)) {
@@ -1361,7 +1377,9 @@ export const mawasimRouter = router({
             };
             approvedServices.push(formatApprovedService(extra.title, extra.quantity, extra.unit));
           } else if (!prevServiceApprovals.extraServices[extra.id]) {
-            prevServiceApprovals.extraServices[extra.id] = { status: "pending" };
+            prevServiceApprovals.extraServices[extra.id] = {
+              status: existingExtraIds.has(extra.id) ? getExtraServiceApprovalStatus(request, extra.id) : "pending",
+            };
           }
         }
       }
@@ -1378,8 +1396,8 @@ export const mawasimRouter = router({
         status: nextStatus,
         approved: nextApproved,
         serviceApprovals: prevServiceApprovals,
-        ...(input.extraServices !== undefined
-          ? { extraServices: effectiveExtraServices && effectiveExtraServices.length > 0 ? effectiveExtraServices : null }
+        ...(input.extraServices !== undefined || extraQuantityChanges.size > 0
+          ? { extraServices: requestedExtras.length > 0 ? requestedExtras : null }
           : {}),
         reviewNote: input.note || request.reviewNote,
         reviewedBy: ctx.user.id,
@@ -1394,7 +1412,7 @@ export const mawasimRouter = router({
         mosqueId: request.mosqueId,
         mosqueName: request.mosqueName,
         applicantId: request.applicantId ?? null,
-        reason: input.note?.trim() || "لا توجد ملاحظات",
+        note: input.note,
         scheduledFor: effectiveScheduledFor,
         approvedServices,
         changes,
@@ -1422,15 +1440,19 @@ export const mawasimRouter = router({
             تفاصيل_الجدولة: outcome.scheduledFor
               ? `موعد التنفيذ المجدول ${outcome.scheduledFor}.`
               : "سيتم إشعارك بموعد التنفيذ فور جدولته.",
-            السبب: outcome.reason,
+            السبب: outcome.note,
+            سطر_الملاحظات: outcome.note ? `الملاحظات: ${outcome.note}` : "",
           };
           const renderTemplate = (template: string) => {
-            const withServices = template.includes("{الخدمات_المعتمدة}")
-              ? template
-              : `${template.trimEnd()}\nالخدمات المعتمدة: {الخدمات_المعتمدة}.`;
+            const text = outcome.note ? template : template
+              .replace(/(?:الملاحظات|ملاحظات)\s*[:：]\s*\{السبب\}/g, "{سطر_الملاحظات}")
+              .replace(/^[ \t]*\{سطر_الملاحظات\}[ \t]*[.،؛]?[ \t]*(?:\r?\n|$)|[ \t]*\{سطر_الملاحظات\}[.،؛]?/gm, "");
+            const withServices = text.includes("{الخدمات_المعتمدة}")
+              ? text
+              : `${text.trimEnd()}\nالخدمات المعتمدة: {الخدمات_المعتمدة}.`;
             return withServices.replace(/\{([^}]+)\}/g, (placeholder, name: string) =>
               Object.hasOwn(variables, name) ? variables[name] : placeholder,
-            );
+            ).trim();
           };
           await createNotification({
             userId: recipientUserId,
@@ -1474,6 +1496,7 @@ export const mawasimRouter = router({
       };
       const nowIso = new Date().toISOString();
       const incomingIds = new Set(input.extraServices.map(item => item.id));
+      const existingExtraIds = new Set((request.extraServices ?? []).map(item => item.id));
       const approvedIdSet = input.approvedExtraServiceIds !== undefined
         ? new Set(input.approvedExtraServiceIds)
         : input.approveImmediately
@@ -1492,7 +1515,9 @@ export const mawasimRouter = router({
             note: input.note?.trim() || undefined,
           };
         } else if (!nextServiceApprovals.extraServices![extra.id]) {
-          nextServiceApprovals.extraServices![extra.id] = { status: "pending" };
+          nextServiceApprovals.extraServices![extra.id] = {
+            status: existingExtraIds.has(extra.id) ? getExtraServiceApprovalStatus(request, extra.id) : "pending",
+          };
         }
       }
 

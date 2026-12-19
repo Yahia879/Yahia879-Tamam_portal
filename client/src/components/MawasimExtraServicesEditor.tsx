@@ -1,6 +1,5 @@
 import { Loader2, Plus, Trash2, Wallet, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,7 +15,6 @@ export interface StaffExtraServiceDraft {
   category: SeasonalService;
   quantity: number;
   costSar: number;
-  approveNow: boolean;
 }
 
 export interface StaffExtraServiceDraftError {
@@ -30,7 +28,6 @@ export function createStaffExtraServiceDraft(category: SeasonalService): StaffEx
     category,
     quantity: 1,
     costSar: 0,
-    approveNow: true,
   };
 }
 
@@ -40,7 +37,6 @@ export function validateStaffExtraServiceDrafts(
 ) {
   const fieldErrors: Record<string, StaffExtraServiceDraftError> = {};
   const items: SeasonalExtraServiceItem[] = [];
-  const approvedIds: string[] = [];
 
   for (const draft of drafts) {
     const err: StaffExtraServiceDraftError = {};
@@ -65,7 +61,6 @@ export function validateStaffExtraServiceDrafts(
         unit,
         costHalalas: Math.round(costSar * 100),
       });
-      if (draft.approveNow) approvedIds.push(draft.id);
     }
   }
 
@@ -79,7 +74,6 @@ export function validateStaffExtraServiceDrafts(
     fieldErrors,
     limitError,
     items,
-    approvedIds,
   };
 }
 
@@ -177,14 +171,6 @@ export function MawasimExtraServicesEditor({
                     خدمة إضافية جديدة #{idx + 1}
                   </span>
                   <div className="flex items-center gap-3">
-                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-foreground">
-                      <Checkbox
-                        checked={item.approveNow}
-                        disabled={disabled}
-                        onCheckedChange={checked => updateRow(item.id, { approveNow: Boolean(checked) })}
-                      />
-                      <span>اعتمادها مباشرة</span>
-                    </label>
                     <Button
                       type="button"
                       variant="ghost"

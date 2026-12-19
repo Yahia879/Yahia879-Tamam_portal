@@ -21,7 +21,7 @@ export function mawasimNotificationFallback(trigger: string): string | undefined
   if (trigger === MAWASIM_RESCHEDULE_TRIGGER) return MAWASIM_SCHEDULE_TRIGGER;
 }
 export const MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE =
-  "يسرنا إبلاغك باعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الخدمات المعتمدة: {الخدمات_المعتمدة}. {تفاصيل_الجدولة} الملاحظات: {السبب}";
+  "يسرنا إبلاغك باعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد}. الخدمات المعتمدة: {الخدمات_المعتمدة}. {تفاصيل_الجدولة}\nالملاحظات: {السبب}";
 export const MAWASIM_APPROVAL_REVOKED_TEMPLATE =
   "تم إلغاء اعتماد خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} وإعادته للمراجعة. سيصلك إشعار عند اعتماد الخدمات مجدداً.";
 
@@ -522,11 +522,13 @@ export function getAvailableSeasonalExtraCategories(request: {
   requested: SeasonalQuantities;
   approved?: SeasonalQuantities | null;
   extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+  serviceApprovals?: SeasonalServiceApprovals | null;
 }): SeasonalService[] {
   const extraCategories = new Set((request.extraServices ?? []).map(item => item.category));
   return seasonalServiceIds.filter(service =>
     (request.requested[service] ?? 0) <= 0 &&
     (request.approved?.[service] ?? 0) <= 0 &&
+    !request.serviceApprovals?.services?.[service] &&
     !extraCategories.has(service),
   );
 }
