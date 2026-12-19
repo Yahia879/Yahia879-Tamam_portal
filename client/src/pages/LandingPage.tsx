@@ -10,6 +10,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { getUserHomeRoute } from "@/lib/routePermissions";
+import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
 import { trpc } from "@/lib/trpc";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
 import { HomeAnnouncementBanner, type HomeBannerTextField } from "@/components/HomeAnnouncementBanner";
@@ -22,6 +23,7 @@ export default function LandingPage() {
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل عند فتح الموقع
   useEffect(() => {
     if (!loading && isAuthenticated && user) {
+      clearSidebarExpandedGroup();
       setLocation(getUserHomeRoute(user), { replace: true });
     }
   }, [isAuthenticated, loading, user, setLocation]);

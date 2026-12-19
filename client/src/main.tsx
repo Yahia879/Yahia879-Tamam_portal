@@ -11,8 +11,10 @@ import "./index.css";
 import { isAuthRedirecting, setAuthRedirecting, setSuspensionMessage } from "@/lib/authGuard";
 import { toast } from "sonner";
 import { installWebRuntimeLog, runtimeLogLink } from "@/lib/runtimeLog";
+import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
 
 installWebRuntimeLog();
+clearSidebarExpandedGroup();
 
 // اعتراض وتطهير أي رسائل خطأ غامضة مثل "Unexpected token <" أو "Unexpected ..." لتحويلها لرسالة واضحة للمستخدم
 const originalToastError = toast.error;

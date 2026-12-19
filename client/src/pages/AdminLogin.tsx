@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Eye, EyeOff, Mail, Lock, Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
 
@@ -85,6 +86,7 @@ export default function AdminLogin() {
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
+      clearSidebarExpandedGroup();
       const path = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
       setLocation(path, { replace: true });
     }
@@ -95,6 +97,7 @@ export default function AdminLogin() {
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
+      clearSidebarExpandedGroup();
       utils.auth.me.invalidate();
       toast.success("تم تسجيل الدخول بنجاح");
       if (data?.user?.role === "quick_response") {

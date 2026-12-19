@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Eye, EyeOff, Phone, Mail, Lock, Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export default function Login() {
@@ -89,6 +90,7 @@ export default function Login() {
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
   useEffect(() => {
     if (!loading && isAuthenticated) {
+      clearSidebarExpandedGroup();
       const defaultPath = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
       const searchParams = new URLSearchParams(window.location.search);
       const rawRedirect = searchParams.get("redirect")?.trim() ?? "";
@@ -106,6 +108,7 @@ export default function Login() {
   const utils = trpc.useUtils();
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
+      clearSidebarExpandedGroup();
       utils.auth.me.invalidate();
       toast.success("تم تسجيل الدخول بنجاح");
       if (data.user?.role === "quick_response") {

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolveExpandedSidebarGroup, isItemActive, getMenuGroupsFromPermissions } from "@/components/DashboardLayout";
 import { hasRouteAccess } from "@/lib/routePermissions";
+import { clearSidebarExpandedGroup, SIDEBAR_EXPANDED_GROUP_KEY } from "@/lib/sidebarState";
 
 const sampleGroups = [
   {
@@ -37,18 +38,19 @@ const sampleGroups = [
 ];
 
 describe("Sidebar accordion group resolution", () => {
-  it("opens the group containing the active route instead of defaulting to the first group", () => {
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/requests", undefined)).toBe("المساجد والطلبات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/mawasim", undefined)).toBe("المساجد والطلبات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/projects", undefined)).toBe("الهندسة والمشاريع");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/settings", undefined)).toBe("الإعدادات");
+  it("opens the group containing the active route during navigation after opening a group", () => {
+    const storedGroup = "لوحات المعلومات";
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/requests", undefined, storedGroup)).toBe("المساجد والطلبات");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/mawasim", undefined, storedGroup)).toBe("المساجد والطلبات");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/projects", undefined, storedGroup)).toBe("الهندسة والمشاريع");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/settings", undefined, storedGroup)).toBe("الإعدادات");
   });
 
   it("keeps the parent group open for nested sub-routes like /requests/seasonal", () => {
     const allItems = sampleGroups.flatMap(g => g.items);
     expect(isItemActive("/requests", "/requests/seasonal", allItems)).toBe(true);
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/requests/seasonal", undefined)).toBe("المساجد والطلبات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/projects/42", undefined)).toBe("الهندسة والمشاريع");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/requests/seasonal", undefined, "المساجد والطلبات")).toBe("المساجد والطلبات");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/projects/42", undefined, "الهندسة والمشاريع")).toBe("الهندسة والمشاريع");
   });
 
   it("respects explicit manual collapse (null) and explicit manual toggle", () => {
@@ -56,10 +58,26 @@ describe("Sidebar accordion group resolution", () => {
     expect(resolveExpandedSidebarGroup(sampleGroups, "/requests", "الهندسة والمشاريع")).toBe("الهندسة والمشاريع");
   });
 
-  it("falls back to stored group for non-sidebar routes like /profile, then to first group", () => {
+  it("falls back to stored group for non-sidebar routes like /profile, and keeps all main sections collapsed when none is stored", () => {
     expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, "المساجد والطلبات")).toBe("المساجد والطلبات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, null)).toBe("لوحات المعلومات");
-    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, null)).toBe("لوحات المعلومات");
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/profile", undefined, null)).toBeNull();
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, null)).toBeNull();
+    expect(resolveExpandedSidebarGroup(sampleGroups, "/dashboard", undefined, undefined)).toBeNull();
+  });
+
+  it("starts collapsed on a direct link after clearing a previously expanded group", () => {
+    const storage = new Map([
+      [SIDEBAR_EXPANDED_GROUP_KEY, "الهندسة والمشاريع"],
+      ["sidebar-width", "295"],
+    ]);
+    vi.stubGlobal("sessionStorage", { removeItem: (key: string) => storage.delete(key) });
+    try {
+      clearSidebarExpandedGroup();
+      expect(resolveExpandedSidebarGroup(sampleGroups, "/projects/42", undefined, storage.get(SIDEBAR_EXPANDED_GROUP_KEY))).toBeNull();
+      expect(storage.get("sidebar-width")).toBe("295");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("places standalone الرئيسية above لوحات المعلومات", () => {

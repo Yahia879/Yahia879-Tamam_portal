@@ -78,6 +78,7 @@ import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
 import { Button } from "./ui/button";
 import { ROLE_LABELS } from "@shared/constants";
 import { useTheme } from "@/contexts/ThemeContext";
+import { SIDEBAR_EXPANDED_GROUP_KEY, clearSidebarExpandedGroup } from "@/lib/sidebarState";
 
 // مجموعات القائمة حسب الدور
 type MenuItem = { icon: any; label: string; path: string };
@@ -553,7 +554,6 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
 const getMenuItems = (role: string) => getMenuGroups(role).flatMap(g => g.items);
 
 const SIDEBAR_SCROLL_KEY = "tamam_sidebar_scroll_top";
-const SIDEBAR_EXPANDED_GROUP_KEY = "tamam_sidebar_expanded_group";
 
 // دالة مساعدة لتحديد ما إذا كان المسار يتبع لعنصر في القائمة (بما في ذلك المسارات الفرعية)
 export const isItemActive = (itemPath: string, currentPath: string, allItems: Pick<MenuItem, "path">[]): boolean => {
@@ -607,18 +607,13 @@ export const resolveExpandedSidebarGroup = (
   if (selectedGroup !== undefined && validLabels.has(selectedGroup)) {
     return selectedGroup;
   }
+  if (!storedGroup || !validLabels.has(storedGroup)) return null;
 
   const allItems = menuGroups.flatMap(g => g.items);
   const activeGroup = menuGroups.find(
     group => Boolean(group.label) && group.items.some(item => isItemActive(item.path, location, allItems))
   );
-  if (activeGroup) return activeGroup.label;
-
-  if (storedGroup && validLabels.has(storedGroup)) {
-    return storedGroup;
-  }
-
-  return menuGroups.find(group => Boolean(group.label))?.label ?? null;
+  return activeGroup?.label ?? storedGroup;
 };
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
@@ -920,7 +915,7 @@ function DashboardLayoutContent({
       if (groupLabel) {
         sessionStorage.setItem(SIDEBAR_EXPANDED_GROUP_KEY, groupLabel);
       } else {
-        sessionStorage.removeItem(SIDEBAR_EXPANDED_GROUP_KEY);
+        clearSidebarExpandedGroup();
       }
     } catch { }
   }, []);
@@ -943,16 +938,14 @@ function DashboardLayoutContent({
   ).filter(group => group.items && group.items.length > 0);
   const menuItems = menuGroups.flatMap(g => g.items);
   const activeMenuItem = menuItems.find(item => isItemActive(item.path, location, menuItems));
-  const activeGroupLabel = menuGroups.find(
-    group => Boolean(group.label) && group.items.some(item => isItemActive(item.path, location, menuItems))
-  )?.label;
-  const expandedGroup = resolveExpandedSidebarGroup(menuGroups, location, selectedGroup, readStoredGroup());
+  const storedGroup = readStoredGroup();
+  const expandedGroup = resolveExpandedSidebarGroup(menuGroups, location, selectedGroup, storedGroup);
 
   useEffect(() => {
-    if (selectedGroup === undefined && activeGroupLabel) {
-      saveExpandedGroup(activeGroupLabel);
+    if (selectedGroup === undefined && expandedGroup && expandedGroup !== storedGroup) {
+      saveExpandedGroup(expandedGroup);
     }
-  }, [selectedGroup, activeGroupLabel, saveExpandedGroup]);
+  }, [selectedGroup, expandedGroup, storedGroup, saveExpandedGroup]);
 
   // 1. استعادة موضع التمرير فوراً قبل الرسم لتجنب وميض القائمة الجانبية (Zero flicker)
   useLayoutEffect(() => {

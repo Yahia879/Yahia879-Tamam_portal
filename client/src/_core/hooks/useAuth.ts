@@ -1,5 +1,6 @@
 import { trpc } from "@/lib/trpc";
 import { isAuthRedirecting } from "@/lib/authGuard";
+import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
@@ -57,6 +58,7 @@ export function useAuth(options?: UseAuthOptions) {
       }
       throw error;
     } finally {
+      clearSidebarExpandedGroup();
       utils.auth.me.setData(undefined, null);
       await utils.auth.me.invalidate();
       // توجيه المستخدم إلى الصفحة الرئيسية بعد تسجيل الخروج
