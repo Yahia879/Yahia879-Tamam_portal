@@ -17,7 +17,6 @@ import {
   getApprovedServicesSummary,
   getSeasonalWorkOrderHours,
   hasLegacySeasonalAppointment,
-  seasonalServiceIds,
   seasonalServices,
   seasonalWorkOrderStatusLabels,
   type SeasonalClosureItem,
@@ -101,23 +100,12 @@ function todayIsoDate(): string {
 function buildDefaultClosureItems(
   request: MawasimWorkflowRequest,
   season: MawasimWorkflowSeason,
-  workOrder?: SeasonalWorkOrder | null,
+  workOrder: SeasonalWorkOrder,
 ): SeasonalClosureItem[] {
-  if (workOrder?.closure?.items?.length) {
-    return workOrder.closure.items.map(item => ({ ...item }));
-  }
-
   const items: SeasonalClosureItem[] = [];
-  const targetServices: SeasonalService[] = workOrder
-    ? workOrder.services
-    : seasonalServiceIds.filter(s => (request.approved?.[s] ?? 0) > 0);
-  const targetExtraIds = new Set(
-    workOrder
-      ? (workOrder.extraServiceIds ?? [])
-      : (request.extraServices ?? []).map(ex => ex.id),
-  );
+  const targetExtraIds = new Set(workOrder.extraServiceIds ?? []);
 
-  for (const service of targetServices) {
+  for (const service of workOrder.services) {
     const meta = seasonalServices[service];
     const approvedScaled = request.approved?.[service] ?? request.requested[service] ?? 0;
     const approvedDisplay = Number((approvedScaled / meta.scale).toFixed(2));
@@ -180,7 +168,7 @@ export function MawasimWorkOrdersSection({
   refresh: () => void;
 }) {
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
-  const [closingOrder, setClosingOrder] = useState<SeasonalWorkOrder | null | undefined>(undefined);
+  const [closingOrder, setClosingOrder] = useState<SeasonalWorkOrder | null>(null);
   const [reschedulingOrder, setReschedulingOrder] = useState<SeasonalWorkOrder | null | undefined>(undefined);
 
   const { approvedServices, approvedExtras, hasApproved } = useMemo(
@@ -188,10 +176,6 @@ export function MawasimWorkOrdersSection({
     [request],
   );
   const workOrders = useMemo(() => request.workOrders ?? [], [request.workOrders]);
-  const activeOrClosedOrders = useMemo(
-    () => workOrders.filter(wo => wo.status !== "cancelled"),
-    [workOrders],
-  );
 
   const cancelMutation = trpc.mawasim.cancelWorkOrder.useMutation({
     onSuccess: () => {
@@ -217,7 +201,7 @@ export function MawasimWorkOrdersSection({
           </p>
         </div>
 
-        {(canScheduleExecution || canIssueClosingOrder) && request.status !== "rejected" && (
+        {canScheduleExecution && request.status !== "rejected" && (
           <div className="flex flex-wrap items-center gap-2">
             {canScheduleExecution && legacyAppointment && !request.execution && request.status !== "completed" && (
               <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(null)}>
@@ -233,18 +217,6 @@ export function MawasimWorkOrdersSection({
               >
                 <Plus className="size-3.5" />
                 <span>جدولة وتكليف / إصدار أمر عمل</span>
-              </Button>
-            )}
-            {canIssueClosingOrder && activeOrClosedOrders.length === 0 && hasApproved && request.status !== "completed" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setClosingOrder(null)}
-                className="h-8 gap-1.5 rounded-xl border-primary/35 text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
-              >
-                <FileCheck2 className="size-3.5" />
-                <span>رفع تقرير إغلاق مباشر</span>
               </Button>
             )}
           </div>
@@ -383,7 +355,7 @@ export function MawasimWorkOrdersSection({
                         </Button>
                       )}
 
-                      {canIssueClosingOrder && !isCompleted && (
+                      {canIssueClosingOrder && wo.status === "scheduled" && !closure && request.status !== "submitted" && request.status !== "rejected" && (
                         <Button
                           type="button"
                           size="sm"
@@ -406,18 +378,6 @@ export function MawasimWorkOrdersSection({
                             <FileText className="size-3.5" />
                             <span>طباعة تقرير الإغلاق</span>
                           </Link>
-                        </Button>
-                      )}
-
-                      {canIssueClosingOrder && isCompleted && closure && !closure.disbursementOrderId && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setClosingOrder(wo)}
-                          className="h-8 gap-1 rounded-lg px-2.5 text-xs font-semibold cursor-pointer"
-                        >
-                          <span>تعديل الإغلاق</span>
                         </Button>
                       )}
 
@@ -566,15 +526,12 @@ export function MawasimWorkOrdersSection({
       )}
 
       {/* Modal 3: Close Work Order (Actual Quantities + Actual Costs) */}
-      {canIssueClosingOrder && (
+      {canIssueClosingOrder && closingOrder && (
         <CloseWorkOrderModal
-          open={closingOrder !== undefined}
-          onOpenChange={open => {
-            if (!open) setClosingOrder(undefined);
-          }}
+          onClose={() => setClosingOrder(null)}
           request={request}
           season={season}
-          workOrder={closingOrder ?? null}
+          workOrder={closingOrder}
           refresh={refresh}
         />
       )}
@@ -915,30 +872,21 @@ function CreateWorkOrderModal({
 }
 
 function CloseWorkOrderModal({
-  open,
-  onOpenChange,
+  onClose,
   request,
   season,
   workOrder,
   refresh,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   request: MawasimWorkflowRequest;
   season: MawasimWorkflowSeason;
-  workOrder: SeasonalWorkOrder | null;
+  workOrder: SeasonalWorkOrder;
   refresh: () => void;
 }) {
   const [closedAt, setClosedAt] = useState(todayIsoDate());
-  const [items, setItems] = useState<SeasonalClosureItem[]>([]);
+  const [items, setItems] = useState(() => buildDefaultClosureItems(request, season, workOrder));
   const [notes, setNotes] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    setClosedAt(workOrder?.closure?.closedAt ?? todayIsoDate());
-    setItems(buildDefaultClosureItems(request, season, workOrder));
-    setNotes(workOrder?.closure?.notes ?? "");
-  }, [open, workOrder, request, season]);
 
   const updateItem = (idx: number, patch: Partial<SeasonalClosureItem>, recalcTotal = false) => {
     setItems(prev =>
@@ -970,7 +918,7 @@ function CloseWorkOrderModal({
       } else {
         toast.success("تم حفظ تقرير الإغلاق الفعلي بنجاح.");
       }
-      onOpenChange(false);
+      onClose();
       refresh();
     },
     onError: error => toast.error(error.message),
@@ -985,7 +933,7 @@ function CloseWorkOrderModal({
     closeMutation.mutate({
       seasonId: request.seasonId,
       requestId: request.id,
-      workOrderId: workOrder?.id,
+      workOrderId: workOrder.id,
       closedAt,
       items,
       notes,
@@ -993,13 +941,13 @@ function CloseWorkOrderModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={open => { if (!open && !closeMutation.isPending) onClose(); }}>
       <DialogContent dir="rtl" className="max-h-[92dvh] overflow-y-auto rounded-2xl sm:max-w-2xl">
         <DialogHeader className="text-right sm:text-right pe-8">
           <DialogTitle className="flex items-start gap-2 text-right text-base font-bold leading-snug text-foreground">
             <FileCheck2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
             <span>
-              3. تقرير الإغلاق الفعلي {workOrder ? `(${workOrder.orderNumber})` : ""} — {request.mosqueName}
+              3. تقرير الإغلاق الفعلي ({workOrder.orderNumber}) — {request.mosqueName}
             </span>
           </DialogTitle>
           <DialogDescription className="text-right text-xs leading-relaxed text-muted-foreground">
@@ -1138,7 +1086,7 @@ function CloseWorkOrderModal({
           <Button
             type="button"
             variant="outline"
-            onClick={() => onOpenChange(false)}
+            onClick={onClose}
             className="rounded-xl cursor-pointer"
           >
             إلغاء

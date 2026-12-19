@@ -1186,12 +1186,39 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     state.allRequests = [{ ...state.lockedRequestRow, workOrders: result.workOrders }];
     expect((await api.workOrder(source)).request.workOrders?.map(order => order.id))
       .toEqual(result.createdWorkOrders.map(order => order.id));
-    state.lockedRequestRow = approvedRequest;
-    await expect(api.closeWorkOrder({
+    const waterClosure = {
       ...source,
-      items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون",
+      items: [{ id: "std_water", kind: "standard" as const, service: "water" as const, label: "سقيا الماء", unit: "كرتون",
         approvedQuantity: 6, actualQuantity: 6, defaultUnitPriceSar: 10, unitPriceSar: 10, actualAmountSar: 60 }],
-    })).resolves.toMatchObject({ workOrder: { status: "completed", closure: { totalAmountSar: 60 } } });
+    };
+    const [waterOrder, carpetOrder] = result.createdWorkOrders;
+    state.lockedRequestRow = approvedRequest;
+    await expect(api.closeWorkOrder(waterClosure as Parameters<typeof api.closeWorkOrder>[0]))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.closeWorkOrder({ ...waterClosure, workOrderId: waterOrder.id }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    state.lockedRequestRow = { ...approvedRequest, status: "scheduled", workOrders: result.workOrders };
+    await expect(api.closeWorkOrder({ ...waterClosure, workOrderId: carpetOrder.id }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const firstClosure = await api.closeWorkOrder({ ...waterClosure, workOrderId: waterOrder.id });
+    expect(firstClosure).toMatchObject({
+      status: "scheduled",
+      workOrder: { id: waterOrder.id, status: "completed", closure: { totalAmountSar: 60 } },
+      workOrders: [{ id: waterOrder.id, status: "completed" }, { id: carpetOrder.id, status: "scheduled", closure: null }],
+    });
+    state.lockedRequestRow = { ...state.lockedRequestRow, workOrders: firstClosure.workOrders };
+    await expect(api.closeWorkOrder({ ...waterClosure, workOrderId: waterOrder.id }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const secondClosure = await api.closeWorkOrder({
+      ...source,
+      workOrderId: carpetOrder.id,
+      items: [{ id: "std_carpet", kind: "standard", service: "carpet", label: "غسيل الفرش", unit: "م²",
+        approvedQuantity: 120, actualQuantity: 120 }],
+    });
+    expect(secondClosure.status).toBe("completed");
+    expect(secondClosure.workOrders[0].closure).toEqual(firstClosure.workOrder.closure);
+    expect(secondClosure.workOrder).toMatchObject({ id: carpetOrder.id, status: "completed", closure: { items: [{ service: "carpet" }] } });
     state.grantedPermissions = ["mawasim.view_assigned"];
     await expect(api.workOrder(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
@@ -1311,7 +1338,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }));
   });
 
-  it("allows adding extra services during review, quantity approval, and approval revocation while preserving existing items", async () => {
+  it("adds distinct extra services during review and preserves them through approval revocation", async () => {
     const api = callerFor({ id: 25, role: "projects_office" });
     const source = { seasonId: 10, requestId: 93 };
     state.seasons = [{ id: 10, managerId: 25, settings: buildSettings() }];
@@ -1325,19 +1352,34 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     // 1. Standalone addExtraServices enforces mawasim.approve_requests
     state.lockedRequestRow = baseRequest;
     state.grantedPermissions = ["mawasim.view_assigned", "mawasim.view_requests"];
-    const reviewExtra = { id: "ex_rev", category: "other" as const, title: "توفير مكيفات", quantity: 2, unit: "قطعة", costHalalas: 150_000, notes: "دعم إضافي" };
+    const reviewExtra = { id: "ex_rev", category: "maintenance" as const, title: "صيانة دورات المياه والكهرباء", quantity: 7.25, unit: "مسجد", costHalalas: 150_000 };
     await expect(api.addExtraServices({ ...source, extraServices: [reviewExtra] })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     // 2. Granting approve_requests lets staff add extra services during review without losing existing ones
     state.grantedPermissions = ["mawasim.view_assigned", "mawasim.view_requests", "mawasim.approve_requests"];
+    const duplicateStandard = { ...reviewExtra, category: "water" as const, title: "سقيا الماء", unit: "كرتون" };
+    const duplicateExtra = { ...existingExtra, id: "ex_duplicate" };
+    for (const extra of [duplicateStandard, duplicateExtra]) {
+      await expect(api.addExtraServices({ ...source, extraServices: [extra] }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
+    }
+    await expect(api.addExtraServices({ ...source, extraServices: [reviewExtra, { ...reviewExtra, id: "ex_duplicate" }] }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
     const addedPending = await api.addExtraServices({ ...source, extraServices: [reviewExtra], approveImmediately: false });
     expect(addedPending.status).toBe("submitted");
     expect(addedPending.extraServices).toEqual([existingExtra, reviewExtra]);
     expect(addedPending.serviceApprovals.extraServices?.ex_rev).toMatchObject({ status: "pending" });
+    const persistedChanges = state.updatedMosques.at(-1)?.vals;
+    state.allRequests = [{ ...baseRequest, ...persistedChanges }];
+    const { request: reloaded } = await api.workOrder(source);
+    expect(reloaded.requested).toEqual({ water: 20 });
+    expect(reloaded.extraServices).toEqual([existingExtra, reviewExtra]);
 
     // 3. During review/quantity approval, review merges incoming extraServices with existing ones and approves selected items
     state.lockedRequestRow = { ...baseRequest, ...addedPending };
     const approvalExtra = { id: "ex_qty", category: "fragrance" as const, title: "تعطير المسجد", quantity: 3, unit: "مسجد", costHalalas: 30_000 };
+    await expect(api.review({ ...source, approved: { water: 15 }, extraServices: [duplicateStandard], note: "" }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("موجودة بالفعل") });
     const reviewed = await api.review({
       ...source,
       approved: { water: 15 },
@@ -1350,21 +1392,19 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     expect(reviewed.serviceApprovals.extraServices?.ex_rev).toMatchObject({ status: "approved" });
     expect(reviewed.serviceApprovals.extraServices?.ex_qty).toMatchObject({ status: "approved" });
 
-    // 4. During approval revocation, revokeApproval enforces mawasim.revoke_approval and merges new extraServices while returning status to submitted
     state.lockedRequestRow = { ...baseRequest, ...reviewed, workOrders: [] };
-    const revokeExtra = { id: "ex_revoke", category: "other" as const, title: "تغيير سجاد مدخل", quantity: 10, unit: "م²", costHalalas: 50_000 };
-    await expect(api.revokeApproval({ ...source, extraServices: [revokeExtra] })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(api.revokeApproval(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     state.grantedPermissions.push("mawasim.revoke_approval");
-    const revokedRes = await api.revokeApproval({ ...source, extraServices: [revokeExtra] });
+    const revokedRes = await api.revokeApproval(source);
     expect(revokedRes.changes.status).toBe("submitted");
     expect(revokedRes.changes.approved).toBeNull();
     expect(revokedRes.changes.serviceApprovals).toBeNull();
-    expect(revokedRes.changes.extraServices).toEqual([existingExtra, reviewExtra, approvalExtra, revokeExtra]);
+    expect(revokedRes.changes).not.toHaveProperty("extraServices");
 
     // 5. Completed or rejected requests reject adding extra services
     state.lockedRequestRow = { ...baseRequest, status: "completed" };
-    await expect(api.addExtraServices({ ...source, extraServices: [revokeExtra] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.addExtraServices({ ...source, extraServices: [approvalExtra] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("allows staff to attach extra services (audio/carpet/other) even when disabled and aggregates them as season expenses", async () => {

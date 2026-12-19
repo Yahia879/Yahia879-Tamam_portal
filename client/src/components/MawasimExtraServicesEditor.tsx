@@ -6,48 +6,31 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
-  seasonalExtraServiceCategoryIds,
-  seasonalExtraServiceCategoryLabels,
-  seasonalServiceIds,
   seasonalServices,
-  type SeasonalExtraServiceCategory,
   type SeasonalExtraServiceItem,
   type SeasonalService,
 } from "@shared/mawasim";
 
 export interface StaffExtraServiceDraft {
   id: string;
-  category: SeasonalExtraServiceCategory;
-  title: string;
+  category: SeasonalService;
   quantity: number;
-  unit: string;
   costSar: number;
-  notes: string;
   approveNow: boolean;
 }
 
 export interface StaffExtraServiceDraftError {
-  title?: string;
   quantity?: string;
-  unit?: string;
   costSar?: string;
 }
 
-export function createStaffExtraServiceDraft(
-  category: SeasonalExtraServiceCategory = "carpet",
-  approveNow = true,
-): StaffExtraServiceDraft {
-  const isStandard = category !== "other";
-  const meta = isStandard ? seasonalServices[category as SeasonalService] : null;
+export function createStaffExtraServiceDraft(category: SeasonalService): StaffExtraServiceDraft {
   return {
     id: `extra_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     category,
-    title: meta?.label ?? "",
     quantity: 1,
-    unit: meta?.unit ?? "خدمة",
     costSar: 0,
-    notes: "",
-    approveNow,
+    approveNow: true,
   };
 }
 
@@ -61,19 +44,10 @@ export function validateStaffExtraServiceDrafts(
 
   for (const draft of drafts) {
     const err: StaffExtraServiceDraftError = {};
-    const title = draft.title.trim();
-    const unit = draft.unit.trim();
-    const quantity = Number(draft.quantity);
-    const costSar = Number(draft.costSar || 0);
+    const { quantity, costSar } = draft;
 
-    if (title.length < 2 || title.length > 160) {
-      err.title = "أدخل وصف أو اسم الخدمة (حرفان على الأقل).";
-    }
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100_000) {
       err.quantity = "أدخل كمية موجبة صالحة.";
-    }
-    if (unit.length < 1 || unit.length > 40) {
-      err.unit = "أدخل وحدة القياس.";
     }
     if (!Number.isFinite(costSar) || costSar < 0 || costSar > 1_000_000) {
       err.costSar = "أدخل تكلفة غير سالبة صالحة.";
@@ -82,14 +56,14 @@ export function validateStaffExtraServiceDrafts(
     if (Object.keys(err).length > 0) {
       fieldErrors[draft.id] = err;
     } else {
+      const { label, unit } = seasonalServices[draft.category];
       items.push({
         id: draft.id,
         category: draft.category,
-        title,
+        title: label,
         quantity,
         unit,
         costHalalas: Math.round(costSar * 100),
-        ...(draft.notes.trim() ? { notes: draft.notes.trim() } : {}),
       });
       if (draft.approveNow) approvedIds.push(draft.id);
     }
@@ -109,22 +83,17 @@ export function validateStaffExtraServiceDrafts(
   };
 }
 
-function isStandardCategory(category: SeasonalExtraServiceCategory): category is SeasonalService {
-  return (seasonalServiceIds as readonly string[]).includes(category);
-}
-
 export function MawasimExtraServicesEditor({
   drafts,
   onChange,
-  availableCategories = seasonalServiceIds,
+  availableCategories,
   existingCount = 0,
   showErrors = false,
-  showApprovalToggle = true,
   disabled = false,
   hideHeader = false,
   addLabel = "إضافة خدمة إضافية",
   title = "إضافة خدمات إضافية",
-  description = "اختر الخدمة غير الموجودة في الطلب وسيتم تعبئة وحدتها تلقائياً.",
+  description = "اختر الخدمة وأدخل الكمية والتكلفة التقديرية.",
   onSaveOnly,
   savePending = false,
   saveLabel = "حفظ الخدمات الإضافية",
@@ -132,10 +101,9 @@ export function MawasimExtraServicesEditor({
 }: {
   drafts: StaffExtraServiceDraft[];
   onChange: (next: StaffExtraServiceDraft[]) => void;
-  availableCategories?: readonly SeasonalService[];
+  availableCategories: readonly SeasonalService[];
   existingCount?: number;
   showErrors?: boolean;
-  showApprovalToggle?: boolean;
   disabled?: boolean;
   hideHeader?: boolean;
   addLabel?: string;
@@ -147,9 +115,12 @@ export function MawasimExtraServicesEditor({
   className?: string;
 }) {
   const validation = validateStaffExtraServiceDrafts(drafts, existingCount);
-  const selectedInDrafts = new Set(drafts.map(row => row.category));
-  const nextAvailableCategory = availableCategories.find(cat => !selectedInDrafts.has(cat));
-  const canAddMore = existingCount + drafts.length < 20 && Boolean(nextAvailableCategory);
+  const nextCategory = availableCategories.find(service => !drafts.some(row => row.category === service));
+  const canAddMore = nextCategory !== undefined && existingCount + drafts.length < 20;
+
+  const addDraft = () => {
+    if (nextCategory !== undefined) onChange([...drafts, createStaffExtraServiceDraft(nextCategory)]);
+  };
 
   const updateRow = (id: string, patch: Partial<StaffExtraServiceDraft>) => {
     onChange(drafts.map(row => (row.id === id ? { ...row, ...patch } : row)));
@@ -171,27 +142,20 @@ export function MawasimExtraServicesEditor({
             </div>
             <div className="min-w-0">
               <p className="text-xs font-bold text-foreground">{title}</p>
-              <p className="text-[11px] text-muted-foreground">
-                {availableCategories.length === 0 ? "جميع خدمات الموسم مضافة بالفعل في هذا الطلب." : description}
-              </p>
+              <p className="text-[11px] text-muted-foreground">{description}</p>
             </div>
           </div>
-          {availableCategories.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={disabled || !canAddMore}
-              onClick={() => {
-                if (!nextAvailableCategory) return;
-                onChange([...drafts, createStaffExtraServiceDraft(nextAvailableCategory, showApprovalToggle)]);
-              }}
-              className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
-            >
-              <Plus className="size-3.5" />
-              <span>{addLabel}</span>
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || !canAddMore}
+            onClick={addDraft}
+            className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
+          >
+            <Plus className="size-3.5" />
+            <span>{addLabel}</span>
+          </Button>
         </div>
       )}
 
@@ -205,13 +169,6 @@ export function MawasimExtraServicesEditor({
         <div className="space-y-2.5">
           {drafts.map((item, idx) => {
             const rowErr = showErrors ? validation.fieldErrors[item.id] : undefined;
-            const rowCategories = availableCategories.filter(
-              cat => cat === item.category || !drafts.some(other => other.id !== item.id && other.category === cat),
-            );
-            const activeCategory = isStandardCategory(item.category) && rowCategories.includes(item.category)
-              ? item.category
-              : (rowCategories[0] ?? item.category);
-            const autoUnit = isStandardCategory(activeCategory) ? seasonalServices[activeCategory].unit : item.unit;
 
             return (
               <div key={item.id} className="space-y-2.5 rounded-xl border border-border/70 bg-background p-3 shadow-2xs">
@@ -220,16 +177,14 @@ export function MawasimExtraServicesEditor({
                     خدمة إضافية جديدة #{idx + 1}
                   </span>
                   <div className="flex items-center gap-3">
-                    {showApprovalToggle && (
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-foreground">
-                        <Checkbox
-                          checked={item.approveNow}
-                          disabled={disabled}
-                          onCheckedChange={checked => updateRow(item.id, { approveNow: Boolean(checked) })}
-                        />
-                        <span>اعتمادها مباشرة</span>
-                      </label>
-                    )}
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-foreground">
+                      <Checkbox
+                        checked={item.approveNow}
+                        disabled={disabled}
+                        onCheckedChange={checked => updateRow(item.id, { approveNow: Boolean(checked) })}
+                      />
+                      <span>اعتمادها مباشرة</span>
+                    </label>
                     <Button
                       type="button"
                       variant="ghost"
@@ -244,38 +199,33 @@ export function MawasimExtraServicesEditor({
                   </div>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <Label className="text-xs font-semibold">تصنيف الخدمة</Label>
                     <Select
-                      value={activeCategory}
-                      disabled={disabled || rowCategories.length === 0}
-                      onValueChange={val => {
-                        const nextCat = val as SeasonalService;
-                        const meta = seasonalServices[nextCat];
-                        updateRow(item.id, {
-                          category: nextCat,
-                          title: meta.label,
-                          unit: meta.unit,
-                        });
-                      }}
+                      value={item.category}
+                      disabled={disabled}
+                      onValueChange={value => updateRow(item.id, { category: value as SeasonalService })}
                     >
                       <SelectTrigger aria-label="تصنيف الخدمة الإضافية" className="h-9 w-full rounded-lg bg-background text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {rowCategories.map(cat => (
-                          <SelectItem key={cat} value={cat}>
-                            {seasonalServices[cat].label}
-                          </SelectItem>
-                        ))}
+                        {availableCategories
+                          .filter(category => !drafts.some(row => row.id !== item.id && row.category === category))
+                          .map(category => (
+                            <SelectItem key={category} value={category}>
+                              {seasonalServices[category].label}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">الكمية *</Label>
+                    <Label htmlFor={`${item.id}-quantity`} className="text-xs font-semibold">الكمية *</Label>
                     <Input
+                      id={`${item.id}-quantity`}
                       type="number"
                       min="0.01"
                       step="any"
@@ -291,19 +241,9 @@ export function MawasimExtraServicesEditor({
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">الوحدة</Label>
+                    <Label htmlFor={`${item.id}-cost`} className="text-xs font-semibold">التكلفة التقديرية (ريال)</Label>
                     <Input
-                      value={autoUnit}
-                      readOnly
-                      aria-readonly="true"
-                      tabIndex={-1}
-                      className="h-9 rounded-lg bg-muted/40 text-xs text-muted-foreground"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label className="text-xs font-semibold">التكلفة التقديرية (ريال)</Label>
-                    <Input
+                      id={`${item.id}-cost`}
                       type="number"
                       min="0"
                       step="0.01"
@@ -325,22 +265,17 @@ export function MawasimExtraServicesEditor({
           {(hideHeader || onSaveOnly) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {hideHeader ? (
-                availableCategories.length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={disabled || !canAddMore}
-                    onClick={() => {
-                      if (!nextAvailableCategory) return;
-                      onChange([...drafts, createStaffExtraServiceDraft(nextAvailableCategory, showApprovalToggle)]);
-                    }}
-                    className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
-                  >
-                    <Plus className="size-3.5" />
-                    <span>{addLabel}</span>
-                  </Button>
-                ) : <span />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled || !canAddMore}
+                  onClick={addDraft}
+                  className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
+                >
+                  <Plus className="size-3.5" />
+                  <span>{addLabel}</span>
+                </Button>
               ) : <span />}
               {onSaveOnly && (
                 <Button

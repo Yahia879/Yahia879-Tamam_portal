@@ -124,7 +124,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       await expect(caller().rescheduleExecution({ seasonId: 1, requestId: 1, scheduledFor: "2026-05-01" })).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(caller().cancelWorkOrder({ seasonId: 1, requestId: 1, workOrderId: "wo_1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(caller().closeWorkOrder({
-        seasonId: 1, requestId: 1,
+        seasonId: 1, requestId: 1, workOrderId: "wo_1",
         items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون", approvedQuantity: 1, actualQuantity: 1, defaultUnitPriceSar: 1, unitPriceSar: 1, actualAmountSar: 1 }],
       })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -187,7 +187,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       await expect(caller().createWorkOrder({ seasonId: 1, requestId: 1, services: ["water"], scheduledFor: "2026-05-01", assignedTo: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
       state.direct = [{ permissionId: "mawasim.issue_closing_order", granted: false }];
       await expect(caller().closeWorkOrder({
-        seasonId: 1, requestId: 1,
+        seasonId: 1, requestId: 1, workOrderId: "wo_1",
         items: [{ id: "std_water", kind: "standard", service: "water", label: "سقيا الماء", unit: "كرتون", approvedQuantity: 1, actualQuantity: 1, defaultUnitPriceSar: 1, unitPriceSar: 1, actualAmountSar: 1 }],
       })).rejects.toMatchObject({ code: "FORBIDDEN" });
     });

@@ -518,6 +518,19 @@ export const seasonalExtraServicesSchema = z.array(seasonalExtraServiceItemSchem
 
 export type SeasonalExtraServiceItem = z.infer<typeof seasonalExtraServiceItemSchema>;
 
+export function getAvailableSeasonalExtraCategories(request: {
+  requested: SeasonalQuantities;
+  approved?: SeasonalQuantities | null;
+  extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+}): SeasonalService[] {
+  const extraCategories = new Set((request.extraServices ?? []).map(item => item.category));
+  return seasonalServiceIds.filter(service =>
+    (request.requested[service] ?? 0) <= 0 &&
+    (request.approved?.[service] ?? 0) <= 0 &&
+    !extraCategories.has(service),
+  );
+}
+
 export function mergeSeasonalExtraServices(
   existing: ReadonlyArray<SeasonalExtraServiceItem> | null | undefined,
   incoming: ReadonlyArray<SeasonalExtraServiceItem> | null | undefined,

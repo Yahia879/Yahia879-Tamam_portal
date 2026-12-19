@@ -38,6 +38,7 @@ import {
   filterAndSortSeasonalRequests,
   formatSeasonalRequesterType,
   getApprovedServicesSummary,
+  getAvailableSeasonalExtraCategories,
   getExtraServiceApprovalStatus,
   getPendingApprovalSummary,
   getSeasonalCity,
@@ -45,7 +46,6 @@ import {
   getServiceApprovalStatus,
   hasLegacySeasonalAppointment,
   isSeasonalCapacityExhausted,
-  mergeSeasonalExtraServices,
   normalizeSeasonalReviewStatus,
   seasonalCapacity,
   seasonalMosqueLimit,
@@ -74,8 +74,6 @@ import {
   Clock,
   Download,
   Droplets,
-  FileText,
-  Image as ImageIcon,
   Inbox,
   Info,
   Loader2,
@@ -1317,12 +1315,24 @@ function formatRequestDate(value: Date | string | null | undefined): string | nu
   return new Intl.DateTimeFormat("ar-SA", { year: "numeric", month: "short", day: "numeric" }).format(date);
 }
 
+const requestDetailsTabs = ["info", "services", "execution", "settings"] as const;
+type RequestDetailsTab = (typeof requestDetailsTabs)[number];
+
 export function MawasimRequestDetailsPage() {
   const params = useParams<{ seasonId: string; requestId: string }>();
   const seasonId = Number(params.seasonId);
   const requestId = Number(params.requestId);
   const backHref = `/mawasim?seasonId=${seasonId}`;
-  const [, navigate] = useLocation();
+  const [path, navigate] = useLocation();
+  const search = useSearch();
+  const requestedTab = new URLSearchParams(search).get("tab");
+  const activeTab = requestDetailsTabs.find(tab => tab === requestedTab) ?? "info";
+  const changeTab = (tab: RequestDetailsTab) => {
+    const next = new URLSearchParams(search);
+    if (tab === "info") next.delete("tab");
+    else next.set("tab", tab);
+    navigate(next.size ? `${path}?${next}` : path, { replace: true });
+  };
   const { user } = useAuth();
   const canView = usePermission("mawasim.view_requests");
   const canApprove = usePermission("mawasim.approve_requests");
@@ -1339,8 +1349,9 @@ export function MawasimRequestDetailsPage() {
   const query = trpc.mawasim.workOrder.useQuery(detailsInput, { enabled: valid && canViewDetails });
   const utils = trpc.useUtils();
   const [receipt, setReceipt] = useState<{ id: number; mosqueName: string } | null>(null);
-  const refresh = (changes?: RequestReviewChanges) => {
+  const refresh = async (changes?: RequestReviewChanges) => {
     if (changes) {
+      await utils.mawasim.workOrder.cancel(detailsInput);
       utils.mawasim.workOrder.setData(detailsInput, current =>
         current ? { ...current, request: { ...current.request, ...changes } } : current,
       );
@@ -1420,6 +1431,7 @@ export function MawasimRequestDetailsPage() {
               </header>
               <RequestDetails key={`${data.request.id}-${data.request.status}-${JSON.stringify(data.request.approved)}-${JSON.stringify(data.request.serviceApprovals)}-${JSON.stringify(data.request.extraServices)}`}
                 request={data.request} season={data.season} employees={data.employees}
+                tab={{ active: activeTab, onChange: changeTab }}
                 canApprove={canApprove} canRevokeApproval={canRevokeApproval}
                 canScheduleExecution={canScheduleExecution} canIssueClosingOrder={canIssueClosingOrder}
                 canManage={canManage} canDelete={canDelete} canAdjustQuantities={user?.role === "projects_office"}
@@ -2009,6 +2021,7 @@ export function SeasonEditor({
 export function RequestDetails({
   request,
   season,
+  tab,
   employees = [],
   canApprove,
   canRevokeApproval = false,
@@ -2024,6 +2037,7 @@ export function RequestDetails({
 }: {
   request: SeasonRequest;
   season: Season;
+  tab?: { active: RequestDetailsTab; onChange: (tab: RequestDetailsTab) => void };
   employees?: CompanyEmployee[];
   canApprove: boolean;
   canRevokeApproval?: boolean;
@@ -2035,11 +2049,11 @@ export function RequestDetails({
   canAdjustQuantities?: boolean;
   onApproved?: () => void;
   onDeleted?: () => void;
-  refresh: (changes?: RequestReviewChanges) => void;
+  refresh: (changes?: RequestReviewChanges) => void | Promise<void>;
 }) {
-  const [showPhotos, setShowPhotos] = useState(false);
-  const [activeTab, setActiveTab] = useState<"info" | "services" | "execution" | "attachments" | "settings">("info");
-  const hasPhotos = Boolean(request.hasPhotos);
+  const [localTab, setLocalTab] = useState<RequestDetailsTab>("info");
+  const activeTab = tab?.active ?? localTab;
+  const setActiveTab = tab?.onChange ?? setLocalTab;
   const { men, women } = request.snapshot;
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [approvalConfirmation, setApprovalConfirmation] = useState<
@@ -2050,8 +2064,6 @@ export function RequestDetails({
   const [draftExtras, setDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
   const [showExtraErrors, setShowExtraErrors] = useState(false);
   const [showPostApprovalExtraEditor, setShowPostApprovalExtraEditor] = useState(false);
-  const [revokeDraftExtras, setRevokeDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
-  const [showRevokeExtraErrors, setShowRevokeExtraErrors] = useState(false);
 
   const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
   const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
@@ -2078,8 +2090,8 @@ export function RequestDetails({
   const [approved, setApproved] = useState<SeasonalQuantities>(() => ({ ...request.requested, ...request.approved }));
   const [note, setNote] = useState("");
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
+  const servicesSummaryRef = useRef<HTMLDivElement>(null);
   const key = { seasonId: request.seasonId, requestId: request.id };
-  const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
 
   const review = trpc.mawasim.review.useMutation({
     onSuccess: (changes, input) => {
@@ -2088,6 +2100,7 @@ export function RequestDetails({
       setDraftExtras([]);
       setShowExtraErrors(false);
       refresh(changes);
+      if (input.extraServices?.length) servicesSummaryRef.current?.scrollIntoView({ block: "start" });
       if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
       else if (onApproved) onApproved();
       else toast.success("تم اعتماد الخدمات المحددة بنجاح.");
@@ -2096,23 +2109,22 @@ export function RequestDetails({
     onError: (error: { message: string }) => toast.error(error.message),
   });
 
-  const addExtraServices = trpc.mawasim.addExtraServices?.useMutation?.({
-    onSuccess: changes => {
-      toast.success("تمت إضافة الخدمات الإضافية إلى الطلب بنجاح.");
+  const addExtraServices = trpc.mawasim.addExtraServices.useMutation({
+    onSuccess: async changes => {
+      servicesSummaryRef.current?.scrollIntoView({ block: "start" });
+      await refresh(changes);
       setDraftExtras([]);
       setShowExtraErrors(false);
       setShowPostApprovalExtraEditor(false);
-      refresh(changes);
+      toast.success("تمت إضافة الخدمات الإضافية إلى الطلب بنجاح.");
     },
     onError: (error: { message: string }) => toast.error(error.message),
-  }) ?? { mutate: () => undefined, isPending: false };
+  });
 
   const revokeApproval = trpc.mawasim.revokeApproval.useMutation({
     onSuccess: result => {
       toast.success("تم إلغاء الاعتماد وإعادة الطلب للمراجعة.");
       setApprovalConfirmation(null);
-      setRevokeDraftExtras([]);
-      setShowRevokeExtraErrors(false);
       refresh(result.changes);
     },
     onError: error => toast.error(error.message),
@@ -2146,10 +2158,6 @@ export function RequestDetails({
   const extraValidation = useMemo(
     () => validateStaffExtraServiceDrafts(draftExtras, request.extraServices?.length ?? 0),
     [draftExtras, request.extraServices?.length],
-  );
-  const revokeExtraValidation = useMemo(
-    () => validateStaffExtraServiceDrafts(revokeDraftExtras, request.extraServices?.length ?? 0),
-    [revokeDraftExtras, request.extraServices?.length],
   );
 
   const quantitiesToSave: SeasonalQuantities = {};
@@ -2201,27 +2209,14 @@ export function RequestDetails({
     if (!approvalConfirmation || isReviewPending) return;
     if (approvalConfirmation.action === "revoke") {
       if (!canRevokeApproval) return;
-      if (revokeDraftExtras.length > 0 && !revokeExtraValidation.valid) {
-        setShowRevokeExtraErrors(true);
-        toast.error(revokeExtraValidation.limitError || "يرجى استكمال بيانات الخدمات الإضافية بشكل صحيح.");
-        return;
-      }
-      revokeApproval.mutate({
-        ...key,
-        ...(revokeExtraValidation.items.length > 0
-          ? { extraServices: mergeSeasonalExtraServices(request.extraServices, revokeExtraValidation.items) }
-          : {}),
-      });
+      revokeApproval.mutate(key);
       return;
     }
-    const mergedExtras = approvalConfirmation.newExtras.length > 0
-      ? mergeSeasonalExtraServices(request.extraServices, approvalConfirmation.newExtras)
-      : undefined;
     review.mutate({
       ...key,
       approved: approvalConfirmation.quantities,
       approvedExtraServiceIds: approvalConfirmation.extraIds,
-      ...(mergedExtras ? { extraServices: mergedExtras } : {}),
+      ...(approvalConfirmation.newExtras.length > 0 ? { extraServices: approvalConfirmation.newExtras } : {}),
       note: approvalConfirmation.note,
     });
   };
@@ -2241,40 +2236,28 @@ export function RequestDetails({
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
   );
-  const availableExtraCategories = useMemo(() => {
-    const existing = new Set<string>(activeServices);
-    for (const extra of request.extraServices ?? []) {
-      existing.add(extra.category);
-    }
-    return seasonalServiceIds.filter(service => !existing.has(service));
-  }, [activeServices, request.extraServices]);
+  const extraServices = request.extraServices ?? [];
+  const availableExtraCategories = getAvailableSeasonalExtraCategories(request);
+  const firstExtraCategory = availableExtraCategories[0];
+  const canAddExtraServices = canApprove && !["completed", "rejected"].includes(request.status) &&
+    extraServices.length < 20 && firstExtraCategory !== undefined;
+  const displayedExtras = [
+    ...extraServices.map(item => ({ ...item, state: getExtraServiceApprovalStatus(request, item.id) })),
+    ...draftExtras.map(item => ({
+      id: item.id,
+      title: seasonalServices[item.category].label,
+      unit: seasonalServices[item.category].unit,
+      quantity: item.quantity,
+      notes: undefined,
+      state: "draft" as const,
+    })),
+  ];
 
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
   const disbursedOrdersCount = (request.workOrders ?? []).filter(wo => wo.closure?.disbursementOrderId).length;
   const isRevocation = approvalConfirmation?.action === "revoke";
 
-  const hasNotes = Boolean(
-    request.contact.reason ||
-      request.specialRequest ||
-      request.reviewNote ||
-      request.execution?.notes,
-  );
-  const serviceApprovalEntries = [
-    ...activeServices.map(service => ({
-      key: service,
-      label: seasonalServices[service].label,
-      state: getServiceApprovalStatus(request, service),
-    })),
-    ...(request.extraServices ?? []).map(item => ({
-      key: `extra:${item.id}`,
-      label: item.title,
-      state: getExtraServiceApprovalStatus(request, item.id),
-    })),
-  ];
-
-  const effectiveStatus = reviewStatus(request.status);
-  const statusStyle = STATUS_STYLES[effectiveStatus];
   const hasEditableApproved = canApprove && editableApprovedServices.length > 0;
   const hasPrintableOrder = Boolean(request.scheduledFor && request.status !== "rejected");
   const hasSettingsActions = Boolean(
@@ -2284,7 +2267,7 @@ export function RequestDetails({
       canDelete,
   );
   const effectiveTab = activeTab === "settings" && !hasSettingsActions ? "info" : activeTab;
-  const totalServicesCount = activeServices.length + (request.extraServices?.length ?? 0);
+  const totalServicesCount = activeServices.length + extraServices.length;
   const requesterDisplayName = request.applicantName?.trim() || request.contact.name;
   const requesterDisplayPhone = request.applicantPhone?.trim() || request.contact.phone;
   const requesterDisplayEmail = request.applicantEmail?.trim() || request.contact.email;
@@ -2292,9 +2275,7 @@ export function RequestDetails({
   const linkedMosqueTitle = request.linkedMosqueName?.trim();
   const displayCarpetArea = men ? carpetArea(men, women) : 0;
   const hasExecutionContent = Boolean(
-    request.scheduledFor ||
-      (request.execution && (request.execution.men || request.execution.notes)) ||
-      approvedSummary.hasApproved ||
+    approvedSummary.hasApproved ||
       (request.workOrders?.length ?? 0) > 0 ||
       hasLegacySeasonalAppointment(request),
   );
@@ -2501,24 +2482,6 @@ export function RequestDetails({
           </span>
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          id="mawasim-tab-attachments"
-          aria-selected={effectiveTab === "attachments"}
-          aria-controls="mawasim-panel-attachments"
-          onClick={() => setActiveTab("attachments")}
-          className={cn(
-            "inline-flex flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer",
-            effectiveTab === "attachments"
-              ? "bg-background text-primary shadow-xs ring-1 ring-border/60"
-              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-          )}
-        >
-          <FileText className="size-4 shrink-0" />
-          <span>المرفقات والسجل</span>
-        </button>
-
         {hasSettingsActions && (
           <button
             type="button"
@@ -2686,19 +2649,19 @@ export function RequestDetails({
       )}
 
       {/* Services Quantities Summary */}
-      {activeServices.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xs">
-          <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-4 py-2.5">
-            <h4 className="flex items-center gap-2 text-xs font-bold text-foreground">
-              <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <ClipboardList className="size-3.5" />
-              </span>
-              <span>ملخص الخدمات والكميات</span>
-            </h4>
-            <Badge variant="outline" className="rounded-full border-primary/25 bg-primary/5 text-[11px] font-bold text-primary">
-              {activeServices.length} خدمة
-            </Badge>
-          </div>
+      <div ref={servicesSummaryRef} className="scroll-mt-24 overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xs">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-4 py-2.5">
+          <h4 className="flex items-center gap-2 text-xs font-bold text-foreground">
+            <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <ClipboardList className="size-3.5" />
+            </span>
+            <span>ملخص الخدمات والكميات</span>
+          </h4>
+          <Badge variant="outline" className="rounded-full border-primary/25 bg-primary/5 text-[11px] font-bold text-primary">
+            {totalServicesCount} خدمة
+          </Badge>
+        </div>
+        {activeServices.length > 0 && (
           <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
             {activeServices.map(service => {
               const meta = seasonalServices[service];
@@ -2760,101 +2723,101 @@ export function RequestDetails({
               );
             })}
           </div>
-        </div>
-      ) : (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border/70 bg-muted/15 px-4 py-8 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Inbox className="size-5" />
+        )}
+        {totalServicesCount === 0 && draftExtras.length === 0 && (
+          <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Inbox className="size-5" />
+            </div>
+            <p className="text-xs font-semibold text-foreground">لا توجد خدمات في الطلب</p>
           </div>
-          <p className="text-xs font-semibold text-foreground">لا توجد خدمات أساسية مطلوبة</p>
-        </div>
-      )}
+        )}
 
-      {/* Extra Services & Season Expense Summary */}
-      {((request.extraServices && request.extraServices.length > 0) ||
-        (canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (availableExtraCategories.length > 0 || showPostApprovalExtraEditor))) && (
-        <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-2xs">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-              <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Wallet className="size-3.5" />
-              </span>
-              <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
-            </h4>
-            {canApprove && !showReviewSection && !["completed", "rejected"].includes(request.status) && (availableExtraCategories.length > 0 || showPostApprovalExtraEditor) && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  if (!showPostApprovalExtraEditor) {
-                    if (draftExtras.length === 0 && availableExtraCategories[0]) {
-                      setDraftExtras([createStaffExtraServiceDraft(availableExtraCategories[0], true)]);
+        {/* Extra Services & Season Expense Summary */}
+        {(displayedExtras.length > 0 || (canAddExtraServices && !showReviewSection)) && (
+          <div className="border-t border-border/60 p-4">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Wallet className="size-3.5" />
+                </span>
+                <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
+              </h4>
+              {canAddExtraServices && !showReviewSection && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (!showPostApprovalExtraEditor && firstExtraCategory !== undefined) {
+                      if (draftExtras.length === 0) {
+                        setDraftExtras([createStaffExtraServiceDraft(firstExtraCategory)]);
+                      }
+                      setShowExtraErrors(false);
+                      setShowPostApprovalExtraEditor(true);
+                    } else {
+                      setShowPostApprovalExtraEditor(false);
                     }
-                    setShowExtraErrors(false);
-                    setShowPostApprovalExtraEditor(true);
-                  } else {
-                    setShowPostApprovalExtraEditor(false);
-                  }
-                }}
-                className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
-              >
-                <Plus className="size-3.5" />
-                <span>{showPostApprovalExtraEditor ? "إخفاء نموذج الإضافة" : "إضافة خدمة إضافية"}</span>
-              </Button>
+                  }}
+                  className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
+                >
+                  <Plus className="size-3.5" />
+                  <span>{showPostApprovalExtraEditor ? "إخفاء نموذج الإضافة" : "إضافة خدمة إضافية"}</span>
+                </Button>
+              )}
+            </div>
+            {displayedExtras.length > 0 && (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {displayedExtras.map(item => (
+                  <div key={item.id} className="rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <p className="font-bold text-foreground">{item.title}</p>
+                      {(item.state === "draft" || (request.status !== "submitted" && request.status !== "rejected")) && (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "rounded-full text-[10px]",
+                            item.state === "approved"
+                              ? "border-primary/30 bg-primary/10 text-primary"
+                              : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+                          )}
+                        >
+                          {item.state === "draft" ? "غير محفوظة" : item.state === "approved" ? "معتمد" : "مؤجل"}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                      <span>
+                        الكمية: <strong className="text-foreground tabular-nums">{item.quantity > 0 ? `${item.quantity} ${item.unit}` : "—"}</strong>
+                      </span>
+                    </div>
+                    {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {canAddExtraServices && !showReviewSection && showPostApprovalExtraEditor && (
+              <div className="mt-3">
+                <MawasimExtraServicesEditor
+                  hideHeader
+                  addLabel="إضافة خدمة أخرى"
+                  drafts={draftExtras}
+                  availableCategories={availableExtraCategories}
+                  onChange={next => {
+                    setDraftExtras(next);
+                    if (next.length === 0) setShowPostApprovalExtraEditor(false);
+                  }}
+                  existingCount={extraServices.length}
+                  showErrors={showExtraErrors}
+                  disabled={isReviewPending || deleteRequest.isPending}
+                  onSaveOnly={handleSaveDraftExtrasOnly}
+                  savePending={addExtraServices.isPending}
+                />
+              </div>
             )}
           </div>
-          {request.extraServices && request.extraServices.length > 0 && (
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {request.extraServices.map(item => (
-                <div key={item.id} className="rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <p className="font-bold text-foreground">{item.title}</p>
-                    {request.status !== "submitted" && request.status !== "rejected" && (
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          "rounded-full text-[10px]",
-                          getExtraServiceApprovalStatus(request, item.id) === "approved"
-                            ? "border-primary/30 bg-primary/10 text-primary"
-                            : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
-                        )}
-                      >
-                        {getExtraServiceApprovalStatus(request, item.id) === "approved" ? "معتمد" : "مؤجل"}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
-                    <span>
-                      الكمية: <strong className="text-foreground tabular-nums">{item.quantity} {item.unit}</strong>
-                    </span>
-                  </div>
-                  {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-          {canApprove && !showReviewSection && showPostApprovalExtraEditor && !["completed", "rejected"].includes(request.status) && (
-            <div className="mt-3">
-              <MawasimExtraServicesEditor
-                hideHeader
-                addLabel="إضافة خدمة أخرى"
-                drafts={draftExtras}
-                availableCategories={availableExtraCategories}
-                onChange={next => {
-                  setDraftExtras(next);
-                  if (next.length === 0) setShowPostApprovalExtraEditor(false);
-                }}
-                existingCount={request.extraServices?.length ?? 0}
-                showErrors={showExtraErrors}
-                disabled={isReviewPending || deleteRequest.isPending}
-                onSaveOnly={handleSaveDraftExtrasOnly}
-                savePending={addExtraServices.isPending}
-              />
-            </div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Review Actions (Stage 1: Partial or Full Approval — NO Mandatory Date!) */}
       {showReviewSection && (
@@ -2873,6 +2836,12 @@ export function RequestDetails({
               </p>
             </div>
           </div>
+
+          {request.specialRequest && (
+            <p className="rounded-xl border border-primary/20 bg-primary/[0.04] p-2.5 text-xs text-foreground">
+              <strong className="text-primary">طلب خاص:</strong> {request.specialRequest}
+            </p>
+          )}
 
           {/* Standard services with per-service partial approval checkboxes */}
           {reviewableServices.length > 0 && (
@@ -2969,18 +2938,18 @@ export function RequestDetails({
             </div>
           )}
 
-          <MawasimExtraServicesEditor
+          {canAddExtraServices && <MawasimExtraServicesEditor
             drafts={draftExtras}
             onChange={setDraftExtras}
             availableCategories={availableExtraCategories}
-            existingCount={request.extraServices?.length ?? 0}
+            existingCount={extraServices.length}
             showErrors={showExtraErrors}
             disabled={isReviewPending || deleteRequest.isPending}
             title={editingApproved ? "إضافة خدمات إضافية أثناء اعتماد الكميات" : "إضافة خدمات إضافية للطلب"}
-            description="يمكنك إرفاق خدمات غير موجودة في الطلب مع المراجعة أو حفظها مباشرة."
+            description="يمكنك إرفاق خدمات إضافية مع المراجعة أو حفظها مباشرة."
             onSaveOnly={handleSaveDraftExtrasOnly}
             savePending={addExtraServices.isPending}
-          />
+          />}
 
           <MawasimField label="ملاحظة الاعتماد أو سبب الاعتذار">
             <Textarea
@@ -3037,44 +3006,6 @@ export function RequestDetails({
         className="space-y-3"
       >
       <section aria-label="تفاصيل التنفيذ والإغلاق" className="space-y-3">
-        {(request.scheduledFor || (request.execution && (request.execution.men || request.execution.notes))) && (
-          <div className="space-y-2.5 rounded-2xl border bg-card p-4 text-sm shadow-2xs">
-            <div className="flex items-center gap-2 border-b border-border/50 pb-2 font-bold text-foreground">
-              <Wrench className="size-4 text-primary" />
-              <span>تفاصيل التنفيذ والجدولة</span>
-            </div>
-            {request.scheduledFor && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/30 dark:text-indigo-200">
-                <span>
-                  <strong>موعد التنفيذ المجدول:</strong> {request.scheduledFor}
-                  {request.assignee ? ` · المكلّف: ${request.assignee}` : ""}
-                </span>
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1.5 rounded-lg border-[#1a5f4a]/35 bg-background px-2.5 text-[11px] font-bold text-[#1a5f4a] hover:bg-[#1a5f4a]/5 cursor-pointer"
-                >
-                  <Link href={`/mawasim/requests/${request.seasonId}/${request.id}/print`}>
-                    <FileText className="size-3.5" />
-                    <span>أمر العمل</span>
-                  </Link>
-                </Button>
-              </div>
-            )}
-            {request.execution && (request.execution.men || request.execution.notes) && (
-              <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                {request.execution.men
-                  ? `قياسات التنفيذ الفعلية: الرجال ${request.execution.men.lengthCm / 100} × ${request.execution.men.widthCm / 100} م`
-                  : "تم تسجيل بيانات التنفيذ الفعلي"}
-                {request.execution.women &&
-                  ` · النساء ${request.execution.women.lengthCm / 100} × ${request.execution.women.widthCm / 100} م`}
-                {request.execution.notes && ` · ${request.execution.notes}`}
-              </p>
-            )}
-          </div>
-        )}
-
         {/* Stage 2, 3, 4: Work Orders (Scheduling/Splitting), Closure Reports, Disbursement Orders */}
         <MawasimWorkOrdersSection
           request={request}
@@ -3116,144 +3047,7 @@ export function RequestDetails({
       </section>
       </div>
 
-      {/* Tab 4: Attachments, Notes & Status/Approval History */}
-      <div
-        role="tabpanel"
-        id="mawasim-panel-attachments"
-        aria-labelledby="mawasim-tab-attachments"
-        hidden={effectiveTab !== "attachments"}
-        className="space-y-3"
-      >
-      <section aria-label="المرفقات والملاحظات وسجل الحالة" className="space-y-3">
-        {/* Attachments & Prayer Hall Photos */}
-        {hasPhotos && (
-          <div className="space-y-3 rounded-2xl border border-border/60 bg-card p-4 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-foreground">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <ImageIcon className="size-4" />
-                </span>
-                <span>المرفقات وصور المصليات</span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setShowPhotos(!showPhotos)}
-                className="h-8 gap-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                <ImageIcon className="size-3.5" />
-                {showPhotos ? "إخفاء الصور" : "عرض صور المصليات"}
-              </Button>
-            </div>
-            {showPhotos && photos.isLoading && (
-              <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                جارٍ تحميل الصور…
-              </p>
-            )}
-            {showPhotos && photos.error && (
-              <p role="alert" className="text-xs text-destructive">{photos.error.message}</p>
-            )}
-            {showPhotos && photos.data && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {photos.data.menPhoto && (
-                  <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
-                    <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى الرجال</p>
-                    <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.menPhoto} alt="مصلى الرجال" />
-                  </div>
-                )}
-                {photos.data.womenPhoto && (
-                  <div className="overflow-hidden rounded-xl border bg-muted/20 p-2">
-                    <p className="mb-1.5 text-xs font-semibold text-muted-foreground">صورة مصلى النساء</p>
-                    <img className="max-h-64 w-full rounded-lg object-contain" src={photos.data.womenPhoto} alt="مصلى النساء" />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Notes & Status History */}
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="overflow-hidden rounded-2xl border border-border/60 bg-card text-xs shadow-2xs">
-            <div className="flex items-center gap-2 border-b border-border/60 bg-muted/25 px-4 py-2.5 text-sm font-bold text-foreground">
-              <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <FileText className="size-3.5" />
-              </span>
-              <span>الملاحظات</span>
-            </div>
-            <div className="p-4">
-              {hasNotes ? (
-                <div className="space-y-2">
-                  {request.contact.reason && (
-                    <p className="text-muted-foreground">
-                      <strong className="text-foreground">ملاحظة التسجيل:</strong> {request.contact.reason}
-                    </p>
-                  )}
-                  {request.specialRequest && (
-                    <p className="rounded-xl border border-primary/20 bg-primary/[0.04] p-2.5 text-foreground">
-                      <strong className="text-primary">طلب خاص:</strong> {request.specialRequest}
-                    </p>
-                  )}
-                  {request.reviewNote && (
-                    <p className="text-muted-foreground">
-                      <strong className="text-foreground">ملاحظة المراجعة:</strong> {request.reviewNote}
-                    </p>
-                  )}
-                  {request.execution?.notes && (
-                    <p className="text-emerald-700 dark:text-emerald-300">
-                      <strong>ملاحظات التنفيذ:</strong> {request.execution.notes}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 py-2 text-muted-foreground">
-                  <Inbox className="size-4 text-muted-foreground/70" />
-                  <span>لا توجد ملاحظات مسجلة.</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-2xl border border-border/60 bg-card text-xs shadow-2xs">
-            <div className="flex items-center gap-2 border-b border-border/60 bg-muted/25 px-4 py-2.5 text-sm font-bold text-foreground">
-              <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Clock className="size-3.5" />
-              </span>
-              <span>سجل الحالة والاعتماد</span>
-            </div>
-            <div className="space-y-2.5 p-4">
-              <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                <span>تاريخ تقديم الطلب: <strong className="text-foreground">{formatRequestDate(request.createdAt) || "—"}</strong></span>
-                <span>·</span>
-                <span>الحالة الحالية: <strong className="text-foreground">{seasonalStatusLabels[effectiveStatus]}</strong></span>
-              </div>
-              {serviceApprovalEntries.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {serviceApprovalEntries.map(entry => (
-                    <Badge
-                      key={entry.key}
-                      variant="outline"
-                      className={cn(
-                        "rounded-full text-[10px]",
-                        entry.state === "approved"
-                          ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
-                          : "border-border/70 bg-muted/30 text-muted-foreground",
-                      )}
-                    >
-                      {entry.label}: {entry.state === "approved" ? "معتمد" : "مؤجل"}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-      </div>
-
-      {/* Tab 5: Request Settings & Destructive Actions */}
+      {/* Tab 4: Request Settings & Destructive Actions */}
       {hasSettingsActions && (
         <div
           role="tabpanel"
@@ -3329,11 +3123,7 @@ export function RequestDetails({
                         variant="outline"
                         size="sm"
                         disabled={isReviewPending || deleteRequest.isPending}
-                        onClick={() => {
-                          setRevokeDraftExtras([]);
-                          setShowRevokeExtraErrors(false);
-                          setApprovalConfirmation({ action: "revoke" });
-                        }}
+                        onClick={() => setApprovalConfirmation({ action: "revoke" })}
                         className="gap-1.5 rounded-xl border-amber-300 text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/30 cursor-pointer"
                       >
                         <RotateCcw className="size-3.5" />
@@ -3412,19 +3202,6 @@ export function RequestDetails({
                   </li>
                 ))}
             </ul>
-          )}
-          {isRevocation && (
-            <MawasimExtraServicesEditor
-              drafts={revokeDraftExtras}
-              onChange={setRevokeDraftExtras}
-              availableCategories={availableExtraCategories}
-              existingCount={request.extraServices?.length ?? 0}
-              showErrors={showRevokeExtraErrors}
-              showApprovalToggle={false}
-              disabled={isReviewPending}
-              title="إضافة خدمات إضافية عند إلغاء الاعتماد (اختياري)"
-              description="تُحفظ هذه الخدمات مع الطلب وتظهر في حالة قيد المراجعة فور إلغاء الاعتماد."
-            />
           )}
           {(isRevocation ? revokeApproval.error : review.error) && (
             <p role="alert" className="text-sm text-destructive">{(isRevocation ? revokeApproval.error : review.error)?.message}</p>

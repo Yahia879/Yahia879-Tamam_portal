@@ -213,6 +213,23 @@ it("links the request list and settings to their separate pages, including a clo
   expect(details).not.toContain("حفظ الكميات المحددة");
   expect(details).toContain("رجوع إلى طلبات الموسم");
   expect(details).toContain('href="/mawasim/requests/10/12/orders"');
+  state.search = "tab=services";
+  const selectedServicesTab = /id="mawasim-tab-services" aria-selected="true"/;
+  expect(renderToStaticMarkup(<MawasimRequestDetailsPage />)).toMatch(selectedServicesTab);
+  state.data["mawasim.workOrder"] = {
+    season,
+    employees: [],
+    request: {
+      ...request,
+      extraServices: [{ id: "extra-fragrance", category: "fragrance", title: "تعطير المسجد", quantity: 7.25, unit: "مسجد", costHalalas: 0 }],
+    },
+  };
+  const updatedDetails = renderToStaticMarkup(<MawasimRequestDetailsPage />);
+  expect(updatedDetails).toMatch(selectedServicesTab);
+  expect(updatedDetails).toContain("7.25 مسجد");
+  const summary = updatedDetails.slice(updatedDetails.indexOf("ملخص الخدمات والكميات"), updatedDetails.indexOf('id="mawasim-panel-execution"'));
+  expect(summary).toContain("تعطير المسجد");
+  state.search = "";
   const batch = renderToStaticMarkup(<MawasimWorkOrderBatch />);
   expect(batch).toContain('href="/mawasim/requests/10/12"');
   expect(batch).toContain("WO-12-01");
@@ -291,7 +308,7 @@ it("offers approval revocation, scheduling, and closing independently based on d
   const closer = renderToStaticMarkup(
     <RequestDetails {...props} request={request} canApprove={false} canIssueClosingOrder />,
   );
-  expect(closer).toContain("رفع تقرير إغلاق مباشر");
+  expect(closer).not.toContain("رفع تقرير إغلاق");
   expect(closer).not.toContain("إلغاء الاعتماد");
   expect(closer).not.toContain("جدولة وتكليف / إصدار أمر عمل");
 
@@ -311,6 +328,13 @@ it("offers approval revocation, scheduling, and closing independently based on d
     expect(renderToStaticMarkup(<RequestDetails {...props} request={withOrder} canApprove canIssueClosingOrder={false} />))
       .not.toContain("رفع تقرير الإغلاق");
   }
+  const completedOrder = { ...order, status: "completed", closure: { closedAt: "2026-04-20", totalAmountSar: 0, items: [] } };
+  const closedHtml = renderToStaticMarkup(
+    <RequestDetails {...props} request={{ ...request, workOrders: [completedOrder] }} canApprove={false} canIssueClosingOrder />,
+  );
+  expect(closedHtml).toContain("طباعة تقرير الإغلاق");
+  expect(closedHtml).not.toContain("تعديل الإغلاق");
+  expect(closedHtml).not.toContain("رفع تقرير الإغلاق");
   expect(renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, execution: { performed: { water: 5 } } }} canApprove canRevokeApproval />))
     .not.toContain("إلغاء الاعتماد");
   const reopened = renderToStaticMarkup(<RequestDetails {...props} request={{ ...request, status: "submitted", approved: null }} canApprove canRevokeApproval />);
@@ -981,20 +1005,14 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       const servicesIndex = orderedHtml.indexOf("ملخص الخدمات والكميات");
       const extrasIndex = orderedHtml.indexOf("خدمات إضافية مرفقة (مصرف على الموسم)");
       const executionIndex = orderedHtml.indexOf("تفاصيل التنفيذ والإغلاق");
-      const attachmentsIndex = orderedHtml.indexOf("المرفقات والملاحظات وسجل الحالة");
-      const photosButtonIndex = orderedHtml.indexOf("عرض صور المصليات");
-      const notesIndex = orderedHtml.indexOf("<span>الملاحظات</span>");
-      const historyIndex = orderedHtml.indexOf("<span>سجل الحالة والاعتماد</span>");
 
       expect(headerBarIndex).toBeGreaterThan(-1);
       expect(infoIndex).toBeGreaterThan(headerBarIndex);
       expect(servicesIndex).toBeGreaterThan(infoIndex);
       expect(extrasIndex).toBeGreaterThan(servicesIndex);
       expect(executionIndex).toBeGreaterThan(extrasIndex);
-      expect(attachmentsIndex).toBeGreaterThan(executionIndex);
-      expect(photosButtonIndex).toBeGreaterThan(attachmentsIndex);
-      expect(notesIndex).toBeGreaterThan(photosButtonIndex);
-      expect(historyIndex).toBeGreaterThan(notesIndex);
+      expect(orderedHtml).not.toContain("تفاصيل التنفيذ والجدولة");
+      expect(orderedHtml).not.toContain("المرفقات والسجل");
     });
 
     it("renders skeleton loading UI on request details and season settings pages", () => {
@@ -1013,7 +1031,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(settingsLoadingHtml).toContain('data-slot="skeleton"');
     });
 
-    it("organizes RequestDetails into tabs with mosque/requester info, services, execution, attachments, and settings", () => {
+    it("organizes RequestDetails into mosque/requester info, services, execution, and settings tabs", () => {
       const base = sampleStaffData(true);
       const req = {
         id: 136,
@@ -1045,7 +1063,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(adminHtml).toContain('id="mawasim-tab-info"');
       expect(adminHtml).toContain('id="mawasim-tab-services"');
       expect(adminHtml).toContain('id="mawasim-tab-execution"');
-      expect(adminHtml).toContain('id="mawasim-tab-attachments"');
+      expect(adminHtml).not.toContain('id="mawasim-tab-attachments"');
       expect(adminHtml).toContain('id="mawasim-tab-settings"');
       expect(adminHtml).toContain("جامع السلام بحي السلام");
 

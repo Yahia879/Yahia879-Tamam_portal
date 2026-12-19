@@ -7,7 +7,7 @@ import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } fro
 import { disbursementOrders, disbursementRequests, employees, mosques, roles, suppliers, userRoleAssignments, users } from "../../drizzle/schema";
 import {
   areAllApprovedItemsClosed, buildPerformedFromWorkOrders, canRevokeSeasonalApproval, carpetArea, evaluateMawasimExceptionState,
-  filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getExtraServiceApprovalStatus, getSeasonalWorkOrderHours, hasLegacySeasonalAppointment,
+  filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getAvailableSeasonalExtraCategories, getExtraServiceApprovalStatus, getSeasonalWorkOrderHours, hasLegacySeasonalAppointment,
   getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
@@ -17,7 +17,7 @@ import {
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
   summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses,
-  type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
+  type SeasonalExtraServiceItem, type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
   type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
 import { protectedProcedure, router } from "../_core/trpc";
@@ -549,6 +549,23 @@ async function lockedSeason(tx: Tx, seasonId: number) {
   const [season] = await tx.select().from(mawasimSeasons).where(eq(mawasimSeasons.id, seasonId)).for("update");
   return season ?? notFound();
 }
+function mergeRequestExtraServices(
+  request: Parameters<typeof getAvailableSeasonalExtraCategories>[0],
+  additions: SeasonalExtraServiceItem[],
+): SeasonalExtraServiceItem[] {
+  const availableCategories = new Set(getAvailableSeasonalExtraCategories(request));
+  const existingById = new Map((request.extraServices ?? []).map(item => [item.id, item.category]));
+  for (const item of additions) {
+    if (item.category === "other" || existingById.get(item.id) === item.category) continue;
+    if (!availableCategories.delete(item.category)) {
+      invalid(`الخدمة ${seasonalServices[item.category].label} موجودة بالفعل في هذا الطلب.`);
+    }
+  }
+  const merged = mergeSeasonalExtraServices(request.extraServices, additions);
+  if (merged.length > 20) invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
+  return merged;
+}
+
 async function lockedRequest(tx: Tx, input: z.infer<typeof requestInput>) {
   const season = await lockedSeason(tx, input.seasonId);
   const [request] = await tx.select(requestFields).from(mawasimRequests).where(and(
@@ -1277,12 +1294,6 @@ export const mawasimRouter = router({
         extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
       };
 
-      const effectiveExtraServices = input.extraServices !== undefined
-        ? mergeSeasonalExtraServices(request.extraServices, input.extraServices)
-        : (request.extraServices ?? null);
-      if (effectiveExtraServices && effectiveExtraServices.length > 20) {
-        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
-      }
       const approvedServices: string[] = [];
       const nextApproved: SeasonalQuantities = { ...prevApproved };
       const nowIso = new Date().toISOString();
@@ -1327,6 +1338,9 @@ export const mawasimRouter = router({
         }
       }
 
+      const effectiveExtraServices = input.extraServices !== undefined
+        ? mergeRequestExtraServices({ ...request, approved: nextApproved }, input.extraServices)
+        : (request.extraServices ?? null);
       const requestedExtras = effectiveExtraServices ?? [];
       if (requestedExtras.length > 0) {
         const targetExtraIds = input.approvedExtraServiceIds !== undefined
@@ -1452,10 +1466,7 @@ export const mawasimRouter = router({
         invalid("لا يمكن إضافة خدمات إضافية لطلب مغلق أو معتذر عنه.");
       }
 
-      const mergedExtras = mergeSeasonalExtraServices(request.extraServices, input.extraServices);
-      if (mergedExtras.length > 20) {
-        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
-      }
+      const mergedExtras = mergeRequestExtraServices(request, input.extraServices);
 
       const nextServiceApprovals: SeasonalServiceApprovals = {
         services: { ...(request.serviceApprovals?.services ?? {}) },
@@ -1498,9 +1509,7 @@ export const mawasimRouter = router({
     });
   }),
 
-  revokeApproval: mawasimProcedure.input(requestInput.extend({
-    extraServices: seasonalExtraServicesSchema.optional(),
-  })).mutation(async ({ input, ctx }) => {
+  revokeApproval: mawasimProcedure.input(requestInput).mutation(async ({ input, ctx }) => {
     if (!(await userCanRevokeApproval(ctx.user))) denied();
     const db = await database();
     const outcome = await db.transaction(async tx => {
@@ -1508,13 +1517,6 @@ export const mawasimRouter = router({
       await assertSeasonAccess(ctx.user, season);
       if (!canRevokeSeasonalApproval(request)) {
         invalid("يمكن إلغاء اعتماد الخدمات قبل إصدار أي أمر عمل أو تسجيل التنفيذ فقط.");
-      }
-
-      const mergedExtras = input.extraServices !== undefined
-        ? mergeSeasonalExtraServices(request.extraServices, input.extraServices)
-        : undefined;
-      if (mergedExtras && mergedExtras.length > 20) {
-        invalid("الحد الأقصى للخدمات الإضافية في الطلب هو 20 خدمة.");
       }
 
       const changes = {
@@ -1525,9 +1527,6 @@ export const mawasimRouter = router({
         reviewNote: null,
         scheduledFor: null,
         assignedTo: null,
-        ...(mergedExtras !== undefined
-          ? { extraServices: mergedExtras.length > 0 ? mergedExtras : null }
-          : {}),
       };
       await tx.update(mawasimRequests).set(changes).where(eq(mawasimRequests.id, request.id));
 
@@ -1793,14 +1792,13 @@ export const mawasimRouter = router({
 
   // المرحلة 3: رفع تقرير الإغلاق الفعلي (الكميات الفعلية + التكاليف الفعلية)
   closeWorkOrder: mawasimProcedure.input(requestInput.extend({
-    workOrderId: z.string().trim().min(1).max(64).optional(),
+    workOrderId: z.string().trim().min(1).max(64),
     closedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ إغلاق صالحاً.").optional(),
     men: prayerMeasurementsSchema.nullable().optional(),
     women: prayerMeasurementsSchema.nullable().optional(),
     items: z.array(seasonalClosureItemSchema).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
     notes: z.string().trim().max(2000).default(""),
     attachmentUrl: z.string().trim().max(1000).nullable().optional(),
-    closeEntireRequest: z.boolean().optional(),
   })).mutation(async ({ input, ctx }) => {
     if (!(await userCanIssueClosingOrder(ctx.user))) denied();
     const db = await database();
@@ -1812,45 +1810,30 @@ export const mawasimRouter = router({
       }
 
       const existingOrders = Array.isArray(request.workOrders) ? [...request.workOrders] : [];
-      let targetIdx = input.workOrderId ? existingOrders.findIndex(wo => wo.id === input.workOrderId) : -1;
-
-      if (input.workOrderId && targetIdx === -1) {
-        notFound();
-      }
-      if (existingOrders[targetIdx]?.status === "cancelled") {
+      const targetIdx = existingOrders.findIndex(wo => wo.id === input.workOrderId);
+      if (targetIdx === -1) notFound();
+      const order = existingOrders[targetIdx];
+      if (order.status === "cancelled") {
         invalid("لا يمكن رفع تقرير إغلاق لأمر عمل ملغى.");
+      }
+      if (order.status === "completed" || order.closure) {
+        invalid("سبق إصدار تقرير إغلاق لهذا الأمر.");
       }
       if (request.status === "submitted") {
         invalid("يجب اعتماد خدمات الطلب قبل رفع تقرير الإغلاق.");
       }
 
-      // في حال كان الطلب قديماً ومجدولاً بدون أمر عمل مفصّل، ننشئ أمر عمل ضمني للإغلاق
-      if (targetIdx === -1) {
-        const standardServices = input.items
-          .filter(it => it.kind === "standard" && it.service)
-          .map(it => it.service!);
-        const extraIds = input.items
-          .filter(it => it.kind === "extra" && it.extraServiceId)
-          .map(it => it.extraServiceId!);
-        const nextIndex = existingOrders.length + 1;
-        const implicitOrder: SeasonalWorkOrder = {
-          id: `wo_${request.id}_${Date.now()}_${nextIndex}`,
-          orderNumber: `WO-${request.id}-${String(nextIndex).padStart(2, "0")}`,
-          services: Array.from(new Set(standardServices)),
-          extraServiceIds: Array.from(new Set(extraIds)),
-          scheduledFor: request.scheduledFor ?? new Date().toISOString().slice(0, 10),
-          timeSlot: "morning_early",
-          assignedTo: request.assignedTo ?? null,
-          status: "scheduled",
-          createdAt: new Date().toISOString(),
-          createdBy: ctx.user.id,
-          closure: null,
-        };
-        existingOrders.push(implicitOrder);
-        targetIdx = existingOrders.length - 1;
+      const remainingItems = new Set([
+        ...order.services.map(service => `standard:${service}`),
+        ...(order.extraServiceIds ?? []).map(id => `extra:${id}`),
+      ]);
+      for (const item of input.items) {
+        const serviceId = item.kind === "standard" ? item.service : item.extraServiceId;
+        if (!remainingItems.delete(`${item.kind}:${serviceId}`)) {
+          invalid("يجب أن يتضمن تقرير الإغلاق بنود أمر العمل المحدد مرة واحدة فقط.");
+        }
       }
-
-      const existingClosure = existingOrders[targetIdx].closure;
+      if (remainingItems.size > 0) invalid("أكمل جميع بنود أمر العمل في تقرير الإغلاق.");
       const normalizedItems = input.items.map(item => {
         const excess = Number(Math.max(0, Number(item.actualQuantity || 0) - Number(item.approvedQuantity || 0)).toFixed(2));
         return {
@@ -1884,14 +1867,14 @@ export const mawasimRouter = router({
         overrunSummary,
         notes: input.notes,
         attachmentUrl: input.attachmentUrl?.trim() || null,
-        disbursementOrderId: existingClosure?.disbursementOrderId ?? null,
-        disbursementOrderNumber: existingClosure?.disbursementOrderNumber ?? null,
-        disbursementRequestId: existingClosure?.disbursementRequestId ?? null,
-        disbursementCreatedAt: existingClosure?.disbursementCreatedAt ?? null,
+        disbursementOrderId: null,
+        disbursementOrderNumber: null,
+        disbursementRequestId: null,
+        disbursementCreatedAt: null,
       };
 
       existingOrders[targetIdx] = {
-        ...existingOrders[targetIdx],
+        ...order,
         status: "completed",
         closure: closurePayload,
       };
@@ -1912,11 +1895,9 @@ export const mawasimRouter = router({
         workOrders: existingOrders,
       });
       const hasRemainingScheduled = existingOrders.some(wo => wo.status === "scheduled");
-      const nextStatus = (input.closeEntireRequest || (allApprovedClosed && !pendingSummary.hasPending))
-        ? "completed"
-        : hasRemainingScheduled
-          ? "scheduled"
-          : "approved";
+      const nextStatus = hasRemainingScheduled
+        ? "scheduled"
+        : allApprovedClosed && !pendingSummary.hasPending ? "completed" : "approved";
 
       await tx.update(mawasimRequests).set({
         workOrders: existingOrders,
