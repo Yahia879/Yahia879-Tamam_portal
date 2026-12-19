@@ -205,11 +205,11 @@ export function MawasimWorkOrdersSection({
   if (!hasApproved && workOrders.length === 0 && !legacyAppointment) return null;
 
   return (
-    <section className="space-y-3 rounded-xl border border-indigo-200/70 bg-indigo-50/25 p-4 dark:border-indigo-900/50 dark:bg-indigo-950/15">
+    <section className="space-y-3 rounded-2xl border border-border/60 bg-card p-4 shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="flex items-center gap-1.5 text-sm font-bold text-foreground">
-            <ClipboardCheck className="size-4 text-indigo-600 dark:text-indigo-400" />
+            <ClipboardCheck className="size-4 text-primary" />
             <span>التكليف وأوامر العمل وتقارير الإغلاق والصرف</span>
           </h4>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -229,7 +229,7 @@ export function MawasimWorkOrdersSection({
                 type="button"
                 size="sm"
                 onClick={() => setShowCreateOrderModal(true)}
-                className="h-8 gap-1.5 rounded-xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                className="h-8 gap-1.5 rounded-xl text-xs font-bold cursor-pointer"
               >
                 <Plus className="size-3.5" />
                 <span>جدولة وتكليف / إصدار أمر عمل</span>
@@ -241,7 +241,7 @@ export function MawasimWorkOrdersSection({
                 size="sm"
                 variant="outline"
                 onClick={() => setClosingOrder(null)}
-                className="h-8 gap-1.5 rounded-xl border-emerald-300 text-xs font-bold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 cursor-pointer"
+                className="h-8 gap-1.5 rounded-xl border-primary/35 text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
               >
                 <FileCheck2 className="size-3.5" />
                 <span>رفع تقرير إغلاق مباشر</span>
@@ -257,10 +257,16 @@ export function MawasimWorkOrdersSection({
         </p>
       )}
       {workOrders.length === 0 && hasApproved && !legacyAppointment ? (
-        <div className="rounded-xl border border-dashed border-indigo-200 bg-background/70 px-4 py-5 text-center text-xs text-muted-foreground dark:border-indigo-900/60">
-          {canScheduleExecution
-            ? <>تم اعتماد الخدمات بنجاح. اضغط على <strong>«جدولة وتكليف / إصدار أمر عمل»</strong> لتحديد الخدمة وتاريخ وفترة التنفيذ والمكلّف، وإشعار الإمام بالموعد.</>
-            : "تم اعتماد الخدمات بنجاح، وبانتظار جدولة التنفيذ وإصدار أمر العمل."}
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 py-6 text-center text-xs text-muted-foreground">
+          <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Calendar className="size-5" />
+          </div>
+          <p className="font-semibold text-foreground">لا توجد أوامر عمل صادرة بعد</p>
+          <p className="max-w-md">
+            {canScheduleExecution
+              ? <>تم اعتماد الخدمات بنجاح. اضغط على <strong>«جدولة وتكليف / إصدار أمر عمل»</strong> لتحديد الخدمة وتاريخ وفترة التنفيذ والمكلّف، وإشعار الإمام بالموعد.</>
+              : "تم اعتماد الخدمات بنجاح، وبانتظار جدولة التنفيذ وإصدار أمر العمل."}
+          </p>
         </div>
       ) : (
         <div className="space-y-3">

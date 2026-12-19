@@ -1012,5 +1012,70 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(settingsLoadingHtml).toContain("جارٍ تحميل إعدادات الموسم…");
       expect(settingsLoadingHtml).toContain('data-slot="skeleton"');
     });
+
+    it("organizes RequestDetails into tabs with mosque/requester info, services, execution, attachments, and settings", () => {
+      const base = sampleStaffData(true);
+      const req = {
+        id: 136,
+        seasonId: 10,
+        mosqueName: "طلب تجريبي _9",
+        linkedMosqueName: "جامع السلام بحي السلام",
+        status: "approved" as const,
+        createdAt: "2026-04-01T10:00:00Z",
+        scheduledFor: "2026-04-15",
+        governorate: "منطقة عسير",
+        mosqueCity: "أبها",
+        snapshot: { city: "أبها", district: "السلام", address: "الشارع العام", worshippers: 300 },
+        contact: { name: "عبدالله القحطاني", phone: "0500000011" },
+        requested: { water: 20 },
+        approved: { water: 20 },
+      };
+
+      const adminHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={req}
+          season={base.season}
+          canApprove={true}
+          canRevokeApproval={true}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(adminHtml).toContain('role="tablist"');
+      expect(adminHtml).toContain('id="mawasim-tab-info"');
+      expect(adminHtml).toContain('id="mawasim-tab-services"');
+      expect(adminHtml).toContain('id="mawasim-tab-execution"');
+      expect(adminHtml).toContain('id="mawasim-tab-attachments"');
+      expect(adminHtml).toContain('id="mawasim-tab-settings"');
+      expect(adminHtml).toContain("جامع السلام بحي السلام");
+
+      const settingsPanel = adminHtml.slice(adminHtml.indexOf('id="mawasim-panel-settings"'));
+      expect(settingsPanel).toContain("إلغاء الاعتماد");
+      expect(settingsPanel).toContain("حذف الطلب");
+      expect(settingsPanel).toContain("طباعة أمر العمل");
+
+      const readOnlyHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...req, scheduledFor: null }}
+          season={base.season}
+          canApprove={false}
+          canRevokeApproval={false}
+          canDelete={false}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(readOnlyHtml).not.toContain('id="mawasim-tab-settings"');
+      expect(readOnlyHtml).toContain("لا توجد صور مرفقة للمصليات في هذا الطلب.");
+
+      const submittedHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...req, status: "submitted", approved: null, scheduledFor: null }}
+          season={base.season}
+          canApprove={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(submittedHtml).toContain("لا توجد أوامر تنفيذ أو جدولة حالياً");
+    });
   },
 );
