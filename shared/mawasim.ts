@@ -347,6 +347,10 @@ export type SeasonalRequestSort =
 export interface SeasonalFilterableRequest {
   id: number;
   mosqueName: string;
+  linkedMosqueName?: string | null;
+  requestName?: string | null;
+  title?: string | null;
+  specialRequest?: string | null;
   governorate: string | null;
   mosqueCity: string | null;
   status: string;
@@ -355,20 +359,6 @@ export interface SeasonalFilterableRequest {
     district?: string | null;
     address?: string | null;
   };
-  contact?: {
-    name?: string | null;
-    phone?: string | null;
-    email?: string | null;
-  } | null;
-  applicantName?: string | null;
-  applicantPhone?: string | null;
-  applicantEmail?: string | null;
-  applicantNationalId?: string | null;
-  applicantCity?: string | null;
-  imamName?: string | null;
-  imamPhone?: string | null;
-  assignee?: string | null;
-  workOrders?: ReadonlyArray<{ orderNumber?: string | null }> | null;
 }
 
 const ARABIC_INDIC_DIGITS_OFFSET = 0x0660 - 48;
@@ -448,29 +438,15 @@ export function filterAndSortSeasonalRequests<T extends SeasonalFilterableReques
     if (options.cityFilter !== "all" && city !== options.cityFilter) return false;
     if (requestNumber) return String(row.id) === requestNumber;
     if (queryWords.length > 0) {
-      const workOrderNumbers = (row.workOrders ?? [])
-        .map(wo => wo.orderNumber)
-        .filter(Boolean)
-        .join(" ");
       const hay = normalizeSeasonalSearchText([
         row.id,
+        row.requestName,
+        row.title,
+        row.specialRequest,
         row.mosqueName,
+        row.linkedMosqueName,
         gov,
         city,
-        row.snapshot.district,
-        row.snapshot.address,
-        row.applicantName,
-        row.applicantPhone,
-        row.applicantEmail,
-        row.applicantNationalId,
-        row.applicantCity,
-        row.contact?.name,
-        row.contact?.phone,
-        row.contact?.email,
-        row.imamName,
-        row.imamPhone,
-        row.assignee,
-        workOrderNumbers,
       ].filter(v => v !== null && v !== undefined && v !== "").join(" "));
       if (!queryWords.every(word => hay.includes(word))) return false;
     }

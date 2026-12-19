@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   search: "",
   params: { seasonId: "10", requestId: "12" },
   data: {} as Record<string, any>,
+  loadingPaths: [] as string[],
   queries: [] as { path: string; enabled: boolean }[],
 }));
 
@@ -36,7 +37,8 @@ vi.mock("@/lib/trpc", () => {
             const enabled = options.enabled !== false;
             state.queries.push({ path: key, enabled });
             const value = key === "permissions.getUserPermissions" ? state.permissions : state.data[key];
-            return { data: enabled ? value : undefined, isLoading: false, error: null, refetch: vi.fn() };
+            const isLoading = enabled && state.loadingPaths.includes(key);
+            return { data: enabled && !isLoading ? value : undefined, isLoading, error: null, refetch: vi.fn() };
           };
         }
         if (name === "useMutation") return () => ({ mutate: vi.fn(), isPending: false });
@@ -108,6 +110,7 @@ beforeEach(() => {
   state.permissions = ["mawasim.view"];
   state.sessionPermissions = ["*", "mawasim.view", "mawasim.create", "mawasim.manage"];
   state.queries = [];
+  state.loadingPaths = [];
   state.data = {
     "mawasim.staff": sampleStaffData(true),
     "mawasim.searchMosques": [],
@@ -532,6 +535,12 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(html).toContain("عسير · أبها");
       expect(html).toContain("مكة المكرمة · جدة");
       expect(html).toContain('aria-label="بحث في طلبات الموسم"');
+      expect(html).toContain("آلية البحث:");
+      expect(html).toContain("رقم الطلب");
+      expect(html).toContain("اسم الطلب");
+      expect(html).toContain("اسم المسجد");
+      expect(html).toContain("المحافظة");
+      expect(html).toContain("المدينة");
       expect(html).toContain("تصفية حسب المحافظة");
       expect(html).toContain("تصفية حسب المدينة");
       expect(html).toContain("ترتيب الطلبات");
@@ -680,7 +689,7 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           statusFilter: "all",
           governorateFilter: "all",
           cityFilter: "all",
-          searchQuery: "القحطاني ابها",
+          searchQuery: "الفاروق ابها",
           sortBy: "newest",
         }).map((r: any) => r.id),
       ).toEqual([11]);
@@ -690,10 +699,20 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           statusFilter: "all",
           governorateFilter: "all",
           cityFilter: "all",
-          searchQuery: "0500000002",
+          searchQuery: "#12",
           sortBy: "newest",
         }).map((r: any) => r.id),
       ).toEqual([12]);
+
+      expect(
+        filterAndSortSeasonRequests(reqs, {
+          statusFilter: "all",
+          governorateFilter: "all",
+          cityFilter: "all",
+          searchQuery: "0500000002",
+          sortBy: "newest",
+        }),
+      ).toEqual([]);
     });
 
     it("renders season manager field and assigned manager badge on /mawasim", () => {
@@ -976,6 +995,22 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(photosButtonIndex).toBeGreaterThan(attachmentsIndex);
       expect(notesIndex).toBeGreaterThan(photosButtonIndex);
       expect(historyIndex).toBeGreaterThan(notesIndex);
+    });
+
+    it("renders skeleton loading UI on request details and season settings pages", () => {
+      state.permissions = ["mawasim.view_requests", "mawasim.manage"];
+      state.params = { seasonId: "10", requestId: "12" };
+      state.loadingPaths = ["mawasim.workOrder", "mawasim.staff"];
+
+      const detailsLoadingHtml = renderToStaticMarkup(<MawasimRequestDetailsPage />);
+      expect(detailsLoadingHtml).toContain('role="status"');
+      expect(detailsLoadingHtml).toContain("جارٍ تحميل تفاصيل الطلب…");
+      expect(detailsLoadingHtml).toContain('data-slot="skeleton"');
+
+      const settingsLoadingHtml = renderToStaticMarkup(<MawasimSettingsPage />);
+      expect(settingsLoadingHtml).toContain('role="status"');
+      expect(settingsLoadingHtml).toContain("جارٍ تحميل إعدادات الموسم…");
+      expect(settingsLoadingHtml).toContain('data-slot="skeleton"');
     });
   },
 );

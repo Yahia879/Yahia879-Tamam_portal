@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -72,6 +73,7 @@ import {
   FileText,
   Image as ImageIcon,
   Inbox,
+  Info,
   Loader2,
   MapPin,
   MoonStar,
@@ -1040,8 +1042,9 @@ export default function MawasimStaff() {
                     <Input
                       value={searchQuery}
                       onChange={event => setSearchQuery(event.target.value)}
-                      placeholder="ابحث برقم الطلب، المسجد، مقدم الطلب، الجوال، المدينة..."
+                      placeholder="ابحث برقم الطلب، اسم الطلب، اسم المسجد، المحافظة، المدينة..."
                       aria-label="بحث في طلبات الموسم"
+                      aria-describedby="mawasim-requests-search-hint"
                       className="h-9 rounded-xl bg-background pr-9 pl-9 text-xs sm:text-sm"
                     />
                     {dashboard.isFetching && (trimmedSearch !== "" || debouncedSearch !== "") ? (
@@ -1136,6 +1139,21 @@ export default function MawasimStaff() {
                       </Button>
                     </div>
                   )}
+
+                  <p
+                    id="mawasim-requests-search-hint"
+                    className="flex flex-wrap items-center gap-1.5 text-[11px] leading-relaxed text-muted-foreground sm:col-span-2 lg:col-span-12"
+                  >
+                    <Info className="size-3.5 shrink-0 text-primary/70" />
+                    <span>
+                      آلية البحث: يتم البحث حسب{" "}
+                      <strong className="font-semibold text-foreground">رقم الطلب</strong> (مثل #12 أو 12)،{" "}
+                      <strong className="font-semibold text-foreground">اسم الطلب</strong>،{" "}
+                      <strong className="font-semibold text-foreground">اسم المسجد</strong>،{" "}
+                      <strong className="font-semibold text-foreground">المحافظة</strong>، أو{" "}
+                      <strong className="font-semibold text-foreground">المدينة</strong>.
+                    </span>
+                  </p>
                 </div>
               )}
 
@@ -1336,7 +1354,7 @@ export function MawasimRequestDetailsPage() {
         <Button asChild variant="outline"><Link href={valid ? backHref : "/mawasim"}><ArrowRight className="size-4" /> رجوع إلى طلبات الموسم</Link></Button>
         {!canViewDetails ? <p role="alert">ليس لديك صلاحية عرض تفاصيل الطلب.</p>
           : !valid || query.error ? <p role="alert">{query.error?.message || "تعذّر العثور على الطلب."}</p>
-          : query.isLoading ? <p role="status">جارٍ تحميل الطلب…</p>
+          : query.isLoading ? <MawasimRequestDetailsSkeleton />
           : data && (
             <>
               <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 sm:p-5">
@@ -1401,7 +1419,7 @@ export function MawasimSettingsPage() {
       <div dir="rtl" className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
         <Button asChild variant="outline"><Link href={backHref}><ArrowRight className="size-4" /> رجوع إلى مواسم</Link></Button>
         {!canEdit ? <p role="alert">ليس لديك صلاحية لهذه الإعدادات.</p>
-          : query.isLoading ? <p role="status">جارٍ تحميل إعدادات الموسم…</p>
+          : query.isLoading ? <MawasimSettingsSkeleton isEditing={isEditing} />
           : !valid || query.error || (isEditing && !season) ? <p role="alert">{query.error?.message || "تعذّر العثور على الموسم."}</p>
           : query.data && <SeasonEditor key={season?.id ?? "new"} season={season} employees={query.data.employees}
             onCancel={() => navigate(backHref)} onSave={id => {
@@ -1411,6 +1429,144 @@ export function MawasimSettingsPage() {
             }} />}
       </div>
     </DashboardLayout>
+  );
+}
+
+function MawasimRequestDetailsSkeleton() {
+  return (
+    <div role="status" aria-live="polite" className="space-y-4">
+      <Card className="rounded-2xl border-border/60 bg-card shadow-xs">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Loader2 className="size-5 animate-spin" />
+            </div>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Skeleton className="h-6 w-48 rounded-lg" />
+                <Skeleton className="h-5 w-20 rounded-full" />
+              </div>
+              <p className="text-xs font-medium text-muted-foreground">جارٍ تحميل تفاصيل الطلب…</p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <Skeleton className="h-3.5 w-32" />
+                <Skeleton className="h-3.5 w-24" />
+              </div>
+            </div>
+          </div>
+          <Skeleton className="h-9 w-40 rounded-xl" />
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl border-border/60 bg-card shadow-xs">
+        <CardContent className="space-y-4 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-6 w-24 rounded-full" />
+              <Skeleton className="h-4 w-28" />
+            </div>
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-8 w-28 rounded-xl" />
+              <Skeleton className="h-8 w-28 rounded-xl" />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[0, 1, 2].map(step => (
+              <div key={step} className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
+                <div className="flex items-center gap-2">
+                  <Skeleton className="size-6 rounded-full" />
+                  <Skeleton className="h-4 w-28" />
+                </div>
+                <Skeleton className="h-3 w-full" />
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {[0, 1].map(panel => (
+          <Card key={panel} className="rounded-2xl border-border/60 bg-card shadow-xs">
+            <CardHeader className="border-b border-border/50 pb-3">
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-3.5 w-52" />
+            </CardHeader>
+            <CardContent className="space-y-3 pt-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Skeleton className="h-14 rounded-xl" />
+                <Skeleton className="h-14 rounded-xl" />
+              </div>
+              <Skeleton className="h-20 w-full rounded-xl" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MawasimSettingsSkeleton({ isEditing }: { isEditing: boolean }) {
+  return (
+    <Card role="status" aria-live="polite" className="overflow-hidden rounded-2xl border-primary/20 bg-card shadow-sm">
+      <CardHeader className="border-b border-border/60 bg-gradient-to-l from-primary/5 via-primary/[0.02] to-transparent px-5 py-4 sm:px-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Loader2 className="size-5 animate-spin" />
+            </div>
+            <div className="space-y-1.5">
+              <CardTitle className="text-lg font-bold text-foreground">
+                {isEditing ? "إعدادات الموسم" : "إنشاء موسم جديد"}
+              </CardTitle>
+              <CardDescription className="text-xs sm:text-sm">
+                جارٍ تحميل إعدادات الموسم…
+              </CardDescription>
+            </div>
+          </div>
+          <Skeleton className="size-8 rounded-lg" />
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-6 p-5 sm:p-6">
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Skeleton className="size-6 rounded-full" />
+            <Skeleton className="h-4 w-44" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map(field => (
+              <div key={field} className="space-y-2">
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-10 w-full rounded-xl" />
+              </div>
+            ))}
+          </div>
+          <Skeleton className="h-14 w-full rounded-xl" />
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Skeleton className="size-6 rounded-full" />
+            <Skeleton className="h-4 w-52" />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2, 3, 4].map(item => (
+              <div key={item} className="space-y-3 rounded-xl border border-border/60 bg-muted/15 p-4">
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-5 w-10 rounded-full" />
+                </div>
+                <Skeleton className="h-9 w-full rounded-lg" />
+                <Skeleton className="h-9 w-full rounded-lg" />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-border/50 pt-4">
+          <Skeleton className="h-9 w-24 rounded-xl" />
+          <Skeleton className="h-9 w-36 rounded-xl" />
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

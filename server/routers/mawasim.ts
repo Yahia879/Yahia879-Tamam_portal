@@ -347,6 +347,7 @@ async function querySeasonRequestsWithDetails(db: Db, seasonId: number, requestI
     applicantNationalId: applicantUsers.nationalId,
     applicantCity: applicantUsers.city,
     applicantRequesterType: applicantUsers.requesterType,
+    linkedMosqueName: mosques.name,
     governorate: mosques.governorate,
     mosqueCity: mosques.city,
     imamName: mosques.imamName,
