@@ -951,7 +951,7 @@ function CloseWorkOrderModal({
             </span>
           </DialogTitle>
           <DialogDescription className="text-right text-xs leading-relaxed text-muted-foreground">
-            أدخل الكميات الفعلية التي تم تنفيذها على أرض الواقع (مع إمكانية تعديل العدد). في حال تجاوز الكمية المعتمدة سيتم تنبيهك وتسجيل التجاوز تلقائياً في التقرير.
+            أدخل الكميات الفعلية التي تم تنفيذها على أرض الواقع (سواء كانت أكبر أو أقل من الكمية المعتمدة، وبإمكانك الحفظ مباشرة). في حال تجاوز الكمية المعتمدة سيتم تسجيل التجاوز تلقائياً وإشعار الإدارة دون منع الحفظ.
           </DialogDescription>
         </DialogHeader>
 
@@ -1032,7 +1032,7 @@ function CloseWorkOrderModal({
                     <p className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
                       <span>
-                        تنبيه: الكمية المدخلة ({item.actualQuantity} {item.unit}) تتجاوز الكمية المعتمدة ({item.approvedQuantity} {item.unit}) بزيادة قدرها +{excess} {item.unit} — سيتم تسجيل هذا التجاوز تلقائياً وإشعار الإدارة.
+                        تنبيه معلوماتي: الكمية المدخلة ({item.actualQuantity} {item.unit}) تتجاوز الكمية المعتمدة ({item.approvedQuantity} {item.unit}) بزيادة قدرها +{excess} {item.unit}. الحفظ متاح مباشرةً دون قيود، وسيتم تسجيل التجاوز تلقائياً وإشعار الإدارة.
                       </span>
                     </p>
                   )}
@@ -1045,7 +1045,7 @@ function CloseWorkOrderModal({
             <div className="flex items-start gap-2 rounded-xl border border-amber-400 bg-amber-50/90 px-3.5 py-2.5 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
               <span>
-                يوجد تجاوز في الكمية المنفّذة لعدد ({overrunItems.length}) بند. يُرجى توضيح سبب التجاوز في خانة ملاحظات الإغلاق أدناه، وسيتم تسجيل التجاوز وإرسال تنبيه لمدير الموسم والإدارة عند الحفظ.
+                يوجد تجاوز في الكمية المنفّذة لعدد ({overrunItems.length}) بند. يمكنك حفظ التقرير مباشرةً (وإضافة سبب التجاوز في ملاحظات الإغلاق أدناه اختياري)، وسيتم تسجيل التجاوز وإرسال تنبيه لمدير الموسم والإدارة تلقائياً عند الحفظ.
               </span>
             </div>
           )}
