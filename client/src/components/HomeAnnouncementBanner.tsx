@@ -190,14 +190,14 @@ export function HomeAnnouncementBanner({
 
       <div className={cn("relative", hasExplicitHeight && "min-h-0 overflow-y-auto", isSide ? "grid @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "flex flex-col")}>
         <div className={cn(
-          "flex min-w-0 flex-1 flex-col items-start gap-5 p-5 @lg:p-7",
+          "flex min-w-0 flex-1 flex-col items-start gap-4 px-5 py-4 @lg:px-7 @lg:py-5",
           minHeightPx > 0 && (responsiveHeight ? "md:justify-center" : "justify-center"),
           Boolean(mobileMinHeightPx) && "max-md:justify-center",
           !imageSrc && "@2xl:flex-row @2xl:items-center @2xl:justify-between",
-          isCover && "justify-center @lg:p-8 @2xl:p-10 @2xl:pe-[24%]",
+          isCover && "justify-center @lg:px-8 @lg:py-6 @2xl:px-10 @2xl:py-7 @2xl:pe-[24%]",
           isCover && (responsiveHeight
-            ? cn(!mobileMinHeightPx && "max-md:min-h-64", !minHeightPx && "md:min-h-64 md:@2xl:min-h-76")
-            : !minHeightPx && "min-h-64 @2xl:min-h-76"),
+            ? cn(!mobileMinHeightPx && "max-md:min-h-64", !minHeightPx && "md:min-h-64 md:@2xl:min-h-68")
+            : !minHeightPx && "min-h-64 @2xl:min-h-68"),
         )}>
           <div className="flex min-w-0 items-start gap-3 @lg:gap-4">
             {!imageSrc && (
@@ -322,7 +322,7 @@ export function HomeAnnouncementBanner({
           <div className={cn(
             "relative order-first aspect-2/1 overflow-hidden bg-muted/70 @2xl:order-last @2xl:aspect-auto",
             hasResponsiveMobileHeight ? "max-md:min-h-0" : "min-h-36",
-            minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-64",
+            minHeightPx ? "@2xl:min-h-0" : "@2xl:min-h-60",
           )}>
             {bannerArt}
           </div>

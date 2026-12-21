@@ -167,7 +167,7 @@ export function LandingPageContent({
       >
         <HeroMosqueBackdrop />
 
-        <div className={`container relative z-10 mx-auto px-4 xs:px-6 pt-24 pb-14 sm:pt-28 md:pt-36 ${showHomeBanner ? "sm:pb-16 md:pb-20" : "sm:pb-20 md:pb-28"}`}>
+        <div className={`container relative z-10 mx-auto px-4 xs:px-6 pt-24 sm:pt-28 md:pt-36 ${showHomeBanner ? "pb-16 sm:pb-20 md:pb-24" : "pb-14 sm:pb-20 md:pb-28"}`}>
           <div className="max-w-3xl mx-auto text-center px-2 sm:px-4 py-2">
             {/* الشعار الكبير */}
             <div className="flex justify-center mt-6 sm:mt-8 md:mt-10 mb-3 sm:mb-4">
@@ -221,13 +221,13 @@ export function LandingPageContent({
         </div>
 
         {/* موجة فاصلة */}
-        <div className="absolute bottom-0 left-0 right-0 h-8 md:h-12 bg-background" style={{
+        <div aria-hidden="true" className={`absolute inset-x-0 bottom-0 bg-background ${showHomeBanner ? "h-6 md:h-9" : "h-8 md:h-12"}`} style={{
           clipPath: "ellipse(55% 100% at 50% 100%)"
         }} />
       </section>
 
       {showHomeBanner && (
-        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-8 px-4 sm:-mt-10 sm:px-6 md:-mt-14">
+        <aside ref={preview ? bannerRef : undefined} aria-label="إعلان الصفحة الرئيسية" className="container relative z-20 mx-auto -mt-3 px-4 sm:px-6 md:-mt-5">
           <HomeAnnouncementBanner
             banner={homeBanner}
             className="shadow-xl shadow-slate-950/15 ring-1 ring-black/5 dark:ring-white/10"

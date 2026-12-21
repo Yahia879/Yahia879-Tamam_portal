@@ -25,7 +25,7 @@ export const homeBannerDimensionsSchema = z.object({
   radiusPx: z.number().finite().nonnegative(),
 });
 export const DEFAULT_HOME_BANNER_DIMENSIONS: z.infer<typeof homeBannerDimensionsSchema> = {
-  widthPx: 1024,
+  widthPx: 1152,
   minHeightPx: 0,
   maxHeightPx: 0,
   radiusPx: 24,
