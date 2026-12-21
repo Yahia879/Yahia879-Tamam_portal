@@ -1634,12 +1634,12 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }));
   });
 
-  it("approves additional water without requiring a note for a quantity increase", async () => {
+  it("approves existing requests for disabled services within capacity and supports additional water", async () => {
     const api = callerFor({ id: 25, role: "project_manager" });
     const source = { seasonId: 2, requestId: 145 };
     const settings = buildSettings();
     settings.services.carpet = { ...settings.services.carpet, capacity: 300_000, budgetHalalas: 0 };
-    settings.services.maintenance = { ...settings.services.maintenance, enabled: true, capacity: 10 };
+    settings.services.maintenance = { ...settings.services.maintenance, enabled: false, capacity: 10 };
     state.seasons = [{ id: 2, managerId: 25, settings }];
     state.grantedPermissions = ["mawasim.view_assigned", "mawasim.approve_requests"];
     const request = {
@@ -1649,6 +1649,13 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       snapshot: { men: { lengthCm: 4000, widthCm: 5000 } },
     };
     state.lockedRequestRow = request;
+
+    state.usageRows = [{ status: "approved", requested: { maintenance: 10 }, approved: { maintenance: 10 }, execution: null }];
+    await expect(api.review({ ...source, approved: { maintenance: 1 }, note: "" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("السعة المتاحة لا تكفي"),
+    });
+    state.usageRows = [];
 
     await expect(api.review({ ...source, approved: { water: 10 }, note: "" })).rejects.toMatchObject({
       code: "BAD_REQUEST",

@@ -13,6 +13,7 @@ import {
   type StaffExtraServiceDraft,
 } from "@/components/MawasimExtraServicesEditor";
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
+import { MawasimExtraServicesCards } from "@/features/mawasim/components/MawasimExtraServicesCards";
 import { MawasimSettlementCard } from "@/features/mawasim/components/MawasimSettlementCard";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -766,7 +767,7 @@ export default function MawasimStaff() {
               </CardHeader>
               <CardContent className="p-0">
                 {(() => {
-                  const rows = data.capacity.filter(row => row.limit > 0 || row.requested > 0);
+                  const rows = data.capacity.filter(row => season.settings.services[row.service].enabled);
                   if (rows.length === 0) {
                     return (
                       <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
@@ -784,7 +785,7 @@ export default function MawasimStaff() {
                         const visual = SERVICE_VISUALS[row.service];
                         const Icon = visual.icon;
                         const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
-                        const serviceExhausted = season.settings.services[row.service].enabled && row.available === 0;
+                        const serviceExhausted = row.available === 0;
                         const remainingTone =
                           row.available === 0
                             ? "border-rose-200"
@@ -848,82 +849,9 @@ export default function MawasimStaff() {
               </CardContent>
             </Card>
 
-            {/* Season Extra Services Expenses Card */}
-            {canViewRequests && (() => {
-              const extraExpenses = data.extraExpenses ?? { totalHalalas: 0, approvedHalalas: 0, pendingHalalas: 0, items: [] };
-              return (
-                <Card className="overflow-hidden border-border/60 shadow-xs">
-                  <CardHeader className="border-b border-border/50 bg-muted/25 px-5 py-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                          <Wallet className="size-4" />
-                        </div>
-                        <div>
-                          <CardTitle className="text-base font-bold">مصارف الموسم الإضافية</CardTitle>
-                          <CardDescription className="text-xs">
-                            الخدمات الإضافية المرفقة مع الطلبات (مثل الصوتيات أو الفرش أو الاحتياجات الخاصة) ومسجّلة كمصرف على الموسم
-                          </CardDescription>
-                        </div>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {extraExpenses.items.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-8 px-4 text-center text-sm text-muted-foreground">
-                        <Wallet className="mb-2 size-6 text-muted-foreground/50" />
-                        لا توجد خدمات إضافية مسجلة كمصرف على هذا الموسم حتى الآن.
-                      </div>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full min-w-[44rem] text-start text-sm">
-                          <thead>
-                            <tr className="border-b bg-muted/30 text-xs font-semibold text-muted-foreground">
-                              <th scope="col" className="px-5 py-3 text-start">الخدمة الإضافية</th>
-                              <th scope="col" className="px-3 py-3 text-start">الطلب والمسجد</th>
-                              <th scope="col" className="px-3 py-3 text-start">الكمية</th>
-                              <th scope="col" className="px-3 py-3 text-start">حالة الطلب</th>
-                              <th scope="col" className="px-5 py-3 text-start">ملاحظات</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-border/50">
-                            {extraExpenses.items.map(entry => {
-                              const st = reviewStatus(entry.requestStatus);
-                              return (
-                                <tr key={`${entry.requestId}-${entry.id}`} className="transition-colors hover:bg-muted/25">
-                                  <th scope="row" className="px-5 py-3 text-start font-semibold text-foreground">
-                                    {entry.title}
-                                  </th>
-                                  <td className="px-3 py-3 text-xs">
-                                    <Link
-                                      href={`/mawasim/requests/${season.id}/${entry.requestId}`}
-                                      className="font-semibold text-primary hover:underline cursor-pointer text-start"
-                                    >
-                                      #{entry.requestId} · {entry.mosqueName}
-                                    </Link>
-                                  </td>
-                                  <td className="px-3 py-3 text-xs tabular-nums text-muted-foreground">
-                                    {entry.quantity} {entry.unit}
-                                  </td>
-                                  <td className="px-3 py-3">
-                                    <Badge variant="outline" className={cn("rounded-full text-[11px]", STATUS_STYLES[st].badge)}>
-                                      {seasonalStatusLabels[st]}
-                                    </Badge>
-                                  </td>
-                                  <td className="px-5 py-3 text-xs text-muted-foreground">
-                                    {entry.notes || "—"}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            })()}
+            {canViewRequests && (
+              <MawasimExtraServicesCards seasonId={season.id} items={data.extraExpenses?.items ?? []} visuals={SERVICE_VISUALS} />
+            )}
 
             {byLocation.length > 0 && (
               <Card className="rounded-3xl border-border/60 shadow-xs p-5 sm:p-6">

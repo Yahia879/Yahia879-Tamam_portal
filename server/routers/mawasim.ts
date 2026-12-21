@@ -1372,7 +1372,7 @@ export const mawasimRouter = router({
         if (delta !== 0 && (request.workOrders ?? []).some(order => (order.status === "completed" || order.closure) && order.services.includes(row.service))) {
           invalid(`لا يمكن تعديل كمية ${seasonalServices[row.service].label} بعد إغلاق أمر العمل.`);
         }
-        if (!season.settings.services[row.service].enabled || (delta > 0 && delta > row.available)) {
+        if (delta > 0 && delta > row.available) {
           invalid("السعة المتاحة لا تكفي لاعتماد " + seasonalServices[row.service].label + ".");
         }
         if (!officeCanAdjust && inputAmount > requested && (!request.specialRequest || !input.note)) {

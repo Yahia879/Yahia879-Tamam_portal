@@ -450,12 +450,16 @@ it("offers approval revocation, scheduling, and closing independently based on d
   expect(reopened).toContain("اعتماد الكميات المحددة");
 });
 
-it("renders capacity cards with each tracked service's icon and booking percentage", () => {
+it("renders consumption cards only for enabled services, with their icons and booking percentages", () => {
+  const base = sampleStaffData();
+  base.season!.settings.services.water.enabled = true;
+  base.season!.settings.services.audio.enabled = true;
   state.data["mawasim.staff"] = {
-    ...sampleStaffData(),
+    ...base,
     capacity: [
       { service: "water", limit: 100, requested: 40, approved: 25, reserved: 25, available: 75 },
       { service: "audio", limit: 10, requested: 1, approved: 0, reserved: 0, available: 10 },
+      { service: "maintenance", limit: 100, requested: 4, approved: 2, reserved: 2, available: 98 },
       { service: "fragrance", limit: 0, requested: 0, approved: 0, reserved: 0, available: 0 },
     ],
   };
@@ -472,6 +476,7 @@ it("renders capacity cards with each tracked service's icon and booking percenta
   expect(html).toContain("width:25%");
   expect(html).toContain('aria-valuenow="25"');
   expect(html).toContain('aria-label="الاستهلاك - ضبط الصوتيات"');
+  expect(html).not.toContain('aria-label="الاستهلاك - صيانة دورات المياه والكهرباء"');
   expect(html).not.toContain('aria-label="الاستهلاك - تعطير المسجد"');
 });
 
@@ -996,8 +1001,12 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
         ],
       };
       const staffHtml = renderToStaticMarkup(<MawasimStaff />);
-      expect(staffHtml).toContain("مصارف الموسم الإضافية");
+      expect(staffHtml).toContain('aria-labelledby="mawasim-extra-services-title"');
+      expect(staffHtml).toContain("الخدمات الإضافية");
+      expect(staffHtml).not.toContain("مصارف الموسم الإضافية");
       expect(staffHtml).toContain("توفير صوتيات");
+      expect(staffHtml).toContain("مطلوب لصلاة التراويح");
+      expect(staffHtml).toContain('href="/mawasim/requests/10/11"');
       expect(staffHtml).not.toContain("إجمالي المصارف:");
       expect(staffHtml).not.toContain("ر.س");
 
