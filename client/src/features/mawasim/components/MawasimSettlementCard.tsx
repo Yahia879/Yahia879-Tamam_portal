@@ -24,7 +24,7 @@ const settlementStatusLabels: Record<string, string> = {
 export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const [, navigate] = useLocation();
   const { user } = useAuth();
-  const [saved] = useState(() => readSettlementSelection(user?.id, seasonId));
+  const [saved] = useState(() => readSettlementSelection(user?.id, seasonId, { includeRemaining: true }));
   const [services, setServices] = useState<SeasonalService[]>(saved?.services ?? seasonalServiceIds);
   const [selected, setSelected] = useState(() => new Set(saved?.entries.map(entryKey) ?? []));
   const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services }, {
@@ -35,18 +35,21 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const available = rows.filter(row => row.selectable);
   const chosen = available.filter(row => selected.has(entryKey(row)));
   const selectedAmount = chosen.reduce((sum, row) => sum + row.amountHalalas, 0);
-  const selectedPreview = chosen.length ? Boolean(chosen[0].paymentPreview) : undefined;
-  const accepts = (row: (typeof rows)[number]) => row.selectable && (selectedPreview === undefined || Boolean(row.paymentPreview) === selectedPreview);
-  const selectable = available.filter(accepts);
-  const selectionLimit = Math.min(selectable.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
+  const selectedGroups = [false, true].map(paymentPreview => ({
+    paymentPreview, rows: chosen.filter(row => Boolean(row.paymentPreview) === paymentPreview),
+  })).filter(group => group.rows.length > 0);
+  const mixesReports = selectedGroups.length > 1;
+  const selectionLimit = Math.min(available.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
   const selectedAll = chosen.length > 0 && chosen.length === selectionLimit;
-  const canSelectAll = chosen.length > 0 || !available.some(row => Boolean(row.paymentPreview) !== Boolean(available[0]?.paymentPreview));
-  const mixesReports = chosen.some(row => !accepts(row));
 
-  function openDraft() {
-    const parsed = settlementSelectionSchema.safeParse({ seasonId, services, entries: chosen.map(({ requestId, workOrderId }) => ({ requestId, workOrderId })) });
-    if (!parsed.success || query.isFetching || mixesReports) return;
-    if (!saveSettlementSelection(user?.id, parsed.data)) {
+  function openDraft(paymentPreview: boolean) {
+    const group = selectedGroups.find(item => item.paymentPreview === paymentPreview);
+    if (!group || query.isFetching) return;
+    const toEntries = (items: typeof chosen) => items.map(({ requestId, workOrderId }) => ({ requestId, workOrderId }));
+    const parsed = settlementSelectionSchema.safeParse({ seasonId, services, entries: toEntries(group.rows) });
+    if (!parsed.success) return;
+    const remaining = selectedGroups.find(item => item.paymentPreview !== paymentPreview);
+    if (!saveSettlementSelection(user?.id, parsed.data, remaining ? toEntries(remaining.rows) : undefined)) {
       toast.error("تعذّر حفظ أوامر الإغلاق المحددة في هذه الجلسة.");
       return;
     }
@@ -79,10 +82,9 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
           <section aria-label="اختيار أوامر الإغلاق" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold">{formatNumber(rows.length)} أمر إغلاق</h3>
-              {canSelectAll ? <Button type="button" size="sm" variant="outline" disabled={!selectionLimit} onClick={() => {
-                setSelected(selectedAll || mixesReports ? new Set() : new Set(selectable.slice(0, selectionLimit).map(entryKey)));
-              }}>{selectedAll || mixesReports ? "إلغاء التحديد" : selectionLimit < selectable.length ? `تحديد أول ${formatNumber(selectionLimit)} أمر` : "تحديد جميع الأوامر المتاحة"}</Button>
-                : <p className="text-xs text-muted-foreground">حدّد أمراً أولاً لتحديد بقية الأوامر من النوع نفسه.</p>}
+              <Button type="button" size="sm" variant="outline" disabled={!selectionLimit} onClick={() => {
+                setSelected(selectedAll ? new Set() : new Set(available.slice(0, selectionLimit).map(entryKey)));
+              }}>{selectedAll ? "إلغاء التحديد" : selectionLimit < available.length ? `تحديد أول ${formatNumber(selectionLimit)} أمر` : "تحديد جميع الأوامر المتاحة"}</Button>
             </div>
             <ul className="max-h-96 divide-y overflow-auto rounded-xl border">
               {rows.map(row => {
@@ -90,7 +92,7 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
                 return <li key={entryKey(row)}>
                   <label className={cn("grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-sm has-[:enabled]:cursor-pointer",
                     row.pending && "bg-muted text-muted-foreground cursor-not-allowed")}>
-                    <Checkbox aria-label={`تحديد أمر الإغلاق ${row.orderNumber}`} checked={checked} disabled={!checked && (!accepts(row) || chosen.length >= MAX_MAWASIM_SETTLEMENT_REPORTS)} onCheckedChange={value => setSelected(previous => {
+                    <Checkbox aria-label={`تحديد أمر الإغلاق ${row.orderNumber}`} checked={checked} disabled={!checked && (!row.selectable || chosen.length >= MAX_MAWASIM_SETTLEMENT_REPORTS)} onCheckedChange={value => setSelected(previous => {
                       const next = new Set(previous);
                       if (value === true) next.add(entryKey(row));
                       else next.delete(entryKey(row));
@@ -122,8 +124,19 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
               })}
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-700/15 bg-teal-700/5 p-3">
-              <span className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · الإجمالي {formatNumber(selectedAmount / 100)} ريال</span>
-              <Button type="button" disabled={!chosen.length || query.isFetching || mixesReports} onClick={openDraft}><Banknote className="size-4" /> إنشاء أمر صرف</Button>
+              <span className="text-sm font-semibold">المحدد {formatNumber(chosen.length)}{!mixesReports && ` · الإجمالي ${formatNumber(selectedAmount / 100)} ريال`}</span>
+              <div className="flex flex-wrap gap-2">
+                {mixesReports ? selectedGroups.map(group => (
+                  <Button key={String(group.paymentPreview)} type="button" variant={group.paymentPreview ? "outline" : "default"} disabled={query.isFetching}
+                    onClick={() => openDraft(group.paymentPreview)}>
+                    <Banknote className="size-4" /> {group.paymentPreview ? "إنشاء أمر صرف تجريبي" : "إنشاء أمر صرف فعلي"} ({formatNumber(group.rows.length)})
+                  </Button>
+                )) : (
+                  <Button type="button" disabled={!chosen.length || query.isFetching} onClick={() => openDraft(selectedGroups[0]?.paymentPreview ?? false)}>
+                    <Banknote className="size-4" /> إنشاء أمر صرف
+                  </Button>
+                )}
+              </div>
             </div>
           </section>
         )}

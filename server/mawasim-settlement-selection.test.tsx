@@ -1,0 +1,90 @@
+import React from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { MawasimSettlementCard } from "../client/src/features/mawasim/components/MawasimSettlementCard";
+import { completeSettlementSelection, readSettlementSelection } from "../client/src/features/mawasim/utils/settlementSelection";
+
+const state = vi.hoisted(() => ({ values: [] as unknown[], index: 0, navigate: vi.fn() }));
+
+vi.mock("react", async original => ({
+  ...await original<typeof import("react")>(),
+  useState: (initial: unknown) => {
+    const index = state.index++;
+    if (!(index in state.values)) state.values[index] = typeof initial === "function" ? initial() : initial;
+    return [state.values[index], (next: unknown) => {
+      state.values[index] = typeof next === "function" ? next(state.values[index]) : next;
+    }];
+  },
+}));
+vi.mock("wouter", () => ({ useLocation: () => ["/mawasim", state.navigate] }));
+vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 7 } }) }));
+vi.mock("@/lib/trpc", () => ({ trpc: { mawasim: { settlementCandidates: { useQuery: () => ({
+  isSuccess: true,
+  isFetching: false,
+  data: [
+    { requestId: 10, workOrderId: "live", orderNumber: "WO-10", selectable: true, paymentPreview: false },
+    { requestId: 11, workOrderId: "demo", orderNumber: "WO-DEMO-11", selectable: true, paymentPreview: true },
+    { requestId: 12, workOrderId: "pending", orderNumber: "WO-12", selectable: false, paymentPreview: false, pending: true },
+  ].map(row => ({ ...row, quantities: { carpet: 500 }, amountHalalas: 25000, linkedPayments: [] })),
+}) } } } }));
+
+type Element = React.ReactElement<{
+  children?: React.ReactNode;
+  [key: string]: any;
+}>;
+
+function elements(node: React.ReactNode): Element[] {
+  return React.Children.toArray(node).flatMap(child => React.isValidElement(child)
+    ? [child as Element, ...elements((child as Element).props.children)] : []);
+}
+
+function text(node: React.ReactNode): string {
+  return React.Children.toArray(node).map(child => React.isValidElement(child)
+    ? text((child as Element).props.children) : String(child)).join("");
+}
+
+function render() {
+  state.index = 0;
+  return elements(MawasimSettlementCard({ seasonId: 1 }));
+}
+
+function checkbox(orderNumber: string) {
+  return render().find(element => element.props["aria-label"] === `تحديد أمر الإغلاق ${orderNumber}`)!;
+}
+
+function button(label: string) {
+  return render().find(element => element.props.onClick && text(element).trim().startsWith(label))!;
+}
+
+beforeEach(() => {
+  state.values = [];
+  state.navigate.mockClear();
+  vi.stubGlobal("React", React);
+  const storage = new Map<string, string>();
+  vi.stubGlobal("window", { sessionStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+});
+
+it("allows selecting the second carpet closure and saves separate actual and demo drafts", () => {
+  button("غسيل الفرش").props.onClick();
+  checkbox("WO-10").props.onCheckedChange(true);
+  expect(checkbox("WO-DEMO-11").props.disabled).toBe(false);
+  checkbox("WO-DEMO-11").props.onCheckedChange(true);
+  expect(checkbox("WO-10").props.checked).toBe(true);
+  expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
+  expect(checkbox("WO-12").props.disabled).toBe(true);
+
+  expect(button("إنشاء أمر صرف فعلي").props.disabled).toBe(false);
+  button("إنشاء أمر صرف تجريبي").props.onClick();
+  expect(state.navigate).toHaveBeenCalledWith("/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=1");
+  const draft = readSettlementSelection(7, 1)!;
+  expect(draft).toEqual({ seasonId: 1, services: ["carpet"], entries: [{ requestId: 11, workOrderId: "demo" }] });
+
+  state.values = [];
+  expect(checkbox("WO-10").props.checked).toBe(true);
+  expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
+  completeSettlementSelection(7, draft);
+  expect(readSettlementSelection(7, 1)).toEqual({ seasonId: 1, services: ["carpet"], entries: [{ requestId: 10, workOrderId: "live" }] });
+});

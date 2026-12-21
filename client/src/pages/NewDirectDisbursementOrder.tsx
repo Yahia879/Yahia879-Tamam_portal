@@ -8,7 +8,7 @@ import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
 import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementPage";
-import { clearSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
+import { completeSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -348,7 +348,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
   });
   const createMawasimSettlement = trpc.mawasim.createSettlement.useMutation({
     onSuccess: data => {
-      if (batch) clearSettlementSelection(user?.id, batch.source.seasonId);
+      if (batch) completeSettlementSelection(user?.id, batch.source);
       toast.success(`تم إصدار أمر الصرف رقم ${data.orderNumber}.`);
       void utils.mawasim.settlementCandidates.invalidate();
       void utils.mawasim.staff.invalidate();
