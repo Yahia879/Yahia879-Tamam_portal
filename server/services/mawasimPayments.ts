@@ -142,6 +142,10 @@ export function toSettlementDraft(input: BatchInput): SettlementDraft {
     services: "service" in input ? [input.service] : input.services };
 }
 
+function assertSettlementBankDetails(bank: string, iban: string) {
+  if (!bank || !/^SA\d{22}$/.test(iban)) invalid("حدّث اسم البنك ورقم الآيبان السعودي في سجل المورد أو المقاول قبل إصدار الدفعة.");
+}
+
 export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDraft, lock = false) {
   const supplier = input.supplierId ? await readMawasimPaymentSupplier(db, input.supplierId) : undefined;
   const bank = supplier?.bankName?.trim() ?? "";
@@ -152,8 +156,8 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
   )).orderBy(asc(mawasimRequests.id));
   const requests = await (lock ? query.for("update") : query);
   const paymentPreview = requests.some(request => request.paymentPreview);
-  if (paymentPreview && requests.some(request => !request.paymentPreview)) invalid("اختر أوامر الإغلاق التجريبية في معاينة مستقلة.");
-  if (!paymentPreview && supplier && (!bank || !/^SA\d{22}$/.test(iban))) invalid("حدّث اسم البنك ورقم الآيبان السعودي في سجل المورد أو المقاول قبل إصدار الدفعة.");
+  if (paymentPreview && requests.some(request => !request.paymentPreview)) invalid("حدّد أوامر الإغلاق التجريبية والفعلية في دفعتين منفصلتين.");
+  if (!paymentPreview && supplier) assertSettlementBankDetails(bank, iban);
   const requestsById = new Map(requests.map(request => [request.id, request]));
   const selected = new Map<number, Map<string, SeasonalService[]>>();
   const items: PayableItem[] = [];
@@ -179,11 +183,14 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
 }
 
 export async function resolveMawasimSettlementPayee(tx: Tx, input: BatchInput, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>) {
-  if (!("beneficiary" in input) && prepared.supplier) return {
-    supplierId: prepared.supplier.id, name: prepared.supplier.name, bank: prepared.bank,
-    iban: prepared.iban, accountName: prepared.supplier.bankAccountName?.trim() || prepared.supplier.name,
-  };
-  if (!("beneficiary" in input)) return invalid("أدخل معلومات المستفيد.");
+  if (!("beneficiary" in input)) {
+    if (!prepared.supplier) invalid("أدخل معلومات المستفيد.");
+    assertSettlementBankDetails(prepared.bank, prepared.iban);
+    return {
+      supplierId: prepared.supplier.id, name: prepared.supplier.name, bank: prepared.bank,
+      iban: prepared.iban, accountName: prepared.supplier.bankAccountName?.trim() || prepared.supplier.name,
+    };
+  }
 
   const beneficiary = input.beneficiary;
   const linkedIds = new Set(prepared.payees.flatMap(payee => payee.supplierId ? [payee.supplierId] : []));

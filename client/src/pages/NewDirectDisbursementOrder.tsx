@@ -6,8 +6,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
-import { MawasimSettlementPage } from "@/features/mawasim/components/MawasimSettlementPage";
-import { MawasimSettlementDocument, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementDocument";
+import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementPage";
 import { clearSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
@@ -124,7 +123,6 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
 
   // الحالات والخطوات
   const [step, setStep] = useState<number>(1);
-  const [showSettlementDocument, setShowSettlementDocument] = useState(false);
   const [requestType, setRequestType] = useState<string>(mawasim ? "mawasim" : "supplier_one_time");
   const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(false);
 
@@ -354,7 +352,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
       void utils.mawasim.staff.invalidate();
       void utils.mawasim.workOrder.invalidate();
       void utils.disbursements.invalidate();
-      navigate(`/disbursement-orders/${data.id}/print`, { replace: true });
+      navigate("/disbursement-orders", { replace: true });
     },
     onError: error => toast.error(error.message),
   });
@@ -496,10 +494,6 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
 
     if (batch) {
       if (isSaving) return;
-      if (batch.draft.paymentPreview) {
-        setShowSettlementDocument(true);
-        return;
-      }
       createMawasimSettlement.mutate({
         ...batch.source,
         expectedTotalHalalas: batch.draft.totalHalalas,
@@ -603,10 +597,6 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
       billerCode: isSadad ? formData.billerCode : undefined,
     });
   };
-
-  if (batch?.draft.paymentPreview && showSettlementDocument) {
-    return <MawasimSettlementDocument draft={batch.draft} form={formData} onBack={() => setShowSettlementDocument(false)} />;
-  }
 
   return (
     <DashboardLayout tabletNavigation>

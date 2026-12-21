@@ -1211,9 +1211,10 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("previews a demo report before receiving beneficiary information and blocks issue and notifications", async () => {
+  it("saves a pending order from demo closures locally without sending notifications", async () => {
     notifMocks.notifyDisbursementOrderCreation.mockClear();
     notifMocks.createNotification.mockClear();
+    notifMocks.sendEmailNotification.mockClear();
     state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     state.paymentSuppliers = [{ id: 7, name: "المورد المختار", bankName: null, iban: null }];
@@ -1228,15 +1229,32 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       const selection = { seasonId: 10, services: ["water" as const], entries: [{ requestId: 115, workOrderId: "demo-water" }] };
       const draft = await admin.settlementDraft(selection);
       expect(draft).toMatchObject({ paymentPreview: true, supplierName: "", totalHalalas: 50_000 });
-      await expect(admin.createSettlement({
-        ...selection, expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas,
+      const totals = { expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas };
+      const input = {
+        ...selection, ...totals,
         beneficiary: { name: "مستفيد تجريبي", bank: "المصرف", iban: "SA4420000001234567890123", accountName: "مستفيد تجريبي" },
         formDetails: { title: draft.title, description: draft.description, customProjectName: draft.seasonTitle, fundingSupport: "", date: "2026-04-20" },
-      })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "أوامر الإغلاق التجريبية مخصصة لمعاينة نموذج الصرف فقط." });
+      };
+      vi.stubEnv("NODE_ENV", "production");
+      await expect(admin.createSettlement(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(state.insertedByTable.some(entry => entry.table === disbursementOrders)).toBe(false);
+
+      vi.stubEnv("NODE_ENV", "development");
+      await expect(admin.createSettlement({ ...selection, ...totals, supplierId: 7 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      state.paymentSuppliers = [];
+      const order = await admin.createSettlement(input);
+      expect(order).toMatchObject({ id: 901, amount: 500 });
+      expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toEqual([
+        { table: disbursementOrders, vals: expect.objectContaining({ sourceType: "mawasim", status: "pending", amount: "500.00" }) },
+      ]);
+      expect(state.updatedMosques.at(-1)?.vals.workOrders[0].closure.batchSettlements.water.orderId).toBe(order.id);
+      state.paymentRequests[0].workOrders = state.updatedMosques.at(-1)?.vals.workOrders;
+      await expect(admin.createSettlement(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(notifMocks.notifyDisbursementOrderCreation).not.toHaveBeenCalled();
       expect(notifMocks.createNotification).not.toHaveBeenCalled();
+      expect(notifMocks.sendEmailNotification).not.toHaveBeenCalled();
     } finally {
+      vi.unstubAllEnvs();
       state.grantedPermissions = null;
       state.paymentRequests = null;
       state.paymentSuppliers = [];

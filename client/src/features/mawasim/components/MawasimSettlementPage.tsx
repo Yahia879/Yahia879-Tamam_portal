@@ -1,16 +1,19 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { skipToken } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../../../server/routers";
 import DashboardLayout from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { MawasimSettlementDraft } from "./MawasimSettlementDocument";
 import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 import { MawasimWaterBalance } from "./MawasimWaterBalance";
 import { readSettlementSelection, type SettlementSelection } from "../utils/settlementSelection";
 import { trpc } from "@/lib/trpc";
+
+export type MawasimSettlementDraft = inferRouterOutputs<AppRouter>["mawasim"]["settlementDraft"];
 
 export function MawasimSettlementPage({ seasonId, stockOnly, renderOrder }: {
   seasonId: number;

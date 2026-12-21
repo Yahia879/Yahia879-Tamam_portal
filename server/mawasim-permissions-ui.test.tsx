@@ -218,7 +218,7 @@ it.each([
   }
 });
 
-it("shows a simplified Mawasim order form and a printable draft for demonstration data", async () => {
+it("shows a simplified Mawasim order form with prefilled details and empty beneficiary fields", () => {
   state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
   state.search = "seasonId=10&tab=disbursements";
   const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
@@ -260,17 +260,6 @@ it("shows a simplified Mawasim order form and a printable draft for demonstratio
     expect(form).not.toContain("اختر المورد أو المقاول");
     expect(state.queries).not.toContainEqual({ path: "mawasim.paymentSuppliers", enabled: true });
     expect(state.queries).toContainEqual({ path: "mawasim.settlementDraft", enabled: true });
-
-    const { MawasimSettlementDocument } = await import("../client/src/features/mawasim/components/MawasimSettlementDocument");
-    const draft = state.data["mawasim.settlementDraft"];
-    const document = renderToStaticMarkup(<MawasimSettlementDocument draft={draft} onBack={vi.fn()} form={{
-      title: draft.title, customProjectName: draft.customProjectName, requiredWorksDesc: draft.description, dateMiladi: "2026-04-15",
-      beneficiaryName: "مورد السقيا", beneficiaryBank: "المصرف", bankAccountName: "مورد السقيا", beneficiaryIban: "SA4420000001234567890123",
-    }} />);
-    expect(document).toContain("مسودة أمر صرف غير معتمدة");
-    expect(document).toContain("طباعة / حفظ PDF");
-    expect(document).toContain("مورد السقيا");
-    expect(document).toContain("<bdi>٥٠٠</bdi> ريال");
   } finally {
     vi.stubGlobal("window", previousWindow);
   }

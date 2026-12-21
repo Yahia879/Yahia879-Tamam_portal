@@ -2113,7 +2113,9 @@ export const mawasimRouter = router({
       const season = await lockedSeason(tx, input.seasonId);
       await assertSeasonAccess(ctx.user, season);
       const prepared = await prepareMawasimSettlement(tx, toSettlementDraft(input), true);
-      if (prepared.paymentPreview) invalid("أوامر الإغلاق التجريبية مخصصة لمعاينة نموذج الصرف فقط.");
+      if (prepared.paymentPreview && process.env.NODE_ENV === "production") {
+        invalid("يمكن إصدار أمر صرف لأوامر الإغلاق التجريبية في البيئة المحلية فقط.");
+      }
       assertMawasimSettlementTotals(input, prepared);
       const payee = await resolveMawasimSettlementPayee(tx, input, prepared);
       const defaults = settlementDetails(season.title, prepared, payee.name);
@@ -2130,11 +2132,12 @@ export const mawasimRouter = router({
           sourceType: "mawasim", mawasimSeasonId: season.id, mawasimSeasonTitle: season.title,
           mainProjectName: "برنامج مواسم", customProjectName: formDetails?.customProjectName ?? season.title,
           fundingSupport: formDetails?.fundingSupport, requiredWorksDesc: description, supplierId: payee.supplierId, services: defaults.services,
+          ...(prepared.paymentPreview ? { mawasimPaymentPreview: true } : {}),
           workOrderCount: input.entries.length, quantities: Object.fromEntries(defaults.services.map(service => [service, prepared.quantities[service]! / 100])),
         }) }, ...(formDetails?.attachment ? [{ ...formDetails.attachment, type: "link" }] : [])],
       });
       await markMawasimSettlement(tx, prepared, payment, payee);
-      return payment;
+      return { payment, paymentPreview: prepared.paymentPreview };
     });
     // The finance numbering sequence is shared with other transaction flows.
     const outcome = await issue().catch(error => {
@@ -2144,8 +2147,10 @@ export const mawasimRouter = router({
       if (isDuplicate(error)) throw new TRPCError({ code: "CONFLICT", message: "تزامن إصدار أمر صرف آخر. أعد المحاولة." });
       throw error;
     });
-    await notifyMawasimPayment(db, outcome, `دفعة مجمّعة تشمل ${input.entries.length} تقارير إغلاق`);
-    return outcome;
+    if (!outcome.paymentPreview) {
+      await notifyMawasimPayment(db, outcome.payment, `دفعة مجمّعة تشمل ${input.entries.length} تقارير إغلاق`);
+    }
+    return outcome.payment;
   }),
 
   // الخدمات الأخرى تستخدم أمر الصرف الفردي الحالي.
