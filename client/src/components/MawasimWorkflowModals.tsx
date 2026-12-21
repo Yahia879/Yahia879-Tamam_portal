@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
+import { MawasimSupplierSelect } from "@/features/mawasim/components/MawasimSupplierSelect";
+import { directMawasimItems, mawasimBatchService, unsettledMawasimItems } from "@shared/mawasimPayments";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -289,6 +291,9 @@ export function MawasimWorkOrdersSection({
                           أمر صرف: {closure.disbursementOrderNumber}
                         </Badge>
                       )}
+                      {closure?.prepaidWater && (
+                        <Badge variant="secondary">خُصم {closure.prepaidWater.quantity.toLocaleString("ar-SA")} كرتون من الرصيد المسبق</Badge>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -381,7 +386,8 @@ export function MawasimWorkOrdersSection({
                         </Button>
                       )}
 
-                      {canIssueDisbursement && isCompleted && closure && closure.totalAmountSar > 0 && !closure.disbursementOrderId && (
+                      {canIssueDisbursement && isCompleted && closure && !closure.disbursementOrderId &&
+                        directMawasimItems(closure, request.extraServices).some(item => item.actualAmountSar > 0) && (
                         <Button
                           asChild
                           size="sm"
@@ -398,6 +404,20 @@ export function MawasimWorkOrdersSection({
                           </Link>
                         </Button>
                       )}
+
+                      {canIssueDisbursement && isCompleted && closure && unsettledMawasimItems(closure, request.extraServices)
+                        .some(item => mawasimBatchService(item, request.extraServices) && item.delivered !== false && item.actualAmountSar > 0) && (
+                        <Button asChild size="sm" variant="outline" className="h-8 gap-1 rounded-lg px-2.5 text-xs">
+                          <Link href={`/mawasim?seasonId=${request.seasonId}#settlements`}><Banknote className="size-3.5" /> دفعات الموسم</Link>
+                        </Button>
+                      )}
+                      {isCompleted && Object.values(closure?.batchSettlements ?? {}).map(payment => (
+                        <Button key={payment.orderId} asChild size="sm" variant="outline" className="h-8 gap-1 rounded-lg px-2.5 text-xs">
+                          <Link href={`/disbursement-orders/${payment.orderId}/print`}>
+                            <ExternalLink className="size-3.5" /> الدفعة المجمّعة <bdi>{payment.orderNumber}</bdi>
+                          </Link>
+                        </Button>
+                      ))}
 
                       {isCompleted && closure?.disbursementOrderId && (
                         <Button
@@ -886,7 +906,9 @@ function CloseWorkOrderModal({
 }) {
   const [closedAt, setClosedAt] = useState(todayIsoDate());
   const [items, setItems] = useState(() => buildDefaultClosureItems(request, season, workOrder));
+  const [supplierId, setSupplierId] = useState<number | null>(workOrder.supplierId ?? null);
   const [notes, setNotes] = useState("");
+  const canAssignSupplier = !workOrder.supplierId && items.some(item => mawasimBatchService(item, request.extraServices));
 
   const updateItem = (idx: number, patch: Partial<SeasonalClosureItem>, recalcTotal = false) => {
     setItems(prev =>
@@ -913,9 +935,12 @@ function CloseWorkOrderModal({
 
   const closeMutation = trpc.mawasim.closeWorkOrder.useMutation({
     onSuccess: data => {
+      if (data.workOrder.closure?.prepaidWater) {
+        toast.success(`تم حفظ التقرير وخصم ${data.workOrder.closure.prepaidWater.quantity.toLocaleString("ar-SA")} كرتون من الرصيد المسبق.`);
+      }
       if (data.hasQuantityOverrun) {
         toast.warning("تم حفظ تقرير الإغلاق مع تسجيل تجاوز في الكمية وإشعار الإدارة بذلك.");
-      } else {
+      } else if (!data.workOrder.closure?.prepaidWater) {
         toast.success("تم حفظ تقرير الإغلاق الفعلي بنجاح.");
       }
       onClose();
@@ -934,6 +959,7 @@ function CloseWorkOrderModal({
       seasonId: request.seasonId,
       requestId: request.id,
       workOrderId: workOrder.id,
+      supplierId: canAssignSupplier ? supplierId ?? undefined : undefined,
       closedAt,
       items,
       notes,
@@ -964,6 +990,13 @@ function CloseWorkOrderModal({
               className="h-9 rounded-xl bg-background tabular-nums sm:max-w-xs"
             />
           </MawasimField>
+
+          {canAssignSupplier && (
+            <div className="space-y-2">
+              <MawasimSupplierSelect seasonId={request.seasonId} supplierId={supplierId} onChange={setSupplierId} disabled={closeMutation.isPending} />
+              <p className="text-xs text-muted-foreground">اربط المورد عند التسليم حتى يُخصم من رصيد السقيا المسبق إن كان مسجّلاً له.</p>
+            </div>
+          )}
 
           {/* Closure Items — Quantity Only (Editable) + Overrun Alert */}
           <div className="space-y-3">

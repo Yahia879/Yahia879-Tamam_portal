@@ -91,6 +91,33 @@ export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
   }
 
   await db.query(`
+    CREATE TABLE IF NOT EXISTS mawasim_water_purchases (
+      submissionId VARCHAR(36) PRIMARY KEY,
+      seasonId INT NOT NULL,
+      supplierId INT NOT NULL,
+      quantity INT NOT NULL,
+      usedQuantity INT NOT NULL DEFAULT 0,
+      reference VARCHAR(160) NOT NULL,
+      createdBy INT NULL,
+      createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY mawasim_water_purchase_scope (seasonId, supplierId),
+      CONSTRAINT mawasim_water_purchase_season FOREIGN KEY (seasonId) REFERENCES mawasim_seasons(id),
+      CONSTRAINT mawasim_water_purchase_supplier FOREIGN KEY (supplierId) REFERENCES suppliers(id),
+      CONSTRAINT mawasim_water_purchase_actor FOREIGN KEY (createdBy) REFERENCES users(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  const [waterUsageColumns] = await db.query<RowDataPacket[]>(
+    "SHOW COLUMNS FROM mawasim_water_purchases LIKE 'usedQuantity'",
+  );
+  if (waterUsageColumns.length === 0) {
+    try {
+      await db.query("ALTER TABLE mawasim_water_purchases ADD COLUMN usedQuantity INT NOT NULL DEFAULT 0 AFTER quantity");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ER_DUP_FIELDNAME")) throw error;
+    }
+  }
+
+  await db.query(`
     CREATE TABLE IF NOT EXISTS mawasim_grants (
       id INT AUTO_INCREMENT PRIMARY KEY,
       seasonId INT NOT NULL,

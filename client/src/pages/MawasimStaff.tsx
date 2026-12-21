@@ -12,6 +12,7 @@ import {
   type StaffExtraServiceDraft,
 } from "@/components/MawasimExtraServicesEditor";
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
+import { MawasimSettlementCard } from "@/features/mawasim/components/MawasimSettlementCard";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -301,6 +302,8 @@ export default function MawasimStaff() {
   const hasScheduleExecutionPerm = usePermission("mawasim.schedule_execution");
   const hasIssueClosingOrderPerm = usePermission("mawasim.issue_closing_order");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
+  const hasCreateDisbursementPerm = usePermission("disbursement_orders.create_direct");
+  const hasViewDisbursementPerm = usePermission("disbursement_orders.view");
   const canView =
     hasViewPerm ||
     hasViewAssignedPerm ||
@@ -967,6 +970,10 @@ export default function MawasimStaff() {
                   </div>
                 </CardContent>
               </Card>
+            )}
+
+            {hasCreateDisbursementPerm && hasViewDisbursementPerm && (
+              <MawasimSettlementCard key={season.id} seasonId={season.id} canManageStock={canManage} />
             )}
 
             {/* Season Requests List */}
@@ -2277,7 +2284,10 @@ export function RequestDetails({
 
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
-  const disbursedOrdersCount = (request.workOrders ?? []).filter(wo => wo.closure?.disbursementOrderId).length;
+  const disbursedOrdersCount = new Set((request.workOrders ?? []).flatMap(wo => wo.closure ? [
+    wo.closure.disbursementOrderId,
+    ...Object.values(wo.closure.batchSettlements ?? {}).map(payment => payment.orderId),
+  ].filter(Boolean) : [])).size;
   const isRevocation = approvalConfirmation?.action === "revoke";
 
   const hasEditableApproved = canApprove && editableApprovedServices.length > 0;

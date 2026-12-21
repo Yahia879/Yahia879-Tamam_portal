@@ -763,6 +763,13 @@ export const seasonalWorkOrderClosureSchema = z.object({
   disbursementOrderNumber: z.string().trim().max(80).nullable().optional(),
   disbursementRequestId: z.number().int().positive().nullable().optional(),
   disbursementCreatedAt: z.string().trim().max(40).nullable().optional(),
+  directDisbursementItemIds: z.array(z.string()).optional(),
+  batchSettlements: z.partialRecord(z.enum(["water", "carpet"]), z.object({
+    orderId: z.number().int().positive(),
+    orderNumber: z.string(),
+    requestId: z.number().int().positive(),
+  })).optional(),
+  prepaidWater: z.object({ supplierId: z.number().int().positive(), quantity: z.number().int().positive() }).optional(),
 });
 export type SeasonalWorkOrderClosure = z.infer<typeof seasonalWorkOrderClosureSchema>;
 

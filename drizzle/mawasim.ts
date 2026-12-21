@@ -1,6 +1,6 @@
 import { boolean, customType, date, index, int, longtext, mysqlEnum, mysqlTable, text, timestamp, unique, varchar } from "drizzle-orm/mysql-core";
 import { seasonalRequestStatuses, type SeasonalExecution, type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities, type SeasonalServiceApprovals, type SeasonalSettings, type SeasonalWorkOrder } from "../shared/mawasim";
-import { mosques, users } from "./schema";
+import { mosques, suppliers, users } from "./schema";
 
 // MariaDB exposes JSON columns as text, while MySQL can return decoded values.
 function seasonalJson<T>(name: string) {
@@ -80,3 +80,14 @@ export const mawasimGrants = mysqlTable("mawasim_grants", {
   unique("mawasim_grant_scope").on(table.seasonId, table.mosqueId, table.userId),
   index("mawasim_grant_user").on(table.userId, table.seasonId),
 ]);
+
+export const mawasimWaterPurchases = mysqlTable("mawasim_water_purchases", {
+  submissionId: varchar("submissionId", { length: 36 }).primaryKey(),
+  seasonId: int("seasonId").notNull().references(() => mawasimSeasons.id),
+  supplierId: int("supplierId").notNull().references(() => suppliers.id),
+  quantity: int("quantity").notNull(),
+  usedQuantity: int("usedQuantity").notNull().default(0),
+  reference: varchar("reference", { length: 160 }).notNull(),
+  createdBy: int("createdBy").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
+}, table => [index("mawasim_water_purchase_scope").on(table.seasonId, table.supplierId)]);

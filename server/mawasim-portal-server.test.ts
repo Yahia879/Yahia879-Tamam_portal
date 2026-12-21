@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { disbursementOrders, disbursementRequests, mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mosques, users } from "../drizzle/schema";
+import { disbursementOrders, disbursementRequests, mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mosques, suppliers, users } from "../drizzle/schema";
+import { mawasimWaterPurchases } from "../drizzle/mawasim";
 import { defaultSeasonalSettings } from "../shared/mawasim";
 import type { TrpcContext } from "./_core/context";
 import { mawasimRouter } from "./routers/mawasim";
@@ -17,6 +18,9 @@ const state = vi.hoisted(() => ({
   submitGrants: [] as any[],
   candidateUsers: [] as any[],
   lockedRequestRow: null as any,
+  paymentSuppliers: [] as any[],
+  paymentRequests: null as any[] | null,
+  waterPurchases: [] as any[],
   allowAdmin: false,
   grantedPermissions: null as string[] | null,
   insertedValues: [] as any[],
@@ -35,9 +39,20 @@ function makeSelectChain(table: any, columns: any) {
     if (table === mawasimGrants) return isForUpdate ? state.submitGrants : state.grants;
     if (table === mosques) return isForUpdate ? (state.submitMosque ? [state.submitMosque] : []) : state.eligibleMosques;
     if (table === users) return state.candidateUsers;
+    if (table === suppliers) return state.paymentSuppliers;
+    if (table === mawasimWaterPurchases) {
+      if (columns && "used" in columns) {
+        return [{ quantity: state.waterPurchases.reduce((sum, purchase) => sum + purchase.quantity, 0),
+          used: state.waterPurchases.reduce((sum, purchase) => sum + purchase.usedQuantity, 0) }];
+      }
+      return state.waterPurchases;
+    }
     if (table === mawasimExceptions) return state.mawasimExceptions;
     if (table === mawasimRequests) {
       if (hasJoin) return state.allRequests;
+      if (columns && "id" in columns && "workOrders" in columns && !("seasonId" in columns) && state.paymentRequests) {
+        return state.paymentRequests;
+      }
       if (columns && "workOrders" in columns) return state.lockedRequestRow ? [state.lockedRequestRow] : [];
       if (columns && "menPhoto" in columns) return state.previousSnapshots;
       if (columns && "createdAt" in columns) return state.requesterActiveRequests;
@@ -106,6 +121,7 @@ function makeDb(inTx = false) {
     }),
     insert: (table?: any) => ({
       values: (vals: any) => {
+        if (table === mawasimWaterPurchases) state.waterPurchases.push({ ...vals, usedQuantity: 0 });
         if (table === mawasimExceptions) {
           state.insertedExceptions.push(vals);
         } else {
@@ -124,6 +140,8 @@ function makeDb(inTx = false) {
         where: () => {
           if (table === mawasimExceptions) {
             state.updatedExceptions.push(vals);
+          } else if (table === mawasimWaterPurchases) {
+            Object.assign(state.waterPurchases[0], vals);
           } else {
             state.updatedMosques.push({ table, vals });
           }
@@ -1002,49 +1020,131 @@ describe("Mawasim requester portal & submit server enforcement", () => {
         requestId: 90,
         workOrderId: wo1Res.workOrder.id,
       };
+      state.paymentSuppliers = [{ id: 7, name: "شركة النظافة الحديثة", bankName: "مصرف الراجحي", iban: "SA4420000001234567890123" }];
+      const secondOrder = { ...closeRes.workOrder, id: "other-work-order", orderNumber: "WO-91-01", closure: {
+        ...closeRes.workOrder.closure!, totalAmountSar: 500,
+        items: [{ ...closeRes.workOrder.closure!.items[0], actualQuantity: 100, actualAmountSar: 500 }],
+      } };
+      state.paymentRequests = [state.lockedRequestRow, { id: 91, mosqueName: "مسجد آخر", workOrders: [secondOrder], extraServices: null }];
+      const batch = { seasonId: 10, supplierId: 7, service: "carpet" as const };
       const orderInput = {
-        ...source,
-        beneficiaryName: "شركة النظافة الحديثة",
-        beneficiaryBank: "مصرف الراجحي",
-        beneficiaryIban: "SA4420000001234567890123",
-        paymentMethod: "bank_transfer" as const,
+        ...batch,
+        entries: [{ requestId: 90, workOrderId: source.workOrderId }, { requestId: 91, workOrderId: secondOrder.id }],
+        expectedTotalHalalas: 207_500, expectedQuantityHundredths: 41_500,
       };
       for (const permissions of [[], ["disbursement_orders.create_direct"], ["disbursement_orders.view"]]) {
         state.grantedPermissions = ["mawasim.view", "mawasim.approve_requests", ...permissions];
-        await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "FORBIDDEN" });
-        await expect(adminApi.createDisbursementOrder(orderInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(adminApi.settlementCandidates(batch)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
       }
       state.grantedPermissions = ["mawasim.view", "disbursement_orders.create_direct", "disbursement_orders.view"];
-      const draft = await adminApi.disbursementDraft(source);
-      expect(draft).toMatchObject({ amount: 1575, mainProjectName: "برنامج مواسم" });
-      expect(draft.title).toContain(wo1Res.workOrder.orderNumber);
-      await expect(adminApi.createDisbursementOrder({ ...orderInput, expectedAmount: 1500 }))
+      await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await adminApi.settlementCandidates(batch)).toMatchObject([
+        { requestId: 90, quantityHundredths: 31_500, amountHalalas: 157_500 },
+        { requestId: 91, quantityHundredths: 10_000, amountHalalas: 50_000 },
+      ]);
+      await expect(adminApi.createSettlement({ ...orderInput, expectedTotalHalalas: 1 }))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
-      const disbRes = await adminApi.createDisbursementOrder({ ...orderInput, expectedAmount: draft.amount });
-      expect(disbRes.amount).toBe(1575);
+      const disbRes = await adminApi.createSettlement(orderInput);
+      expect(disbRes.amount).toBe(2075);
       expect(disbRes.orderNumber).toMatch(/^DO-\d{4}-0001$/);
       expect(state.insertedByTable.some(entry => entry.table === disbursementRequests)).toBe(true);
-      expect(state.insertedByTable.some(entry => entry.table === disbursementOrders && entry.vals?.sourceType === "mawasim")).toBe(true);
+      const orderRows = state.insertedByTable.filter(entry => entry.table === disbursementOrders);
+      expect(orderRows).toHaveLength(1);
+      expect(orderRows[0].vals.sourceType).toBe("mawasim");
+      expect(JSON.parse(orderRows[0].vals.itemsJson)).toMatchObject([{ quantity: 415, totalPrice: 2075 }]);
       expect(notifMocks.notifyDisbursementOrderCreation).toHaveBeenCalledTimes(1);
 
-      // منع إصدار أمر صرف مكرر لنفس تقرير الإغلاق
-      state.lockedRequestRow = {
-        ...state.lockedRequestRow,
-        workOrders: state.updatedMosques.at(-1)?.vals?.workOrders,
-      };
-      await expect(
-        adminApi.createDisbursementOrder({
-          seasonId: 10,
-          requestId: 90,
-          workOrderId: wo1Res.workOrder.id,
-          beneficiaryName: "شركة النظافة الحديثة",
-          paymentMethod: "bank_transfer",
-        }),
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-      await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const updated = state.updatedMosques.slice(-2);
+      state.paymentRequests = state.paymentRequests.map((request, index) => ({ ...request, workOrders: updated[index].vals.workOrders }));
+      expect(state.paymentRequests.every(request => request.workOrders[0].closure.batchSettlements.carpet.orderId === disbRes.id)).toBe(true);
+      await expect(adminApi.settlementCandidates(batch)).resolves.toEqual([]);
+      await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     } finally {
       state.grantedPermissions = null;
       state.lockedRequestRow = null;
+      state.paymentRequests = null;
+      state.paymentSuppliers = [];
+    }
+  });
+
+  it("tracks purchased water, rejects an overdraft, and excludes prepaid reports from payout batches", async () => {
+    state.allowAdmin = true;
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    state.paymentSuppliers = [{ id: 7, name: "مورد السقيا", bankName: "المصرف", iban: "SA4420000001234567890123" }];
+    state.waterPurchases = [];
+    const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    const waterPurchase = { seasonId: 10, supplierId: 7, quantity: 10_000, reference: "INV-10", submissionId: "f207e764-7f4d-43be-ab2b-0f170a083ad1" };
+    const workOrder = {
+      id: "water-order", orderNumber: "WO-101-01", services: ["water"], extraServiceIds: [], supplierId: 7,
+      status: "scheduled", scheduledFor: "2026-04-21", timeSlot: "morning_early", createdAt: "2026-04-21",
+    };
+    const request = { id: 101, seasonId: 10, mosqueName: "مسجد السقيا", status: "scheduled", approved: { water: 9000 },
+      requested: { water: 9000 }, snapshot: {}, extraServices: null, workOrders: [workOrder] };
+    state.lockedRequestRow = request;
+    state.paymentRequests = [request];
+    const close = (requestId: number, workOrderId: string, actualQuantity: number) => admin.closeWorkOrder({ seasonId: 10,
+      requestId, workOrderId,
+      items: [{ kind: "standard", service: "water", id: "std_water", label: "سقيا الماء", unit: "كرتون",
+        approvedQuantity: 9000, actualQuantity, delivered: true, defaultUnitPriceSar: 10, unitPriceSar: 10, actualAmountSar: 123 }],
+    });
+    try {
+      state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+      await expect(admin.addWaterPurchase(waterPurchase)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      state.grantedPermissions = null;
+      await expect(admin.addWaterPurchase(waterPurchase)).resolves.toEqual({ success: true });
+      await expect(admin.addWaterPurchase(waterPurchase)).resolves.toEqual({ success: true });
+      expect(state.waterPurchases).toHaveLength(1);
+
+      const first = await close(101, workOrder.id, 7500);
+      expect(first.workOrder.closure).toMatchObject({ prepaidWater: { supplierId: 7, quantity: 7500 }, totalAmountSar: 75000 });
+      const prepaidRequest = { ...request, workOrders: first.workOrders };
+      const next = { ...request, id: 102, workOrders: [{ ...workOrder, id: "water-next", orderNumber: "WO-102-01" }] };
+      state.lockedRequestRow = next;
+      state.paymentRequests = [prepaidRequest, next];
+      await expect(admin.waterBalance({ seasonId: 10, supplierId: 7 })).resolves.toMatchObject({ purchased: 10_000, used: 7500, remaining: 2500 });
+      await expect(close(102, "water-next", 2501)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const final = await close(102, "water-next", 2500);
+      expect(final.workOrder.closure?.prepaidWater?.quantity).toBe(2500);
+      state.paymentRequests = [prepaidRequest, { ...next, workOrders: final.workOrders }];
+      await expect(admin.waterBalance({ seasonId: 10, supplierId: 7 })).resolves.toMatchObject({ purchased: 10_000, used: 10_000, remaining: 0 });
+      await expect(admin.settlementCandidates({ seasonId: 10, supplierId: 7, service: "water" })).resolves.toEqual([]);
+    } finally {
+      state.grantedPermissions = null;
+      state.lockedRequestRow = null;
+      state.paymentRequests = null;
+      state.paymentSuppliers = [];
+      state.waterPurchases = [];
+    }
+  });
+
+  it("keeps individual payment available only for the other lines on a legacy mixed work order", async () => {
+    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    state.lockedRequestRow = { id: 110, seasonId: 10, mosqueName: "مسجد الخدمات", extraServices: null,
+      workOrders: [{ id: "legacy-mixed", orderNumber: "WO-110-01", status: "completed", services: ["carpet", "audio"],
+        closure: { totalAmountSar: 650, items: [
+          { id: "carpet", kind: "standard", service: "carpet", unit: "م²", label: "غسيل", actualQuantity: 100, actualAmountSar: 500 },
+          { id: "audio", kind: "standard", service: "audio", unit: "مسجد", label: "صوتيات", actualQuantity: 1, actualAmountSar: 150 },
+        ] },
+      }],
+    };
+    try {
+      const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
+      const source = { seasonId: 10, requestId: 110, workOrderId: "legacy-mixed" };
+      await expect(admin.disbursementDraft(source)).resolves.toMatchObject({ amount: 150 });
+      await expect(admin.createDisbursementOrder({ ...source, expectedAmount: 150, beneficiaryName: "المقاول" })).resolves.toMatchObject({ amount: 150 });
+      const closure = state.updatedMosques.at(-1)?.vals.workOrders[0].closure;
+      expect(closure.directDisbursementItemIds).toEqual(["audio"]);
+      expect(closure.items).toHaveLength(2);
+      state.paymentSuppliers = [{ id: 7, name: "المقاول" }];
+      state.paymentRequests = [{ ...state.lockedRequestRow, workOrders: state.updatedMosques.at(-1)?.vals.workOrders }];
+      await expect(admin.settlementCandidates({ seasonId: 10, supplierId: 7, service: "carpet" })).resolves.toMatchObject([{ amountHalalas: 50_000 }]);
+    } finally {
+      state.grantedPermissions = null;
+      state.lockedRequestRow = null;
+      state.paymentRequests = null;
+      state.paymentSuppliers = [];
     }
   });
 

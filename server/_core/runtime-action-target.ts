@@ -36,11 +36,13 @@ register("disbursement-order", "disbursements", ["createDirectOrder"], { resultK
 register("disbursement-order", "disbursements", ["approveOrder", "rejectOrder", "exceptionApproveOrder", "executeOrder", "confirmCancelExecutedOrder", "requestCancelExecutedOrder", "rejectCancelExecutedOrder"], { inputKey: "id" });
 register("account", "auth", ["approveUser", "rejectUser"], { inputKey: "userId" });
 register("season", "mawasim", ["saveSeason"], { resultKey: "id" });
+register("season", "mawasim", ["addWaterPurchase"], { inputKey: "seasonId" });
 register("season", "mawasim", ["grant", "exportRequests"], { inputKey: "seasonId" });
 register("season-grant", "mawasim", ["revokeGrant"], { inputKey: "grantId" });
 register("season-request", "mawasim", ["submit"], { resultKey: "id" });
 register("season-request", "mawasim", ["schedule", "rescheduleExecution", "review", "addExtraServices", "revokeApproval", "deleteRequest", "workOrder", "disbursementDraft"], { inputKey: "requestId" });
 register("disbursement-order", "mawasim", ["createDisbursementOrder"], { resultKey: "id" });
+register("disbursement-order", "mawasim", ["createSettlement"], { resultKey: "id" });
 register("season-exception", "mawasim", ["submitException"]);
 register("season-exception", "mawasim", ["reviewException"], { inputKey: "id" });
 
