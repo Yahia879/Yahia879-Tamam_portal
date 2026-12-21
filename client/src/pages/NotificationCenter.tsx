@@ -9,6 +9,8 @@ import DirectNotificationTab from "@/components/DirectNotificationTab";
 import NotificationLogsTab from "@/components/NotificationLogsTab";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
+import { directNotificationAccess } from "@shared/notificationRecipients";
+import { projectAccess } from "@shared/projectPermissions";
 
 export default function NotificationCenter() {
   useDocumentTitle("مركز الإشعارات");
@@ -35,11 +37,7 @@ export default function NotificationCenter() {
 
   const hasWildcard = userPerms.includes("*");
 
-  const hasStaffPerm = userPerms.includes("notification_center.direct_send_staff");
-  const hasBeneficiaryPerm = userPerms.includes("notification_center.direct_send_beneficiary");
-
-  const canSendStaff = hasStaffPerm || (hasWildcard && !hasBeneficiaryPerm && !userPerms.some(p => p.startsWith("notification_center.")));
-  const canSendBeneficiary = hasBeneficiaryPerm || (hasWildcard && !hasStaffPerm && !userPerms.some(p => p.startsWith("notification_center.")));
+  const { canSendStaff, canSendBeneficiary } = directNotificationAccess(userPerms);
   const canDirectSend = canSendStaff || canSendBeneficiary;
   const canSendLogs = hasWildcard || userPerms.includes("notification_center.view") || userPerms.includes("notification_center.send_logs");
 
@@ -143,6 +141,7 @@ export default function NotificationCenter() {
                 dbRoles={dbRoles} 
                 canSendStaff={canSendStaff}
                 canSendBeneficiary={canSendBeneficiary}
+                canBrowseProjects={projectAccess(userPerms).canView}
               />
             </TabsContent>
           )}

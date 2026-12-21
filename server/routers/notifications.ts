@@ -17,6 +17,8 @@ import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
 import { recordHandledException } from "../_core/runtime-log";
 import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_NOTIFICATION_RELATED_TYPE, MAWASIM_RESCHEDULE_TRIGGER, mawasimNotificationFallback } from "../../shared/mawasim";
+import { beneficiaryAudienceSchema, directNotificationAccess } from "../../shared/notificationRecipients";
+import { beneficiaryAudienceCondition, listRecipientProjects } from "../services/notificationRecipients";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -2436,12 +2438,9 @@ export const notificationsRouter = router({
     }),
 
   // جلب المستفيدين لإرسال إشعار مباشر
-  getBeneficiaryRecipients: protectedProcedure.query(async ({ ctx }) => {
+  getBeneficiaryRecipients: protectedProcedure.input(beneficiaryAudienceSchema.optional()).query(async ({ ctx, input }) => {
     const userPerms = await calculateUserPermissions(ctx.user.id);
-    const hasWildcard = userPerms.includes("*");
-    const hasBeneficiaryPerm = userPerms.includes("notification_center.direct_send_beneficiary");
-    const canBeneficiary = hasBeneficiaryPerm || (hasWildcard && !userPerms.some(p => p.startsWith("notification_center.")) && !userPerms.includes("!notification_center.direct_send_beneficiary"));
-    if (!canBeneficiary) {
+    if (!directNotificationAccess(userPerms).canSendBeneficiary) {
       throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية استعراض المستفيدين للإرسال المباشر" });
     }
 
@@ -2450,7 +2449,7 @@ export const notificationsRouter = router({
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database not available" });
     }
 
-    const beneficiaries = await db
+    return db
       .select({
         id: users.id,
         name: users.name,
@@ -2465,20 +2464,30 @@ export const notificationsRouter = router({
       .where(
         and(
           eq(users.role, "service_requester"),
-          isNull(users.deletedAt)
+          isNull(users.deletedAt),
+          beneficiaryAudienceCondition(db, input, ctx.user, userPerms),
         )
       )
       .orderBy(desc(users.createdAt));
+  }),
 
-    return beneficiaries;
+  getBeneficiaryRecipientProjects: protectedProcedure.query(async ({ ctx }) => {
+    const userPerms = await calculateUserPermissions(ctx.user.id);
+    if (!directNotificationAccess(userPerms).canSendBeneficiary) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية استعراض المستفيدين للإرسال المباشر" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر الاتصال بقاعدة البيانات" });
+    return listRecipientProjects(db, ctx.user, userPerms);
   }),
 
   // إرسال إشعار مخصص لشخص أو عدة أشخاص عبر قنوات محددة في الخلفية
   sendCustomNotification: protectedProcedure
     .input(
       z.object({
-        recipientId: z.number().optional(),
-        recipientIds: z.array(z.number()).optional(),
+        recipientId: z.number().int().positive().optional(),
+        recipientIds: z.array(z.number().int().positive()).optional(),
+        beneficiaryAudience: beneficiaryAudienceSchema.optional(),
         title: z.string().optional().default("إشعار من إدارة البوابة"),
         message: z.string().min(1, "نص الرسالة مطلوب"),
         channels: z.object({
@@ -2491,15 +2500,13 @@ export const notificationsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userPerms = await calculateUserPermissions(ctx.user.id);
-      const hasWildcard = userPerms.includes("*");
-      const hasStaffPerm = userPerms.includes("notification_center.direct_send_staff");
-      const hasBeneficiaryPerm = userPerms.includes("notification_center.direct_send_beneficiary");
-
-      const canSendStaff = hasStaffPerm || (hasWildcard && !hasBeneficiaryPerm && !userPerms.some(p => p.startsWith("notification_center.")));
-      const canSendBeneficiary = hasBeneficiaryPerm || (hasWildcard && !hasStaffPerm && !userPerms.some(p => p.startsWith("notification_center.")));
+      const { canSendStaff, canSendBeneficiary } = directNotificationAccess(userPerms);
 
       if (!canSendStaff && !canSendBeneficiary) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية إرسال الإشعارات المباشرة" });
+      }
+      if (input.beneficiaryAudience && !canSendBeneficiary) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية إرسال إشعار مباشر لطالبي الخدمة (المستفيدين)" });
       }
 
       const db = await getDb();
@@ -2507,12 +2514,10 @@ export const notificationsRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر الاتصال بقاعدة البيانات" });
       }
 
-      const targetIds = Array.from(
-        new Set([
-          ...(input.recipientId ? [input.recipientId] : []),
-          ...(input.recipientIds || []),
-        ])
-      ).filter(Boolean);
+      const targetIds = Array.from(new Set([
+        ...(input.recipientId ? [input.recipientId] : []),
+        ...(input.recipientIds ?? []),
+      ]));
 
       if (targetIds.length === 0) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "يرجى تحديد شخص واحد على الأقل للإرسال إليه" });
@@ -2532,8 +2537,16 @@ export const notificationsRouter = router({
           role: users.role,
         })
         .from(users)
-        .where(and(inArray(users.id, targetIds), isNull(users.deletedAt)));
+        .where(and(
+          inArray(users.id, targetIds),
+          isNull(users.deletedAt),
+          input.beneficiaryAudience ? eq(users.role, "service_requester") : undefined,
+          beneficiaryAudienceCondition(db, input.beneficiaryAudience, ctx.user, userPerms),
+        ));
 
+      if (input.beneficiaryAudience && targetUsers.length !== targetIds.length) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "تغيّرت قائمة المستفيدين. أعد تحديد المستلمين من النتائج الحالية." });
+      }
       if (targetUsers.length === 0) {
         throw new TRPCError({ code: "NOT_FOUND", message: "المستخدمون المحددون غير موجودين أو تم حذفهم" });
       }

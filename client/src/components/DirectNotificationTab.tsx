@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import EnhancedPagination from "@/components/EnhancedPagination";
+import { BeneficiaryAudienceFilter, type BeneficiaryAudienceSelection } from "@/features/notification-center/components/BeneficiaryAudienceFilter";
 import {
   Send,
   Shield,
@@ -40,10 +41,12 @@ export default function DirectNotificationTab({
   dbRoles,
   canSendStaff = true,
   canSendBeneficiary = true,
+  canBrowseProjects = false,
 }: {
   dbRoles?: Array<{ id: string; nameAr: string; isSystem?: boolean }>;
   canSendStaff?: boolean;
   canSendBeneficiary?: boolean;
+  canBrowseProjects?: boolean;
 }) {
   // فئة المستقبل (المستفيدين أو المسؤولين)
   const [activeCategory, setActiveCategory] = useState<"beneficiary" | "staff">(() => {
@@ -89,6 +92,10 @@ export default function DirectNotificationTab({
 
   // البحث والصفحات
   const [searchTerm, setSearchTerm] = useState("");
+  const [audienceSelection, setAudienceSelection] = useState<BeneficiaryAudienceSelection>();
+  const beneficiaryAudience = audienceSelection && (audienceSelection.type !== "project" || audienceSelection.projectId !== null)
+    ? audienceSelection : undefined;
+  const needsProject = audienceSelection?.type === "project" && !beneficiaryAudience;
   const [page, setPage] = useState(1);
   const itemsPerPage = 8;
 
@@ -102,9 +109,10 @@ export default function DirectNotificationTab({
   // جلب بيانات المستفيدين (فقط إذا كانت الصلاحية مفعلة)
   const {
     data: beneficiaries,
-    isLoading: isLoadingBeneficiaries
-  } = trpc.notifications.getBeneficiaryRecipients.useQuery(undefined, {
-    enabled: canSendBeneficiary,
+    isLoading: isLoadingBeneficiaries,
+    isError: isBeneficiaryListError,
+  } = trpc.notifications.getBeneficiaryRecipients.useQuery(beneficiaryAudience, {
+    enabled: canSendBeneficiary && !needsProject,
   });
 
   // جلب بيانات الموظفين والمسؤولين (فقط إذا كانت الصلاحية مفعلة)
@@ -143,7 +151,7 @@ export default function DirectNotificationTab({
 
   // قائمة المستفيدين
   const formattedBeneficiaries: RecipientItem[] = useMemo(() => {
-    if (!beneficiaries) return [];
+    if (needsProject || isBeneficiaryListError || !beneficiaries) return [];
     return beneficiaries.map((b) => {
       let roleTitle = "طالب خدمة";
       if (b.requesterType === "imam") roleTitle = "إمام مسجد";
@@ -163,7 +171,7 @@ export default function DirectNotificationTab({
         status: b.status || "active"
       };
     });
-  }, [beneficiaries]);
+  }, [beneficiaries, needsProject, isBeneficiaryListError]);
 
   // قائمة المسؤولين
   const formattedStaff: RecipientItem[] = useMemo(() => {
@@ -208,10 +216,17 @@ export default function DirectNotificationTab({
   const handleCategorySwitch = (cat: "beneficiary" | "staff") => {
     if (cat === "beneficiary" && !canSendBeneficiary) return;
     if (cat === "staff" && !canSendStaff) return;
+    if (cat !== effectiveCategory && audienceSelection) handleAudienceChange(undefined);
     setActiveCategory(cat);
     setSearchTerm("");
     setPage(1);
   };
+
+  function handleAudienceChange(selection: BeneficiaryAudienceSelection | undefined) {
+    setAudienceSelection(selection);
+    setSelectedRecipients(new Map());
+    setPage(1);
+  }
 
   // اختيار أو إلغاء اختيار شخص واحد
   const handleToggleRecipient = (recipient: RecipientItem) => {
@@ -272,6 +287,7 @@ export default function DirectNotificationTab({
 
   const isFormValid =
     selectedRecipients.size > 0 &&
+    (!beneficiaryAudience || (!isLoadingBeneficiaries && !isBeneficiaryListError)) &&
     message.trim().length > 0 &&
     (!requiresTitle || title.trim().length > 0);
 
@@ -291,6 +307,7 @@ export default function DirectNotificationTab({
 
     sendMutation.mutate({
       recipientIds: Array.from(selectedRecipients.keys()),
+      beneficiaryAudience,
       title: requiresTitle ? title.trim() : "إشعار من إدارة البوابة",
       message: message.trim(),
       channels: {
@@ -462,6 +479,15 @@ export default function DirectNotificationTab({
             </div>
           </div>
 
+          {effectiveCategory === "beneficiary" && canSendBeneficiary && (
+            <BeneficiaryAudienceFilter
+              selection={audienceSelection}
+              onChange={handleAudienceChange}
+              canBrowseProjects={canBrowseProjects}
+              disabled={sendMutation.isPending}
+            />
+          )}
+
           {/* شريط أدوات التحديد السريع */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-3 border-t border-border/40 text-xs">
             <div className="flex flex-wrap items-center gap-2">
@@ -470,6 +496,7 @@ export default function DirectNotificationTab({
                 variant="outline"
                 size="sm"
                 onClick={handleToggleSelectAllFiltered}
+                disabled={filteredRecipients.length === 0}
                 className="h-7 text-xs rounded-lg gap-1.5 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {isFilteredAllSelected ? (
@@ -542,9 +569,13 @@ export default function DirectNotificationTab({
               <div className="w-8 h-8 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
               <span className="text-xs sm:text-sm">جاري تحميل القائمة...</span>
             </div>
+          ) : effectiveCategory === "beneficiary" && needsProject ? (
+            <p className="p-8 text-center text-xs text-muted-foreground sm:text-sm">اختر مشروعاً لعرض المستفيدين المرتبطين به.</p>
+          ) : effectiveCategory === "beneficiary" && isBeneficiaryListError ? (
+            <p role="alert" className="p-8 text-center text-xs text-muted-foreground sm:text-sm">تعذّر تحميل قائمة المستفيدين.</p>
           ) : filteredRecipients.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground text-xs sm:text-sm">
-              {searchTerm ? "لا توجد نتائج مطابقة للبحث." : "لا توجد بيانات متاحة."}
+              {searchTerm || beneficiaryAudience ? "لا توجد نتائج مطابقة." : "لا توجد بيانات متاحة."}
             </div>
           ) : (
             <>
