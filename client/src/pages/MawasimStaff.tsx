@@ -7,7 +7,6 @@ import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
 import {
-  createStaffExtraServiceDraft,
   MawasimExtraServicesEditor,
   validateStaffExtraServiceDrafts,
   type StaffExtraServiceDraft,
@@ -2009,7 +2008,6 @@ export function RequestDetails({
         quantities: SeasonalQuantities;
         selectedExtras: SeasonalExtraServiceItem[];
         extraQuantityChanges: Record<string, number>;
-        newExtras: SeasonalExtraServiceItem[];
         note: string;
       }
     | { action: "revoke" }
@@ -2017,7 +2015,6 @@ export function RequestDetails({
   >(null);
   const [draftExtras, setDraftExtras] = useState<StaffExtraServiceDraft[]>([]);
   const [showExtraErrors, setShowExtraErrors] = useState(false);
-  const [showPostApprovalExtraEditor, setShowPostApprovalExtraEditor] = useState(false);
   const [savedExtraId, setSavedExtraId] = useState<string | null>(null);
 
   const extraServices = request.extraServices ?? [];
@@ -2048,9 +2045,7 @@ export function RequestDetails({
     onSuccess: (changes, input) => {
       setApprovalConfirmation(null);
       setEditingApproved(false);
-      setDraftExtras([]);
       setExtraQuantityInputs({});
-      setShowExtraErrors(false);
       refresh(changes);
       if (input.approved === null) toast.success("تم الاعتذار عن الطلب.");
       else if (onApproved) onApproved();
@@ -2064,9 +2059,9 @@ export function RequestDetails({
     onSuccess: async (changes, input) => {
       setDraftExtras([]);
       setShowExtraErrors(false);
-      setShowPostApprovalExtraEditor(false);
       setSavedExtraId(input.extraServices[0]?.id ?? null);
       await refresh(changes);
+      setActiveTab("services");
       toast.success("تمت إضافة الخدمات إلى قائمة الخدمات بانتظار الاعتماد.");
     },
     onError: (error: { message: string }) => toast.error(error.message),
@@ -2134,7 +2129,6 @@ export function RequestDetails({
       quantitiesToSave[service] = quantity;
     }
   }
-  const hasNewExtrasToSave = draftExtras.length > 0;
   const canSaveQuantities = !invalidQuantity && (Object.keys(quantitiesToSave).length > 0 || selectedExtras.length > 0);
 
   const handleSaveDraftExtrasOnly = () => {
@@ -2152,11 +2146,6 @@ export function RequestDetails({
 
   const handleApproveSelected = () => {
     if (!canSaveQuantities || isReviewPending || deleteRequest.isPending) return;
-    if (hasNewExtrasToSave && !extraValidation.valid) {
-      setShowExtraErrors(true);
-      toast.error(extraValidation.limitError || "يرجى استكمال بيانات الخدمات الإضافية بشكل صحيح.");
-      return;
-    }
     setApprovalConfirmation({
       action: "approve",
       quantities: quantitiesToSave,
@@ -2166,7 +2155,6 @@ export function RequestDetails({
           .filter(extra => Object.hasOwn(extraQuantityInputs, extra.id))
           .map(extra => [extra.id, extra.quantity]),
       ),
-      newExtras: extraValidation.items,
       note,
     });
   };
@@ -2185,7 +2173,6 @@ export function RequestDetails({
       ...(Object.keys(approvalConfirmation.extraQuantityChanges).length > 0
         ? { approvedExtraServiceQuantities: approvalConfirmation.extraQuantityChanges }
         : {}),
-      ...(approvalConfirmation.newExtras.length > 0 ? { extraServices: approvalConfirmation.newExtras } : {}),
       note: approvalConfirmation.note,
     });
   };
@@ -2206,20 +2193,9 @@ export function RequestDetails({
     service => request.requested[service] || request.approved?.[service]
   );
   const availableExtraCategories = getAvailableSeasonalExtraCategories(request);
-  const firstExtraCategory = availableExtraCategories[0];
   const canAddExtraServices = canApprove && !["completed", "rejected"].includes(request.status) &&
-    extraServices.length < 20 && firstExtraCategory !== undefined;
-  const displayedExtras = [
-    ...extraServices.map(item => ({ ...item, state: getExtraServiceApprovalStatus(request, item.id) })),
-    ...draftExtras.map(item => ({
-      id: item.id,
-      title: seasonalServices[item.category].label,
-      unit: seasonalServices[item.category].unit,
-      quantity: item.quantity,
-      notes: undefined,
-      state: "draft" as const,
-    })),
-  ];
+    extraServices.length < 20 && availableExtraCategories.length > 0;
+  const displayedExtras = extraServices.map(item => ({ ...item, state: getExtraServiceApprovalStatus(request, item.id) }));
 
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
@@ -2233,6 +2209,7 @@ export function RequestDetails({
   const hasSettingsActions = Boolean(
     hasEditableApproved ||
       showRevokeApproval ||
+      canAddExtraServices ||
       canDelete,
   );
   const effectiveTab = activeTab === "settings" && !hasSettingsActions ? "info" : activeTab;
@@ -2693,7 +2670,7 @@ export function RequestDetails({
             })}
           </div>
         )}
-        {totalServicesCount === 0 && draftExtras.length === 0 && (
+        {totalServicesCount === 0 && (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center">
             <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Inbox className="size-5" />
@@ -2703,7 +2680,7 @@ export function RequestDetails({
         )}
 
         {/* Extra Services & Season Expense Summary */}
-        {(displayedExtras.length > 0 || (canAddExtraServices && !showReviewSection)) && (
+        {displayedExtras.length > 0 && (
           <div className="border-t border-border/60 p-4">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
@@ -2712,78 +2689,35 @@ export function RequestDetails({
                 </span>
                 <span>خدمات إضافية مرفقة (مصرف على الموسم)</span>
               </h4>
-              {canAddExtraServices && !showReviewSection && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    if (!showPostApprovalExtraEditor && firstExtraCategory !== undefined) {
-                      if (draftExtras.length === 0) {
-                        setDraftExtras([createStaffExtraServiceDraft(firstExtraCategory)]);
-                      }
-                      setShowExtraErrors(false);
-                      setShowPostApprovalExtraEditor(true);
-                    } else {
-                      setShowPostApprovalExtraEditor(false);
-                    }
-                  }}
-                  className="h-8 gap-1.5 rounded-xl border-primary/30 bg-background text-xs font-bold text-primary hover:bg-primary/5 cursor-pointer"
-                >
-                  <Plus className="size-3.5" />
-                  <span>{showPostApprovalExtraEditor ? "إخفاء نموذج الإضافة" : "إضافة خدمة إضافية"}</span>
-                </Button>
-              )}
             </div>
-            {displayedExtras.length > 0 && (
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {displayedExtras.map(item => (
-                  <div key={item.id} className="rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <p className="font-bold text-foreground">{item.title}</p>
-                      {(item.state === "draft" || (request.status !== "submitted" && request.status !== "rejected")) && (
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "rounded-full text-[10px]",
-                            item.state === "approved"
-                              ? "border-primary/30 bg-primary/10 text-primary"
-                              : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
-                          )}
-                        >
-                          {item.state === "draft" ? "غير محفوظة" : item.state === "approved" ? "معتمد" : "مؤجل"}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
-                      <span>
-                        الكمية: <strong className="text-foreground tabular-nums">{item.quantity > 0 ? `${item.quantity} ${item.unit}` : "—"}</strong>
-                      </span>
-                    </div>
-                    {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {displayedExtras.map(item => (
+                <div key={item.id} className="rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <p className="font-bold text-foreground">{item.title}</p>
+                    {request.status !== "submitted" && request.status !== "rejected" && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "rounded-full text-[10px]",
+                          item.state === "approved"
+                            ? "border-primary/30 bg-primary/10 text-primary"
+                            : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+                        )}
+                      >
+                        {item.state === "approved" ? "معتمد" : "مؤجل"}
+                      </Badge>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
-            {canAddExtraServices && !showReviewSection && showPostApprovalExtraEditor && (
-              <div className="mt-3">
-                <MawasimExtraServicesEditor
-                  hideHeader
-                  addLabel="إضافة خدمة أخرى"
-                  drafts={draftExtras}
-                  availableCategories={availableExtraCategories}
-                  onChange={next => {
-                    setDraftExtras(next);
-                    if (next.length === 0) setShowPostApprovalExtraEditor(false);
-                  }}
-                  existingCount={extraServices.length}
-                  showErrors={showExtraErrors}
-                  disabled={isReviewPending || deleteRequest.isPending}
-                  onSaveOnly={handleSaveDraftExtrasOnly}
-                  savePending={addExtraServices.isPending}
-                />
-              </div>
-            )}
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                    <span>
+                      الكمية: <strong className="text-foreground tabular-nums">{item.quantity > 0 ? `${item.quantity} ${item.unit}` : "—"}</strong>
+                    </span>
+                  </div>
+                  {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -2909,19 +2843,6 @@ export function RequestDetails({
             </div>
           )}
 
-          {canAddExtraServices && <MawasimExtraServicesEditor
-            drafts={draftExtras}
-            onChange={setDraftExtras}
-            availableCategories={availableExtraCategories}
-            existingCount={extraServices.length}
-            showErrors={showExtraErrors}
-            disabled={isReviewPending || deleteRequest.isPending}
-            title={editingApproved ? "إضافة خدمات إضافية أثناء اعتماد الكميات" : "إضافة خدمات إضافية للطلب"}
-            description="تظهر الخدمات هنا بانتظار الاعتماد بعد حفظها."
-            onSaveOnly={handleSaveDraftExtrasOnly}
-            savePending={addExtraServices.isPending}
-          />}
-
           <MawasimField label="ملاحظة الاعتماد أو سبب الاعتذار">
             <Textarea
               ref={noteInputRef}
@@ -3028,6 +2949,20 @@ export function RequestDetails({
           className="space-y-4"
         >
           <section aria-label="إعدادات وإجراءات الطلب" className="space-y-4">
+            {canAddExtraServices && effectiveTab === "settings" && (
+              <MawasimExtraServicesEditor
+                drafts={draftExtras}
+                onChange={setDraftExtras}
+                availableCategories={availableExtraCategories}
+                existingCount={extraServices.length}
+                showErrors={showExtraErrors}
+                disabled={isReviewPending || deleteRequest.isPending}
+                title="إضافة خدمات إضافية للطلب"
+                description="تظهر الخدمات في تبويب الكميات بانتظار الاعتماد بعد حفظها."
+                onSaveOnly={handleSaveDraftExtrasOnly}
+                savePending={addExtraServices.isPending}
+              />
+            )}
             {(hasEditableApproved || showRevokeApproval) && (
               <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-2xs sm:p-5">
                 <div className="flex items-center gap-2 border-b border-border/50 pb-2.5 text-sm font-bold text-foreground">

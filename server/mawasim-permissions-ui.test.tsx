@@ -1039,21 +1039,23 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
           season={base.season}
           canApprove={true}
           canRevokeApproval={true}
+          tab={{ active: "services", onChange: vi.fn() }}
           refresh={vi.fn()}
         />,
       );
-      expect(detailsWithApproveHtml).toContain("إضافة خدمة إضافية");
+      expect(detailsWithApproveHtml).not.toContain("إضافة خدمة إضافية");
 
       const submittedReviewHtml = renderToStaticMarkup(
         <RequestDetails
           request={{ ...(state.data["mawasim.staff"] as any).requests[0], status: "submitted", approved: null }}
           season={base.season}
           canApprove={true}
+          tab={{ active: "services", onChange: vi.fn() }}
           refresh={vi.fn()}
         />,
       );
-      expect(submittedReviewHtml).toContain("إضافة خدمات إضافية للطلب");
-      expect(submittedReviewHtml).toContain("إضافة خدمة إضافية");
+      expect(submittedReviewHtml).not.toContain("إضافة خدمات إضافية للطلب");
+      expect(submittedReviewHtml).not.toContain("إضافة خدمة إضافية");
 
       const completedHtml = renderToStaticMarkup(
         <RequestDetails
