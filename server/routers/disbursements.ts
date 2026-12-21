@@ -34,6 +34,7 @@ import { eq, desc, asc, count, and, sql, isNull, isNotNull, or, like, inArray, n
 import { TRPCError } from "@trpc/server";
 import { createNotification, notifyDisbursementRequestCreation, notifyDisbursementOrderCreation, notifyDisbursementOrderApproval, notifyDisbursementOrderRejection, sendEmailNotification } from "./notifications";
 import { sendSms } from "../services/sms";
+import { hasMawasimBatchPaymentMetadata } from "../services/mawasimPayments";
 import { triggerBeneficiarySatisfactionSurvey } from "./requests";
 import { lockFund, postFundDisbursement } from "../fund";
 
@@ -254,6 +255,7 @@ export async function autoCreateDisbursementOrderFromRequest(
 
   if (existingOrder) {
     if (existingOrder.status === "rejected") {
+      if (existingOrder.sourceType === "mawasim" && hasMawasimBatchPaymentMetadata(request.attachmentsJson)) return null;
       await db
         .update(disbursementOrders)
         .set({
@@ -2967,6 +2969,9 @@ export const disbursementsRouter = router({
 
       if (existingOrder) {
         if (existingOrder.status === "rejected") {
+          if (existingOrder.sourceType === "mawasim" && hasMawasimBatchPaymentMetadata(request.attachmentsJson)) {
+            throw new TRPCError({ code: "CONFLICT", message: "لإعادة إصدار هذه الدفعة، حدّد أوامر الإغلاق المتاحة من برنامج مواسم." });
+          }
           // تحديث أمر الصرف الحالي وتغيير حالته إلى "edited"
           await db
             .update(disbursementOrders)
@@ -3653,6 +3658,11 @@ export const disbursementsRouter = router({
 
         await db.transaction(async (tx) => {
           await lockFund(tx);
+          if (order.sourceType === "mawasim") {
+            const [current] = await tx.select({ status: disbursementOrders.status }).from(disbursementOrders)
+              .where(eq(disbursementOrders.id, order.id)).for("update");
+            if (current?.status !== "approved") throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة أمر الصرف. حدّث القائمة." });
+          }
           const [request] = await tx.select().from(disbursementRequests)
             .where(eq(disbursementRequests.id, order.disbursementRequestId)).limit(1);
           if (request?.contractPaymentId) {
@@ -3704,7 +3714,7 @@ export const disbursementsRouter = router({
           ? (finUser?.signatureUrl || null)
           : null;
 
-        await db
+        const [transition] = await db
           .update(disbursementOrders)
           .set({
             status: "pending_executive" as any,
@@ -3716,7 +3726,8 @@ export const disbursementsRouter = router({
             creatorSignatureUrl: fSigUrl,
             updatedAt: new Date(),
           })
-          .where(eq(disbursementOrders.id, input.id));
+          .where(and(eq(disbursementOrders.id, input.id), eq(disbursementOrders.status, order.status)));
+        if (!transition.affectedRows) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة أمر الصرف. حدّث القائمة." });
 
         return {
           success: true,
@@ -3752,7 +3763,7 @@ export const disbursementsRouter = router({
           ? (execUser?.signatureUrl || null)
           : null;
 
-        await db
+        const [transition] = await db
           .update(disbursementOrders)
           .set({
             status: "approved" as any,
@@ -3764,7 +3775,8 @@ export const disbursementsRouter = router({
             executiveDirectorSignatureUrl: exOrderSigUrl,
             updatedAt: new Date(),
           })
-          .where(eq(disbursementOrders.id, input.id));
+          .where(and(eq(disbursementOrders.id, input.id), eq(disbursementOrders.status, order.status)));
+        if (!transition.affectedRows) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة أمر الصرف. حدّث القائمة." });
       }
 
       // تحديث قيمة الدفعة المجدولة في العقد وطلب الصرف إذا كان المبلغ الموافق عليه في أمر الصرف أقل من مبلغ الدفعة الأصلي
@@ -4303,6 +4315,11 @@ export const disbursementsRouter = router({
 
       await db.transaction(async (tx) => {
         await lockFund(tx);
+        if (order.sourceType === "mawasim") {
+          const [current] = await tx.select({ status: disbursementOrders.status }).from(disbursementOrders)
+            .where(eq(disbursementOrders.id, order.id)).for("update");
+          if (current?.status !== "approved") throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة أمر الصرف. حدّث القائمة." });
+        }
         const [fundedRequest] = await tx.select().from(disbursementRequests)
           .where(eq(disbursementRequests.id, order.disbursementRequestId)).limit(1);
         if (fundedRequest?.contractPaymentId) {
@@ -4507,7 +4524,7 @@ export const disbursementsRouter = router({
         rejectedRole = "board_chairman";
       }
 
-      await db
+      const [transition] = await db
         .update(disbursementOrders)
         .set({
           status: "rejected",
@@ -4516,7 +4533,9 @@ export const disbursementsRouter = router({
           rejectionReason: input.reason,
           rejectedRole,
         })
-        .where(eq(disbursementOrders.id, input.id));
+        .where(and(eq(disbursementOrders.id, input.id), orderData.status === null
+          ? isNull(disbursementOrders.status) : eq(disbursementOrders.status, orderData.status)));
+      if (!transition.affectedRows) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة أمر الصرف. حدّث القائمة." });
 
       if (order && order.disbursementRequestId) {
         const [req] = await db

@@ -173,6 +173,8 @@ describe("Mawasim permissions inside RBAC pages", () => {
     expect(cardText).toContain("إلغاء الاعتماد");
     expect(cardText).toContain("جدولة التنفيذ");
     expect(cardText).toContain("إصدار أمر الإغلاق");
+    expect(cardText).toContain("إنشاء أوامر صرف");
+    expect(row(tree, "mawasim.create_disbursements").props.className).toContain("pointer-events-none");
 
     // Disabled until mawasim.view and mawasim.view_requests are enabled
     expect(row(tree, "mawasim.revoke_approval").props.className).toContain("pointer-events-none");
@@ -181,6 +183,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
 
     row(tree, "mawasim.view").props.onClick();
     tree = render(RoleEdit);
+    expect(row(tree, "mawasim.create_disbursements").props.className).not.toContain("pointer-events-none");
     row(tree, "mawasim.view_requests").props.onClick();
     tree = render(RoleEdit);
 
@@ -201,10 +204,10 @@ describe("Mawasim permissions inside RBAC pages", () => {
   });
 
   it("loads, renders, toggles, and saves all three permissions on dynamic custom role edit route /roles/:id/edit", () => {
-    state.route = "/roles/custom_role_1782583002382/edit";
-    state.params = { id: "custom_role_1782583002382" };
+    state.route = "/roles/custom_role_1781420621086/edit";
+    state.params = { id: "custom_role_1781420621086" };
     state.data["permissions.getRole"] = {
-      id: "custom_role_1782583002382",
+      id: "custom_role_1781420621086",
       nameAr: "دور مخصص",
       isSystem: false,
     };
@@ -222,6 +225,8 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(RoleEdit);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(RoleEdit);
+    row(tree, "mawasim.create_disbursements").props.onClick();
+    tree = render(RoleEdit);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
     expect(saveBtn).toBeDefined();
@@ -229,21 +234,23 @@ describe("Mawasim permissions inside RBAC pages", () => {
     expect(state.mutations).toContainEqual({
       path: "permissions.updateRole",
       input: expect.objectContaining({
-        roleId: "custom_role_1782583002382",
+        roleId: "custom_role_1781420621086",
         permissions: expect.arrayContaining([
           "mawasim.view",
           "mawasim.view_requests",
           "mawasim.revoke_approval",
           "mawasim.schedule_execution",
           "mawasim.issue_closing_order",
+          "mawasim.create_disbursements",
         ]),
       }),
     });
   });
 
   it("renders, toggles, and saves all three permissions on base role page /staff/roles/:role", () => {
-    state.route = "/staff/roles/projects_office";
-    state.params = { id: "projects_office" };
+    state.route = "/staff/roles/board_chairman";
+    state.params = { id: "board_chairman" };
+    state.data["permissions.getRoles"] = [{ id: "board_chairman", nameAr: "رئيس مجلس الإدارة", isSystem: true }];
     state.data["permissions.getRolePermissions"] = ["mawasim.view", "mawasim.view_requests"];
 
     let tree = render(RolePermissions);
@@ -256,26 +263,29 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(RolePermissions);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(RolePermissions);
+    row(tree, "mawasim.create_disbursements").props.onClick();
+    tree = render(RolePermissions);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
     saveBtn!.props.onClick();
     expect(state.mutations).toContainEqual({
       path: "permissions.updateRole",
       input: {
-        roleId: "projects_office",
+        roleId: "board_chairman",
         permissions: expect.arrayContaining([
           "mawasim.view",
           "mawasim.view_requests",
           "mawasim.schedule_execution",
           "mawasim.issue_closing_order",
+          "mawasim.create_disbursements",
         ]),
       },
     });
   });
 
   it("renders, overrides, and saves all three permissions on user permissions page /users/:id/permissions", () => {
-    state.route = "/users/7/permissions";
-    state.params = { id: "7" };
+    state.route = "/users/1/permissions";
+    state.params = { id: "1" };
     state.data["permissions.getUserRolePermissions"] = ["mawasim.view", "mawasim.view_requests"];
 
     let tree = render(UserPermissions);
@@ -290,6 +300,8 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(UserPermissions);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(UserPermissions);
+    row(tree, "mawasim.create_disbursements").props.onClick();
+    tree = render(UserPermissions);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
     expect(saveBtn).toBeDefined();
@@ -297,11 +309,12 @@ describe("Mawasim permissions inside RBAC pages", () => {
     expect(state.mutations).toContainEqual({
       path: "permissions.setUserDirectPermissions",
       input: {
-        userId: 7,
+        userId: 1,
         permissions: expect.arrayContaining([
           expect.objectContaining({ permissionId: "mawasim.revoke_approval", granted: true }),
           expect.objectContaining({ permissionId: "mawasim.schedule_execution", granted: true }),
           expect.objectContaining({ permissionId: "mawasim.issue_closing_order", granted: true }),
+          expect.objectContaining({ permissionId: "mawasim.create_disbursements", granted: true }),
         ]),
       },
     });

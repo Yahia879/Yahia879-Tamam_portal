@@ -10,6 +10,7 @@ vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, role:
 vi.mock("wouter", () => ({
   Link: ({ href, children }: any) => <a href={href}>{children}</a>,
   useLocation: () => [state.location, vi.fn()],
+  useSearch: () => "",
   useParams: () => ({ id: "17" }),
 }));
 vi.mock("@/components/DashboardLayout", () => ({ default: ({ children }: any) => children }));

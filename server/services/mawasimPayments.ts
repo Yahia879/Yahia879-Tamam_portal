@@ -4,7 +4,7 @@ import { z } from "zod";
 import { mawasimRequests, mawasimWaterPurchases } from "../../drizzle/mawasim";
 import { disbursementOrders, disbursementRequests, suppliers, users } from "../../drizzle/schema";
 import { mawasimBatchServiceSchema, mawasimSettlementService, settlementDraftSchema, settlementEntriesSchema, settlementQuantitiesSchema, settlementSelectionSchema, settlementServicesSchema, unsettledMawasimItems } from "../../shared/mawasimPayments";
-import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalService, type SeasonalWorkOrder } from "../../shared/mawasim";
+import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalService, type SeasonalWorkOrder, type SeasonalWorkOrderClosure } from "../../shared/mawasim";
 import type { getDb } from "../db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -44,6 +44,18 @@ type SettlementDraft = z.infer<typeof settlementDraftSchema>;
 type Supplier = { id: number; name: string; bankName: string | null; iban: string | null; bankAccountName: string | null };
 type PaymentItem = { id: string; itemName: string; description: string; quantity: number; unit: string; unitPrice: number; totalPrice: number };
 
+export function hasMawasimBatchPaymentMetadata(attachmentsJson: string | null) {
+  if (!attachmentsJson) return false;
+  try {
+    const attachments = JSON.parse(attachmentsJson);
+    const linked = Array.isArray(attachments) ? attachments.find(attachment => attachment?.name === "linked_request_info") : undefined;
+    const data = typeof linked?.url === "string" ? JSON.parse(linked.url) : undefined;
+    return data?.sourceType === "mawasim" && Number.isInteger(data.workOrderCount) && data.workOrderCount > 0;
+  } catch {
+    return false;
+  }
+}
+
 function invalid(message: string): never {
   throw new TRPCError({ code: "BAD_REQUEST", message });
 }
@@ -79,13 +91,42 @@ function isPayeeMatch(order: SeasonalWorkOrder, supplier: Supplier) {
 
 type PayableItem = { item: SeasonalClosureItem; service: SeasonalService };
 
-function payableItems(order: SeasonalWorkOrder, extras: SeasonalExtraServiceItem[] | null, services: SeasonalService[], supplier?: Supplier): PayableItem[] {
-  if (order.status !== "completed" || !order.closure || (supplier && !isPayeeMatch(order, supplier))) return [];
-  return unsettledMawasimItems(order.closure, extras).flatMap(item => {
+function settlementItems(items: SeasonalClosureItem[], extras: SeasonalExtraServiceItem[] | null, services: SeasonalService[]): PayableItem[] {
+  return items.flatMap(item => {
     const service = mawasimSettlementService(item, extras);
     return service && services.includes(service) && item.delivered !== false && item.actualQuantity > 0 && item.actualAmountSar >= 0
       ? [{ item, service }] : [];
   });
+}
+
+async function getLinkedSettlementOrders(db: Db | Tx, workOrders: SeasonalWorkOrder[], lock = false) {
+  const ids = Array.from(new Set(workOrders.flatMap(order =>
+    Object.values(order.closure?.batchSettlements ?? {}).map(payment => payment.orderId),
+  )));
+  if (!ids.length) return new Map<number, LinkedSettlementOrder>();
+  const query = db.select({ id: disbursementOrders.id, orderNumber: disbursementOrders.orderNumber,
+    status: disbursementOrders.status, cancellationConfirmedAt: disbursementOrders.cancellationConfirmedAt })
+    .from(disbursementOrders).where(inArray(disbursementOrders.id, ids)).orderBy(asc(disbursementOrders.id));
+  const rows = await (lock ? query.for("update") : query);
+  return new Map(rows.map(row => [row.id, row]));
+}
+
+type LinkedSettlementOrder = Pick<typeof disbursementOrders.$inferSelect, "id" | "orderNumber" | "status" | "cancellationConfirmedAt">;
+
+function closureSettlementState(closure: SeasonalWorkOrderClosure, orders: Awaited<ReturnType<typeof getLinkedSettlementOrders>>) {
+  const payments = new Map(Object.values(closure.batchSettlements ?? {}).map(payment => {
+    const linked = orders.get(payment.orderId);
+    const status = linked?.status === "rejected" && linked.cancellationConfirmedAt ? "cancelled" : linked?.status ?? "unavailable";
+    return [payment.orderId, { id: payment.orderId, orderNumber: linked?.orderNumber ?? payment.orderNumber, status }] as const;
+  }));
+  const linkedPayments = Array.from(payments.values());
+  const pending = linkedPayments.some(payment => !["executed", "rejected", "cancelled"].includes(payment.status));
+  const isReleased = (orderId: number) => orders.get(orderId)?.status === "rejected";
+  const availableClosure = {
+    ...closure,
+    batchSettlements: Object.fromEntries(Object.entries(closure.batchSettlements ?? {}).filter(([, payment]) => !isReleased(payment.orderId))),
+  };
+  return { linkedPayments, pending, availableClosure };
 }
 
 function summarizeItems(items: SeasonalClosureItem[]) {
@@ -99,15 +140,21 @@ export async function listMawasimSettlementCandidates(db: Db, input: BatchFilter
   const supplier = input.supplierId ? await readMawasimPaymentSupplier(db, input.supplierId) : undefined;
   const services = "service" in input ? [input.service] : input.services;
   const rows = await requestsWithOrders(db, input.seasonId);
+  const linkedOrders = await getLinkedSettlementOrders(db, rows.flatMap(request => request.workOrders ?? []));
   return rows.flatMap(request => (request.workOrders ?? []).flatMap(order => {
-    const items = payableItems(order, request.extraServices, services, supplier);
+    if (order.status !== "completed" || !order.closure || (supplier && !isPayeeMatch(order, supplier))) return [];
+    const { linkedPayments, pending, availableClosure } = closureSettlementState(order.closure, linkedOrders);
+    const payable = settlementItems(unsettledMawasimItems(availableClosure, request.extraServices), request.extraServices, services);
+    const selectable = !pending && summarizeItems(payable.map(({ item }) => item)).amountHalalas > 0;
+    if (!selectable && !linkedPayments.length) return [];
+    const items = selectable ? payable : settlementItems(order.closure.items, request.extraServices, services);
     const totals = summarizeItems(items.map(({ item }) => item));
     if (totals.amountHalalas <= 0) return [];
     return [{
       ...totals, requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber,
       mosqueName: request.mosqueName, closedAt: order.closure!.closedAt, unassigned: order.supplierId == null,
       supplierId: order.supplierId ?? null, contractorName: order.contractorName ?? null,
-      paymentPreview: request.paymentPreview,
+      paymentPreview: request.paymentPreview, selectable, pending, linkedPayments,
       quantities: quantitiesByService(items),
     }];
   }));
@@ -159,6 +206,10 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
   if (paymentPreview && requests.some(request => !request.paymentPreview)) invalid("حدّد أوامر الإغلاق التجريبية والفعلية في دفعتين منفصلتين.");
   if (!paymentPreview && supplier) assertSettlementBankDetails(bank, iban);
   const requestsById = new Map(requests.map(request => [request.id, request]));
+  const linkedOrders = await getLinkedSettlementOrders(db, input.entries.flatMap(entry => {
+    const order = requestsById.get(entry.requestId)?.workOrders?.find(order => order.id === entry.workOrderId);
+    return order ? [order] : [];
+  }), lock);
   const selected = new Map<number, Map<string, SeasonalService[]>>();
   const items: PayableItem[] = [];
   const payees: { supplierId?: number | null; contractorName?: string | null }[] = [];
@@ -168,9 +219,11 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
     if (ids.has(entry.workOrderId)) invalid("لا يمكن إدراج تقرير الإغلاق نفسه مرتين في الدفعة.");
     const request = requestsById.get(entry.requestId);
     const order = request?.workOrders?.find(order => order.id === entry.workOrderId);
-    if (!request || !order?.closure) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
+    if (!request || order?.status !== "completed" || !order.closure) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
     if (supplier && !isPayeeMatch(order, supplier)) invalid("أحد أوامر الإغلاق مرتبط بمورد آخر. اختر المورد المطابق أو عدّل التحديد.");
-    const payable = payableItems(order, request.extraServices, input.services, supplier);
+    const { pending, availableClosure } = closureSettlementState(order.closure, linkedOrders);
+    if (pending) invalid("أحد تقارير الإغلاق مرتبط بأمر صرف قيد الإجراء. حدّث القائمة.");
+    const payable = settlementItems(unsettledMawasimItems(availableClosure, request.extraServices), request.extraServices, input.services);
     if (summarizeItems(payable.map(({ item }) => item)).amountHalalas <= 0) invalid("أحد التقارير غير مستحق لهذه الدفعة أو سبق تسويته. حدّث القائمة.");
     ids.set(entry.workOrderId, Array.from(new Set(payable.map(({ service }) => service))));
     selected.set(entry.requestId, ids);

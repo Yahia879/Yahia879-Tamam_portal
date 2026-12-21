@@ -1,10 +1,11 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { isDashboardViewerUser } from "@/lib/dashboardViewer";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { useEffect, useMemo } from "react";
 import { hasRouteAccess, EXEMPT_ROUTES, REQUESTER_ROUTES } from "@/lib/routePermissions";
 import { trpc } from "@/lib/trpc";
 import { RUNTIME_LOG_PATH } from "@shared/runtimeLogPermission";
+import { hasMawasimSeasonViewPermission, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
 
 interface PermissionRouteGuardProps {
   children: React.ReactNode;
@@ -23,8 +24,10 @@ interface PermissionRouteGuardProps {
 export default function PermissionRouteGuard({ children }: PermissionRouteGuardProps) {
   const { user, loading } = useAuth();
   const [location, navigate] = useLocation();
+  const source = new URLSearchParams(useSearch()).get("source");
+  const isMawasimDisbursement = location.replace(/\/$/, "") === "/disbursement-orders/new-direct" && (source === "mawasim" || source === "mawasim-settlement");
   const isRuntimeLogRoute = location.replace(/\/$/, "") === RUNTIME_LOG_PATH;
-  const needsLivePermissions = isRuntimeLogRoute || ((location === "/mawasim" || location.startsWith("/mawasim/") || location === "/projects" || location.startsWith("/projects/") || location.startsWith("/project/") || location === "/mosques" || location.startsWith("/mosques/") || location === "/requests" || location.startsWith("/requests/") || /^\/disbursement-orders\/\d+\/print$/.test(location) || /^\/disbursements\/orders\/\d+\/print$/.test(location) || ["/progress-reports", "/progress-invoices", "/board-executive", "/board-analytics", "/information-dashboard", "/pending-reports", "/beneficiary-satisfaction", "/field-visits/calendar"].includes(location.replace(/\/$/, ""))) &&
+  const needsLivePermissions = isRuntimeLogRoute || isMawasimDisbursement || ((location === "/mawasim" || location.startsWith("/mawasim/") || location === "/projects" || location.startsWith("/projects/") || location.startsWith("/project/") || location === "/mosques" || location.startsWith("/mosques/") || location === "/requests" || location.startsWith("/requests/") || /^\/disbursement-orders\/\d+\/print$/.test(location) || /^\/disbursements\/orders\/\d+\/print$/.test(location) || ["/progress-reports", "/progress-invoices", "/board-executive", "/board-analytics", "/information-dashboard", "/pending-reports", "/beneficiary-satisfaction", "/field-visits/calendar"].includes(location.replace(/\/$/, ""))) &&
     user?.role !== "service_requester");
   const { data: livePermissions, isLoading: livePermissionsLoading } = trpc.permissions.getUserPermissions.useQuery(
     { userId: user?.id ?? 0 },
@@ -87,9 +90,11 @@ export default function PermissionRouteGuard({ children }: PermissionRouteGuardP
     const hasCustom = !!(user as any)?.customRole || !isBaseRole;
 
     const routeRole = isDashboardViewerUser(user) ? "dashboard_viewer" : user.role;
-    const allowed = hasRouteAccess(location, routeRole, userPerms, hasCustom, user);
+    const allowed = isMawasimDisbursement
+      ? routeRole !== "dashboard_viewer" && hasMawasimSeasonViewPermission(userPerms) && userPerms.includes(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION)
+      : hasRouteAccess(location, routeRole, userPerms, hasCustom, user);
     return { allowed, reason: allowed ? "permission-ok" : "permission-denied", pending: false };
-  }, [user, loading, location, isRuntimeLogRoute, needsLivePermissions, livePermissions, livePermissionsLoading]);
+  }, [user, loading, location, isRuntimeLogRoute, isMawasimDisbursement, needsLivePermissions, livePermissions, livePermissionsLoading]);
 
   useEffect(() => {
     if (accessResult.pending) return;

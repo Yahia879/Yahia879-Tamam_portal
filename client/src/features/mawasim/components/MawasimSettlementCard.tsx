@@ -8,12 +8,18 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
 import { seasonalServiceIds, seasonalServices, type SeasonalService } from "@shared/mawasim";
 import { MAX_MAWASIM_SETTLEMENT_REPORTS, settlementSelectionSchema } from "@shared/mawasimPayments";
 import { readSettlementSelection, saveSettlementSelection, type SettlementSelection } from "../utils/settlementSelection";
 
 const entryKey = (entry: SettlementSelection["entries"][number]) => `${entry.requestId}:${entry.workOrderId}`;
 const formatNumber = (value: number) => value.toLocaleString("ar-SA", { maximumFractionDigits: 2 });
+const settlementStatusLabels: Record<string, string> = {
+  draft: "مسودة", pending: "قيد الاعتماد", pending_executive: "بانتظار اعتماد المدير التنفيذي",
+  approved: "معتمد", edited: "تم التعديل", executed: "منفذ", rejected: "مرفوض", cancelled: "ملغى",
+  unavailable: "حالة الصرف غير متاحة",
+};
 
 export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const [, navigate] = useLocation();
@@ -21,16 +27,20 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const [saved] = useState(() => readSettlementSelection(user?.id, seasonId));
   const [services, setServices] = useState<SeasonalService[]>(saved?.services ?? seasonalServiceIds);
   const [selected, setSelected] = useState(() => new Set(saved?.entries.map(entryKey) ?? []));
-  const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services });
+  const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services }, {
+    staleTime: 0,
+    refetchInterval: query => query.state.data?.some(row => row.pending) ? 10_000 : false,
+  });
   const rows = query.isSuccess ? query.data : [];
-  const chosen = rows.filter(row => selected.has(entryKey(row)));
+  const available = rows.filter(row => row.selectable);
+  const chosen = available.filter(row => selected.has(entryKey(row)));
   const selectedAmount = chosen.reduce((sum, row) => sum + row.amountHalalas, 0);
   const selectedPreview = chosen.length ? Boolean(chosen[0].paymentPreview) : undefined;
-  const accepts = (row: (typeof rows)[number]) => selectedPreview === undefined || Boolean(row.paymentPreview) === selectedPreview;
-  const selectable = rows.filter(accepts);
+  const accepts = (row: (typeof rows)[number]) => row.selectable && (selectedPreview === undefined || Boolean(row.paymentPreview) === selectedPreview);
+  const selectable = available.filter(accepts);
   const selectionLimit = Math.min(selectable.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
   const selectedAll = chosen.length > 0 && chosen.length === selectionLimit;
-  const canSelectAll = chosen.length > 0 || !rows.some(row => Boolean(row.paymentPreview) !== Boolean(rows[0]?.paymentPreview));
+  const canSelectAll = chosen.length > 0 || !available.some(row => Boolean(row.paymentPreview) !== Boolean(available[0]?.paymentPreview));
   const mixesReports = chosen.some(row => !accepts(row));
 
   function openDraft() {
@@ -69,17 +79,18 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
           <section aria-label="اختيار أوامر الإغلاق" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold">{formatNumber(rows.length)} أمر إغلاق</h3>
-              {canSelectAll ? <Button type="button" size="sm" variant="outline" onClick={() => {
+              {canSelectAll ? <Button type="button" size="sm" variant="outline" disabled={!selectionLimit} onClick={() => {
                 setSelected(selectedAll || mixesReports ? new Set() : new Set(selectable.slice(0, selectionLimit).map(entryKey)));
               }}>{selectedAll || mixesReports ? "إلغاء التحديد" : selectionLimit < selectable.length ? `تحديد أول ${formatNumber(selectionLimit)} أمر` : "تحديد جميع الأوامر المتاحة"}</Button>
                 : <p className="text-xs text-muted-foreground">حدّد أمراً أولاً لتحديد بقية الأوامر من النوع نفسه.</p>}
             </div>
             <ul className="max-h-96 divide-y overflow-auto rounded-xl border">
               {rows.map(row => {
-                const checked = selected.has(entryKey(row));
+                const checked = row.selectable && selected.has(entryKey(row));
                 return <li key={entryKey(row)}>
-                  <label className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-sm has-[:enabled]:cursor-pointer">
-                    <Checkbox checked={checked} disabled={!checked && (!accepts(row) || chosen.length >= MAX_MAWASIM_SETTLEMENT_REPORTS)} onCheckedChange={value => setSelected(previous => {
+                  <label className={cn("grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-sm has-[:enabled]:cursor-pointer",
+                    row.pending && "bg-muted text-muted-foreground cursor-not-allowed")}>
+                    <Checkbox aria-label={`تحديد أمر الإغلاق ${row.orderNumber}`} checked={checked} disabled={!checked && (!accepts(row) || chosen.length >= MAX_MAWASIM_SETTLEMENT_REPORTS)} onCheckedChange={value => setSelected(previous => {
                       const next = new Set(previous);
                       if (value === true) next.add(entryKey(row));
                       else next.delete(entryKey(row));
@@ -99,6 +110,11 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
                           </Badge>
                         ))}
                       </span>
+                      {row.linkedPayments.length > 0 && <span className="flex flex-wrap gap-1">
+                        {row.linkedPayments.map(payment => <Badge key={payment.id} variant="outline" className="text-muted-foreground">
+                          {settlementStatusLabels[payment.status]} {payment.orderNumber && <bdi>{payment.orderNumber}</bdi>}
+                        </Badge>)}
+                      </span>}
                     </span>
                     <span className="text-end font-bold tabular-nums">{formatNumber(row.amountHalalas / 100)} ريال</span>
                   </label>

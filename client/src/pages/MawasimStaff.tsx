@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
+import { MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
 import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
@@ -303,9 +304,7 @@ export default function MawasimStaff() {
   const hasScheduleExecutionPerm = usePermission("mawasim.schedule_execution");
   const hasIssueClosingOrderPerm = usePermission("mawasim.issue_closing_order");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
-  const hasCreateDisbursementPerm = usePermission("disbursement_orders.create_direct");
-  const hasViewDisbursementPerm = usePermission("disbursement_orders.view");
-  const canOpenDisbursements = hasCreateDisbursementPerm && hasViewDisbursementPerm;
+  const canOpenDisbursements = usePermission(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
   const activeSeasonTab = canOpenDisbursements && new URLSearchParams(search).get("tab") === "disbursements" ? "disbursements" : "overview";
   const canView =
     hasViewPerm ||
@@ -1362,8 +1361,7 @@ export function MawasimRequestDetailsPage() {
   const canIssueClosingOrder = usePermission("mawasim.issue_closing_order");
   const canManage = usePermission("mawasim.manage");
   const canDelete = usePermission("mawasim.delete_requests");
-  const canCreateDisbursement = usePermission("disbursement_orders.create_direct");
-  const canViewDisbursement = usePermission("disbursement_orders.view");
+  const canCreateDisbursement = usePermission(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
   const valid = Number.isSafeInteger(seasonId) && seasonId > 0 && Number.isSafeInteger(requestId) && requestId > 0;
   const canViewDetails = canView || canApprove || canRevokeApproval || canScheduleExecution || canIssueClosingOrder || canDelete;
   const detailsInput = { seasonId, requestId, forDetails: true };
@@ -1456,7 +1454,7 @@ export function MawasimRequestDetailsPage() {
                 canApprove={canApprove} canRevokeApproval={canRevokeApproval}
                 canScheduleExecution={canScheduleExecution} canIssueClosingOrder={canIssueClosingOrder}
                 canManage={canManage} canDelete={canDelete} canAdjustQuantities={user?.role === "projects_office"}
-                canIssueDisbursement={canCreateDisbursement && canViewDisbursement}
+                canIssueDisbursement={canCreateDisbursement}
                 onApproved={() => setReceipt({ id: requestId, mosqueName: data.request.mosqueName })}
                 onDeleted={() => navigate(backHref)} refresh={refresh} />
             </>

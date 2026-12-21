@@ -22,6 +22,7 @@ import {
   type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
 import { directMawasimItems, mawasimBatchService, settlementDraftSchema } from "../../shared/mawasimPayments";
+import { MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "../../shared/mawasimPermissions";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { checkPermission } from "../permissions";
@@ -116,6 +117,12 @@ async function userCanIssueClosingOrder(user: NonNullable<TrpcContext["user"]>):
 }
 
 async function assertDisbursementPermissions(user: NonNullable<TrpcContext["user"]>) {
+  if (!(await checkPermission(user.id, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION))) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "يلزم تفعيل صلاحية إنشاء أوامر صرف في برنامج مواسم." });
+  }
+}
+
+async function assertWaterPurchasePermissions(user: NonNullable<TrpcContext["user"]>) {
   const [canCreate, canView] = await Promise.all([
     checkPermission(user.id, "disbursement_orders.create_direct").catch(() => false),
     checkPermission(user.id, "disbursement_orders.view").catch(() => false),
@@ -2084,7 +2091,7 @@ export const mawasimRouter = router({
   }),
 
   waterBalance: mawasimProcedure.input(seasonInput.extend({ supplierId: id })).query(async ({ input, ctx }) => {
-    await assertDisbursementPermissions(ctx.user);
+    await assertWaterPurchasePermissions(ctx.user);
     const db = await database();
     await paymentSeason(db, input.seasonId, ctx.user);
     const [balance, purchases] = await Promise.all([
@@ -2096,7 +2103,7 @@ export const mawasimRouter = router({
 
   addWaterPurchase: mawasimProcedure.input(mawasimWaterPurchaseSchema).mutation(async ({ input, ctx }) => {
     if (!(await userCanManage(ctx.user))) denied();
-    await assertDisbursementPermissions(ctx.user);
+    await assertWaterPurchasePermissions(ctx.user);
     const db = await database();
     await db.transaction(async tx => {
       const season = await lockedSeason(tx, input.seasonId);

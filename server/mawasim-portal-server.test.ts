@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   candidateUsers: [] as any[],
   lockedRequestRow: null as any,
   paymentSuppliers: [] as any[],
+  paymentOrders: [] as any[],
   paymentRequests: null as any[] | null,
   waterPurchases: [] as any[],
   allowAdmin: false,
@@ -40,6 +41,7 @@ function makeSelectChain(table: any, columns: any) {
     if (table === mosques) return isForUpdate ? (state.submitMosque ? [state.submitMosque] : []) : state.eligibleMosques;
     if (table === users) return state.candidateUsers;
     if (table === suppliers) return state.paymentSuppliers;
+    if (table === disbursementOrders && columns && "status" in columns) return state.paymentOrders;
     if (table === mawasimWaterPurchases) {
       if (columns && "used" in columns) {
         return [{ quantity: state.waterPurchases.reduce((sum, purchase) => sum + purchase.quantity, 0),
@@ -1032,12 +1034,12 @@ describe("Mawasim requester portal & submit server enforcement", () => {
         entries: [{ requestId: 90, workOrderId: source.workOrderId }, { requestId: 91, workOrderId: secondOrder.id }],
         expectedTotalHalalas: 207_500, expectedQuantityHundredths: 41_500,
       };
-      for (const permissions of [[], ["disbursement_orders.create_direct"], ["disbursement_orders.view"]]) {
+      for (const permissions of [[], ["disbursement_orders.create_direct", "disbursement_orders.view"]]) {
         state.grantedPermissions = ["mawasim.view", "mawasim.approve_requests", ...permissions];
         await expect(adminApi.settlementCandidates(batch)).rejects.toMatchObject({ code: "FORBIDDEN" });
         await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
       }
-      state.grantedPermissions = ["mawasim.view", "disbursement_orders.create_direct", "disbursement_orders.view"];
+      state.grantedPermissions = ["mawasim.view", "mawasim.create_disbursements"];
       await expect(adminApi.disbursementDraft(source)).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(await adminApi.settlementCandidates(batch)).toMatchObject([
         { requestId: 90, quantityHundredths: 31_500, amountHalalas: 157_500 },
@@ -1058,13 +1060,32 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       const updated = state.updatedMosques.slice(-2);
       state.paymentRequests = state.paymentRequests.map((request, index) => ({ ...request, workOrders: updated[index].vals.workOrders }));
       expect(state.paymentRequests.every(request => request.workOrders[0].closure.batchSettlements.carpet.orderId === disbRes.id)).toBe(true);
-      await expect(adminApi.settlementCandidates(batch)).resolves.toEqual([]);
+      state.paymentRequests[0].workOrders[0].closure.items.push({
+        id: "audio", kind: "standard", service: "audio", label: "الصوتيات", unit: "مسجد", actualQuantity: 1, actualAmountSar: 200, unitPriceSar: 200,
+      });
+      state.paymentOrders = [{ id: disbRes.id, orderNumber: disbRes.orderNumber, status: "pending" }];
+      const candidateStatuses = () => adminApi.settlementCandidates(batch);
+      const audioFilter = { seasonId: 10, services: ["audio" as const] };
+      const candidateStatus = (selectable: boolean, pending: boolean, status: string) => ({ selectable, pending,
+        linkedPayments: [{ id: disbRes.id, orderNumber: disbRes.orderNumber, status }] });
+      await expect(candidateStatuses()).resolves.toMatchObject([candidateStatus(false, true, "pending"), candidateStatus(false, true, "pending")]);
+      await expect(adminApi.settlementCandidates(audioFilter)).resolves.toMatchObject([candidateStatus(false, true, "pending")]);
+      await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("قيد الإجراء") });
+
+      state.paymentOrders[0].status = "executed";
+      await expect(candidateStatuses()).resolves.toMatchObject([candidateStatus(false, false, "executed"), candidateStatus(false, false, "executed")]);
+      await expect(adminApi.settlementCandidates(audioFilter)).resolves.toMatchObject([candidateStatus(true, false, "executed")]);
       await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      state.paymentOrders[0] = { ...state.paymentOrders[0], status: "rejected", cancellationConfirmedAt: new Date() };
+      await expect(candidateStatuses()).resolves.toMatchObject([candidateStatus(true, false, "cancelled"), candidateStatus(true, false, "cancelled")]);
+      await expect(adminApi.createSettlement(orderInput)).resolves.toMatchObject({ amount: 2075 });
     } finally {
       state.grantedPermissions = null;
       state.lockedRequestRow = null;
       state.paymentRequests = null;
       state.paymentSuppliers = [];
+      state.paymentOrders = [];
     }
   });
 
@@ -1119,7 +1140,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
   });
 
   it("keeps individual payment available only for the other lines on a legacy mixed work order", async () => {
-    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.grantedPermissions = ["mawasim.view", "mawasim.create_disbursements"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     state.lockedRequestRow = { id: 110, seasonId: 10, mosqueName: "مسجد الخدمات", extraServices: null,
       workOrders: [{ id: "legacy-mixed", orderNumber: "WO-110-01", status: "completed", services: ["carpet", "audio"],
@@ -1149,7 +1170,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
   });
 
   it("previews and settles reports from multiple services without combining their units or changing the payee", async () => {
-    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.grantedPermissions = ["mawasim.view", "mawasim.create_disbursements"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     state.paymentSuppliers = [{ id: 7, name: "المقاول", bankName: "المصرف", iban: "SA4420000001234567890123" }];
     const closedOrder = (id: string, service: "carpet" | "audio", quantity: number, amount: number) => ({
@@ -1215,7 +1236,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     notifMocks.notifyDisbursementOrderCreation.mockClear();
     notifMocks.createNotification.mockClear();
     notifMocks.sendEmailNotification.mockClear();
-    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.grantedPermissions = ["mawasim.view", "mawasim.create_disbursements"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     state.paymentSuppliers = [{ id: 7, name: "المورد المختار", bankName: null, iban: null }];
     state.paymentRequests = [{ id: 115, paymentPreview: true, mosqueName: "تجريبي · مسجد النور", extraServices: null,

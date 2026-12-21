@@ -1,3 +1,5 @@
+export const MAWASIM_CREATE_DISBURSEMENTS_PERMISSION = "mawasim.create_disbursements";
+
 export const MAWASIM_PERMISSIONS = [
   { action: "view", id: "mawasim.view", nameAr: "عرض كافة المواسم", nameEn: "View All Seasons", description: "عرض صفحة مواسم وكافة المواسم ومتابعة السعات" },
   { action: "view_assigned", id: "mawasim.view_assigned", nameAr: "عرض المواسم المسندة لك كمدير", nameEn: "View Assigned Seasons", description: "عرض المواسم المسندة للمستخدم كمدير للموسم فقط" },
@@ -8,6 +10,7 @@ export const MAWASIM_PERMISSIONS = [
   { action: "revoke_approval", id: "mawasim.revoke_approval", nameAr: "إلغاء الاعتماد", nameEn: "Revoke Mawasim Approval", description: "إلغاء اعتماد طلبات برنامج مواسم وإعادتها للمراجعة" },
   { action: "schedule_execution", id: "mawasim.schedule_execution", nameAr: "جدولة التنفيذ", nameEn: "Schedule Mawasim Execution", description: "جدولة تنفيذ الطلبات المعتمدة وإصدار وتعديل أوامر العمل" },
   { action: "issue_closing_order", id: "mawasim.issue_closing_order", nameAr: "إصدار أمر الإغلاق", nameEn: "Issue Mawasim Closing Order", description: "رفع وتعديل تقارير الإغلاق الفعلي وإصدار أمر الإغلاق لأوامر العمل والطلبات" },
+  { action: "create_disbursements", id: MAWASIM_CREATE_DISBURSEMENTS_PERMISSION, nameAr: "إنشاء أوامر صرف", nameEn: "Create Mawasim Disbursements", description: "عرض تبويب أوامر الصرف وإصدار أوامر الصرف من تقارير إغلاق الموسم" },
   { action: "delete_requests", id: "mawasim.delete_requests", nameAr: "حذف طلبات برنامج مواسم", nameEn: "Delete Mawasim Requests", description: "حذف طلبات الموسم نهائياً من السجل" },
 ] as const;
 
@@ -24,6 +27,7 @@ export const MAWASIM_SUB_PERMISSION_IDS = [
   "mawasim.create",
   "mawasim.manage",
   "mawasim.view_requests",
+  MAWASIM_CREATE_DISBURSEMENTS_PERMISSION,
   ...MAWASIM_REQUEST_ACTION_PERMISSIONS,
 ] as const;
 

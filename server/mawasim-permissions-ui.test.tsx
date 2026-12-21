@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   permissions: [] as string[],
   sessionPermissions: ["*", "mawasim.view", "mawasim.create", "mawasim.manage"] as string[],
   role: "super_admin",
+  location: "/mawasim",
   search: "",
   params: { seasonId: "10", requestId: "12" },
   data: {} as Record<string, any>,
@@ -20,7 +21,7 @@ vi.mock("@/_core/hooks/useAuth", () => ({
 }));
 vi.mock("wouter", () => ({
   Link: ({ href, children }: any) => <a href={href}>{children}</a>,
-  useLocation: () => ["/mawasim", vi.fn()],
+  useLocation: () => [state.location, vi.fn()],
   useParams: () => state.params,
   useSearch: () => state.search,
 }));
@@ -60,6 +61,7 @@ let MawasimScheduleReportDocument: React.ComponentType<any>;
 let MawasimWorkOrderPrint: React.ComponentType;
 let MawasimWorkOrderBatch: React.ComponentType;
 let NewDirectDisbursementOrder: React.ComponentType;
+let PermissionRouteGuard: React.ComponentType<{ children: React.ReactNode }>;
 let MawasimRequestForm: React.ComponentType<any>;
 let filterAndSortSeasonRequests: any;
 let buildSeasonalExcelPayload: any;
@@ -78,6 +80,7 @@ beforeAll(async () => {
   MawasimWorkOrderPrint = (await import("../client/src/pages/MawasimWorkOrderPrint")).default;
   MawasimWorkOrderBatch = (await import("../client/src/pages/MawasimWorkOrderBatch")).default;
   NewDirectDisbursementOrder = (await import("../client/src/pages/NewDirectDisbursementOrder")).default;
+  PermissionRouteGuard = (await import("../client/src/components/PermissionRouteGuard")).default;
   MawasimRequestForm = (await import("../client/src/components/MawasimRequestForm")).default;
   filterAndSortSeasonRequests = staffMod.filterAndSortSeasonRequests;
   buildSeasonalExcelPayload = staffMod.buildSeasonalExcelPayload;
@@ -106,6 +109,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("localStorage", { getItem: () => null });
   state.role = "super_admin";
+  state.location = "/mawasim";
   state.search = "";
   state.params = { seasonId: "10", requestId: "12" };
   state.permissions = ["mawasim.view"];
@@ -117,6 +121,18 @@ beforeEach(() => {
     "mawasim.searchMosques": [],
     "requests.search": { requests: [], total: 0 },
   };
+});
+
+it("authorizes the Mawasim direct form with the season and Mawasim disbursement permissions", () => {
+  state.location = "/disbursement-orders/new-direct";
+  state.search = "source=mawasim-settlement&seasonId=10";
+  const renderRoute = () => renderToStaticMarkup(<PermissionRouteGuard><span>نموذج صرف مواسم</span></PermissionRouteGuard>);
+  state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+  expect(renderRoute()).not.toContain("نموذج صرف مواسم");
+  state.permissions = ["mawasim.create_disbursements"];
+  expect(renderRoute()).not.toContain("نموذج صرف مواسم");
+  state.permissions = ["mawasim.view_assigned", "mawasim.create_disbursements"];
+  expect(renderRoute()).toContain("نموذج صرف مواسم");
 });
 
 it("labels and routes Mawasim notifications by their relation even if the mosque name mentions Sedana", async () => {
@@ -221,10 +237,15 @@ it.each([
 it("shows a simplified Mawasim order form with prefilled details and empty beneficiary fields", () => {
   state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
   state.search = "seasonId=10&tab=disbursements";
+  expect(renderToStaticMarkup(<MawasimStaff />)).not.toContain("إنشاء أمر صرف");
+  expect(state.queries).not.toContainEqual({ path: "mawasim.settlementCandidates", enabled: true });
+  state.permissions = ["mawasim.view", "mawasim.create_disbursements"];
   const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
   state.data["mawasim.settlementCandidates"] = [
-    { ...report, quantities: { carpet: 10000 }, amountHalalas: 50000, paymentPreview: false },
-    { ...report, requestId: 13, workOrderId: "wo_demo_13_01", orderNumber: "WO-DEMO-13-01", quantities: { carpet: 14725 }, amountHalalas: 73625, paymentPreview: true },
+    { ...report, quantities: { carpet: 10000 }, amountHalalas: 50000, paymentPreview: false, pending: true, selectable: false,
+      linkedPayments: [{ id: 345, orderNumber: "DO-2026-0333", status: "pending" }] },
+    { ...report, requestId: 13, workOrderId: "wo_demo_13_01", orderNumber: "WO-DEMO-13-01", quantities: { carpet: 14725 }, amountHalalas: 73625,
+      paymentPreview: true, pending: false, selectable: true, linkedPayments: [] },
   ];
   const list = renderToStaticMarkup(<MawasimStaff />);
   expect(list).toContain("أوامر الصرف");
@@ -232,6 +253,9 @@ it("shows a simplified Mawasim order form with prefilled details and empty benef
   expect(list).toContain("WO-12-01");
   expect(list).toContain("WO-DEMO-13-01");
   expect(list).toContain("إنشاء أمر صرف");
+  expect(list).toContain("bg-muted text-muted-foreground cursor-not-allowed");
+  expect(list).toContain("DO-2026-0333");
+  expect(list).toMatch(/<button(?=[^>]*aria-label="تحديد أمر الإغلاق WO-12-01")(?=[^>]*\sdisabled)[^>]*>/);
   expect(list).toContain("١٤٧٫٢٥ م²");
   expect(list).not.toContain("غسيل الفرش ·");
   expect(list).not.toContain("للمعاينة");

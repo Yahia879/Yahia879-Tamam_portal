@@ -4,6 +4,7 @@ import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
 import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementPage";
@@ -118,6 +119,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
   const [, navigate] = useLocation();
   const search = useSearch();
   const utils = trpc.useUtils();
+  const canViewDisbursements = usePermission("disbursement_orders.view");
   const singleDraft = mawasim?.kind === "single" ? mawasim.draft : undefined;
   const batch = mawasim?.kind === "batch" ? mawasim : undefined;
 
@@ -352,7 +354,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
       void utils.mawasim.staff.invalidate();
       void utils.mawasim.workOrder.invalidate();
       void utils.disbursements.invalidate();
-      navigate("/disbursement-orders", { replace: true });
+      navigate(canViewDisbursements ? "/disbursement-orders" : batch?.returnUrl ?? "/mawasim", { replace: true });
     },
     onError: error => toast.error(error.message),
   });

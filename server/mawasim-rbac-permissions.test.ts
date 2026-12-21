@@ -34,6 +34,7 @@ describe("Mawasim RBAC Permissions", () => {
       "mawasim.revoke_approval",
       "mawasim.schedule_execution",
       "mawasim.issue_closing_order",
+      "mawasim.create_disbursements",
       "mawasim.delete_requests",
     ]);
     expect(MAWASIM_PERMISSIONS.find(p => p.action === "view")?.nameAr).toBe("عرض كافة المواسم");
@@ -100,6 +101,8 @@ describe("Mawasim RBAC Permissions", () => {
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.revoke_approval"])).not.toContain("mawasim.revoke_approval");
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.schedule_execution"])).not.toContain("mawasim.schedule_execution");
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.issue_closing_order"])).not.toContain("mawasim.issue_closing_order");
+    expect(sectionPermissionSelection(["mawasim.create_disbursements"])).not.toContain("mawasim.create_disbursements");
+    expect(sectionPermissionSelection(["mawasim.view_assigned", "mawasim.create_disbursements"])).toContain("mawasim.create_disbursements");
     expect(sectionPermissionSelection(["mawasim.view", "mawasim.delete_requests"])).not.toContain("mawasim.delete_requests");
     expect(sectionPermissionSelection(["mawasim.view_assigned", "mawasim.view_requests", "mawasim.delete_requests"])).toEqual(
       expect.arrayContaining(["mawasim.view_assigned", "mawasim.view_requests", "mawasim.delete_requests"]),
