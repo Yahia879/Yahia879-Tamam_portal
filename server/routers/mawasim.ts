@@ -14,14 +14,14 @@ import {
   MAWASIM_NOTIFICATION_RELATED_TYPE,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
   MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
-  seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
+  seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema, seasonalWorkOrderClosureSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
   summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses,
   type SeasonalExtraServiceItem, type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
   type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
-import { directMawasimItems, mawasimBatchService, settlementDraftSchema } from "../../shared/mawasimPayments";
+import { calculateMawasimClosureAmountSar, defaultMawasimExtraUnitPriceSar, directMawasimItems, mawasimBatchService, settlementDraftSchema } from "../../shared/mawasimPayments";
 import { MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "../../shared/mawasimPermissions";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
@@ -1879,7 +1879,9 @@ export const mawasimRouter = router({
     closedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ إغلاق صالحاً.").optional(),
     men: prayerMeasurementsSchema.nullable().optional(),
     women: prayerMeasurementsSchema.nullable().optional(),
-    items: z.array(seasonalClosureItemSchema).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
+    items: z.array(seasonalClosureItemSchema.extend({
+      unitPriceSar: seasonalClosureItemSchema.shape.unitPriceSar.removeDefault().optional(),
+    })).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
     notes: z.string().trim().max(2000).default(""),
     attachmentUrl: z.string().trim().max(1000).nullable().optional(),
   })).mutation(async ({ input, ctx }) => {
@@ -1923,24 +1925,32 @@ export const mawasimRouter = router({
       const assignedSupplier = input.supplierId && !order.supplierId
         ? await readMawasimPaymentSupplier(tx, input.supplierId) : undefined;
       const supplierId = order.supplierId ?? assignedSupplier?.id;
-      const normalizedItems = input.items.map(item => {
-        const service = mawasimBatchService(item, request.extraServices);
-        const actualQuantity = service && !item.delivered ? 0 : item.actualQuantity;
+      const normalizedItems = input.items.map(inputItem => {
+        const extra = inputItem.kind === "extra" ? request.extraServices?.find(record => record.id === inputItem.extraServiceId) : undefined;
+        if (inputItem.kind === "extra" && !extra) invalid("أحد بنود الخدمة الإضافية غير موجود في الطلب.");
+        const item = extra ? { ...inputItem, label: extra.title, unit: extra.unit, approvedQuantity: extra.quantity } : inputItem;
+        const defaultUnitPriceSar = extra ? defaultMawasimExtraUnitPriceSar(extra) : item.defaultUnitPriceSar;
+        const pricedItem = { ...item, defaultUnitPriceSar, unitPriceSar: item.unitPriceSar ?? (extra ? defaultUnitPriceSar : 0) };
+        const service = mawasimBatchService(pricedItem, request.extraServices);
+        const recalculateAmount = Boolean(service || extra);
+        const actualQuantity = recalculateAmount && !item.delivered ? 0 : item.actualQuantity;
         if (service === "water" && !Number.isInteger(actualQuantity)) invalid("أدخل عدد الكراتين المسلّمة كعدد صحيح.");
         const excess = Number(Math.max(0, actualQuantity - item.approvedQuantity).toFixed(2));
-        const extra = service && item.kind === "extra" ? request.extraServices?.find(record => record.id === item.extraServiceId) : undefined;
         const unitPriceSar = service && item.kind === "standard" ? defaultUnitPriceSarForService(season.settings, service)
-          : extra?.quantity ? (extra.costHalalas ?? 0) / 100 / extra.quantity : item.unitPriceSar;
+          : pricedItem.unitPriceSar;
         return {
-          ...item,
-          ...(service ? {
-            actualQuantity, unitPriceSar, unit: seasonalServices[service].unit,
-            actualAmountSar: Number((actualQuantity * unitPriceSar).toFixed(2)),
-          } : {}),
+          ...pricedItem,
+          ...(service ? { unit: seasonalServices[service].unit } : {}),
+          actualQuantity, unitPriceSar,
+          actualAmountSar: recalculateAmount ? calculateMawasimClosureAmountSar(actualQuantity, unitPriceSar) : item.actualAmountSar,
           exceededApproved: excess > 0,
           excessQuantity: excess,
         };
       });
+      const totalAmountSar = Number(normalizedItems.reduce((sum, item) => sum + item.actualAmountSar, 0).toFixed(2));
+      if (!seasonalWorkOrderClosureSchema.shape.totalAmountSar.safeParse(totalAmountSar).success) {
+        invalid("إجمالي مبلغ الإغلاق يتجاوز الحد المسموح. راجع الكميات وأسعار الوحدات.");
+      }
       const deliveredWater = normalizedItems.reduce((quantity, item) =>
         quantity + (mawasimBatchService(item, request.extraServices) === "water" ? item.actualQuantity : 0), 0);
       if (deliveredWater > 0 && !supplierId && await hasMawasimWaterPurchases(tx, season.id)) {
@@ -1955,9 +1965,6 @@ export const mawasimRouter = router({
             .join(" | ")
         : null;
 
-      const totalAmountSar = Number(
-        normalizedItems.reduce((sum, item) => sum + Math.max(0, Number(item.actualAmountSar) || 0), 0).toFixed(2),
-      );
       const closedAt = input.closedAt ?? new Date().toISOString().slice(0, 10);
 
       const closurePayload = {

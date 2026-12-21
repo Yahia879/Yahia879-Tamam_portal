@@ -1139,6 +1139,50 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
+  it("prices extra services at closure and uses the calculated totals for disbursement", async () => {
+    state.grantedPermissions = ["mawasim.view", "mawasim.issue_closing_order", "mawasim.create_disbursements"];
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    const extraServices = [
+      { id: "extra_maintenance", title: "صيانة إضافية", category: "maintenance", unit: "مسجد", quantity: 6, costHalalas: 0 },
+      { id: "extra_carpet", title: "غسيل إضافي", category: "carpet", unit: "م²", quantity: 2, costHalalas: 80_000 },
+      { id: "extra_audio", title: "صوتيات إضافية", category: "audio", unit: "مسجد", quantity: 2, costHalalas: 4_500 },
+      { id: "extra_other", title: "خدمة إضافية", category: "other", unit: "عدد", quantity: 1, costHalalas: 0 },
+    ];
+    state.lockedRequestRow = { id: 116, seasonId: 10, status: "scheduled", mosqueName: "مسجد الخدمات", snapshot: {}, requested: {}, approved: {}, extraServices,
+      workOrders: [{ id: "extra-closure", orderNumber: "WO-116-01", status: "scheduled", services: [], extraServiceIds: extraServices.map(extra => extra.id) }],
+    };
+    const api = callerFor({ id: 1, role: "super_admin", requesterType: null });
+    const prices = [175.25, 120.25, undefined, 500];
+    const items = extraServices.map((extra, index) => ({
+      id: extra.id, kind: "extra" as const, extraServiceId: extra.id, label: extra.title, unit: extra.unit,
+      approvedQuantity: extra.quantity, actualQuantity: extra.quantity, delivered: extra.category !== "other",
+      unitPriceSar: prices[index], actualAmountSar: 1,
+    }));
+    const input = { seasonId: 10, requestId: 116, workOrderId: "extra-closure", items };
+    try {
+      await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: -1 }, ...items.slice(1)] }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: 100_000_000 }, ...items.slice(1)] }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("يتجاوز الحد المسموح") });
+      expect(state.updatedMosques).toHaveLength(0);
+
+      const result = await api.closeWorkOrder(input);
+      expect(result.workOrder.closure).toMatchObject({ totalAmountSar: 1337, items: [
+        { defaultUnitPriceSar: 0, unitPriceSar: 175.25, actualAmountSar: 1051.5 },
+        { defaultUnitPriceSar: 400, unitPriceSar: 120.25, actualAmountSar: 240.5 },
+        { defaultUnitPriceSar: 22.5, unitPriceSar: 22.5, actualAmountSar: 45 },
+        { unitPriceSar: 500, actualQuantity: 0, actualAmountSar: 0 },
+      ] });
+      state.paymentRequests = [{ ...state.lockedRequestRow, workOrders: result.workOrders }];
+      await expect(api.settlementCandidates({ seasonId: 10, services: ["maintenance", "carpet", "audio"] }))
+        .resolves.toMatchObject([{ workOrderId: input.workOrderId, selectable: true, amountHalalas: 133700 }]);
+    } finally {
+      state.grantedPermissions = null;
+      state.lockedRequestRow = null;
+      state.paymentRequests = null;
+    }
+  });
+
   it("keeps individual payment available only for the other lines on a legacy mixed work order", async () => {
     state.grantedPermissions = ["mawasim.view", "mawasim.create_disbursements"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];

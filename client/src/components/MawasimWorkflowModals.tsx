@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
 import { MawasimSupplierSelect } from "@/features/mawasim/components/MawasimSupplierSelect";
-import { directMawasimItems, mawasimBatchService, unsettledMawasimItems } from "@shared/mawasimPayments";
+import { calculateMawasimClosureAmountSar, defaultMawasimExtraUnitPriceSar, directMawasimItems, mawasimBatchService, unsettledMawasimItems } from "@shared/mawasimPayments";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -112,7 +112,7 @@ function buildDefaultClosureItems(
     const approvedScaled = request.approved?.[service] ?? request.requested[service] ?? 0;
     const approvedDisplay = Number((approvedScaled / meta.scale).toFixed(2));
     const defaultUnitPrice = defaultUnitPriceSarForService(season.settings, service);
-    const actualAmountSar = Number((approvedDisplay * defaultUnitPrice).toFixed(2));
+    const actualAmountSar = calculateMawasimClosureAmountSar(approvedDisplay, defaultUnitPrice);
     items.push({
       id: `std_${service}`,
       kind: "standard",
@@ -131,8 +131,7 @@ function buildDefaultClosureItems(
 
   for (const extra of request.extraServices ?? []) {
     if (!targetExtraIds.has(extra.id)) continue;
-    const totalSar = Number(((extra.costHalalas ?? 0) / 100).toFixed(2));
-    const unitPrice = extra.quantity > 0 ? Number((totalSar / extra.quantity).toFixed(2)) : totalSar;
+    const unitPrice = defaultMawasimExtraUnitPriceSar(extra);
     items.push({
       id: `ext_${extra.id}`,
       kind: "extra",
@@ -144,7 +143,7 @@ function buildDefaultClosureItems(
       delivered: true,
       defaultUnitPriceSar: unitPrice,
       unitPriceSar: unitPrice,
-      actualAmountSar: totalSar,
+      actualAmountSar: calculateMawasimClosureAmountSar(extra.quantity, unitPrice),
       notes: extra.notes ?? "",
     });
   }
@@ -916,7 +915,7 @@ function CloseWorkOrderModal({
         if (i !== idx) return it;
         const next = { ...it, ...patch };
         if (recalcTotal) {
-          next.actualAmountSar = Number((Math.max(0, next.actualQuantity) * Math.max(0, next.unitPriceSar)).toFixed(2));
+          next.actualAmountSar = next.kind === "extra" && !next.delivered ? 0 : calculateMawasimClosureAmountSar(next.actualQuantity, next.unitPriceSar);
         }
         return next;
       }),
@@ -998,7 +997,6 @@ function CloseWorkOrderModal({
             </div>
           )}
 
-          {/* Closure Items — Quantity Only (Editable) + Overrun Alert */}
           <div className="space-y-3">
             <h5 className="text-xs font-bold text-foreground">الكميات المنفّذة</h5>
             {items.map((item, idx) => {
@@ -1027,7 +1025,7 @@ function CloseWorkOrderModal({
                               actualQuantity: isDelivered ? item.actualQuantity : 0,
                               actualAmountSar: isDelivered ? item.actualAmountSar : 0,
                             },
-                            false,
+                            item.kind === "extra",
                           );
                         }}
                       />
@@ -1047,19 +1045,34 @@ function CloseWorkOrderModal({
                     </div>
                   </div>
 
-                  <MawasimField label={`الكمية المنفّذة / العدد (${item.unit})`}>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={item.actualQuantity}
-                      onChange={e => updateItem(idx, { actualQuantity: Math.max(0, Number(e.target.value) || 0) }, true)}
-                      className={cn(
-                        "h-9 rounded-lg bg-background tabular-nums sm:max-w-xs",
-                        isOverrun && "border-amber-400 focus-visible:ring-amber-400",
-                      )}
-                    />
-                  </MawasimField>
+                  <div className={cn("grid gap-3", item.kind === "extra" && "sm:grid-cols-2")}>
+                    <MawasimField label={`الكمية المنفّذة / العدد (${item.unit})`}>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.actualQuantity}
+                        onChange={e => updateItem(idx, { actualQuantity: Math.max(0, Number(e.target.value) || 0) }, true)}
+                        className={cn(
+                          "h-9 rounded-lg bg-background tabular-nums sm:max-w-xs",
+                          isOverrun && "border-amber-400 focus-visible:ring-amber-400",
+                        )}
+                      />
+                    </MawasimField>
+                    {item.kind === "extra" && (
+                      <MawasimField label="سعر الوحدة (ريال)">
+                        <Input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.01"
+                          value={item.unitPriceSar}
+                          onChange={e => updateItem(idx, { unitPriceSar: Math.max(0, Number(e.target.value) || 0) }, true)}
+                          className="h-9 rounded-lg bg-background tabular-nums"
+                        />
+                      </MawasimField>
+                    )}
+                  </div>
 
                   {isOverrun && (
                     <p className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">

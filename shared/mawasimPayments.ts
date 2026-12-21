@@ -16,6 +16,15 @@ export const settlementSelectionSchema = z.object({
 export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId.optional() });
 export const settlementQuantitiesSchema = z.partialRecord(settlementServiceSchema, z.number().int().nonnegative());
 
+export function defaultMawasimExtraUnitPriceSar(extra: Pick<SeasonalExtraServiceItem, "costHalalas" | "quantity">) {
+  const totalSar = (extra.costHalalas ?? 0) / 100;
+  return extra.quantity > 0 ? Number((totalSar / extra.quantity).toFixed(2)) : totalSar;
+}
+
+export function calculateMawasimClosureAmountSar(quantity: number, unitPriceSar: number) {
+  return Number((quantity * unitPriceSar).toFixed(2));
+}
+
 export function mawasimSettlementService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
   if (item.kind === "standard") return item.service;
   const service = extras?.find(extra => extra.id === item.extraServiceId)?.category;
