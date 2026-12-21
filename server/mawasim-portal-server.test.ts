@@ -1073,7 +1073,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("قيد الإجراء") });
 
       state.paymentOrders[0].status = "executed";
-      await expect(candidateStatuses()).resolves.toMatchObject([candidateStatus(false, false, "executed"), candidateStatus(false, false, "executed")]);
+      await expect(candidateStatuses()).resolves.toEqual([]);
       await expect(adminApi.settlementCandidates(audioFilter)).resolves.toMatchObject([candidateStatus(true, false, "executed")]);
       await expect(adminApi.createSettlement(orderInput)).rejects.toMatchObject({ code: "BAD_REQUEST" });
 

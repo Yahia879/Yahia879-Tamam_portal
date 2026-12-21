@@ -147,6 +147,7 @@ export async function listMawasimSettlementCandidates(db: Db, input: BatchFilter
     const payable = settlementItems(unsettledMawasimItems(availableClosure, request.extraServices), request.extraServices, services);
     const selectable = !pending && summarizeItems(payable.map(({ item }) => item)).amountHalalas > 0;
     if (!selectable && !linkedPayments.length) return [];
+    if (!selectable && !pending && linkedPayments.some(payment => payment.status === "executed")) return [];
     const items = selectable ? payable : settlementItems(order.closure.items, request.extraServices, services);
     const totals = summarizeItems(items.map(({ item }) => item));
     if (totals.amountHalalas <= 0) return [];
