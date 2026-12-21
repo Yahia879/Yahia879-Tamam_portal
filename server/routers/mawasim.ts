@@ -579,6 +579,7 @@ async function attachPreviousSnapshots<T extends { id: number }>(db: Db, rows: T
     snapshot: mawasimRequests.snapshot,
   }).from(mawasimRequests).where(and(
     inArray(mawasimRequests.mosqueId, rows.map(mosque => mosque.id)),
+    eq(mawasimRequests.paymentPreview, false),
     inArray(mawasimRequests.status, ["submitted", "approved", "scheduled", "completed"]),
   )).orderBy(desc(mawasimRequests.createdAt), desc(mawasimRequests.id));
   return rows.map(mosque => {
@@ -703,7 +704,7 @@ export const mawasimRouter = router({
       hijriYear: mawasimSeasons.hijriYear,
     }).from(mawasimRequests)
       .innerJoin(mawasimSeasons, eq(mawasimSeasons.id, mawasimRequests.seasonId))
-      .where(or(...requestConditions))
+      .where(and(eq(mawasimRequests.paymentPreview, false), or(...requestConditions)))
       .orderBy(desc(mawasimRequests.id));
     const [latestException = null] = await db.select()
       .from(mawasimExceptions)
@@ -1145,7 +1146,7 @@ export const mawasimRouter = router({
             createdAt: mawasimRequests.createdAt,
             mosqueName: mawasimRequests.mosqueName,
           }).from(mawasimRequests)
-            .where(or(...activeConditions))
+            .where(and(eq(mawasimRequests.paymentPreview, false), or(...activeConditions)))
             .orderBy(desc(mawasimRequests.id));
           const latestActive = existingUserRequests.find(req => isActiveSeasonalRequestStatus(req.status)) ?? null;
           if (latestActive) {
@@ -2362,7 +2363,7 @@ export const mawasimRouter = router({
           mosqueName: mawasimRequests.mosqueName,
         })
         .from(mawasimRequests)
-        .where(or(...conditions))
+        .where(and(eq(mawasimRequests.paymentPreview, false), or(...conditions)))
         .orderBy(desc(mawasimRequests.id));
       const latestActive = userSeasonalRequests.find(req => isActiveSeasonalRequestStatus(req.status)) ?? null;
       if (!latestActive) {

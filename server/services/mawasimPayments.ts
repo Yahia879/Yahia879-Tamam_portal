@@ -81,6 +81,7 @@ const paymentRequestFields = {
 function requestsWithOrders(db: Db | Tx, seasonId: number) {
   return db.select(paymentRequestFields).from(mawasimRequests).where(and(
     eq(mawasimRequests.seasonId, seasonId), isNotNull(mawasimRequests.workOrders),
+    process.env.NODE_ENV === "production" ? eq(mawasimRequests.paymentPreview, false) : undefined,
   )).orderBy(asc(mawasimRequests.id));
 }
 
