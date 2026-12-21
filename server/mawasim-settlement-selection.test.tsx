@@ -21,10 +21,10 @@ vi.mock("@/lib/trpc", () => ({ trpc: { mawasim: { settlementCandidates: { useQue
   isSuccess: true,
   isFetching: false,
   data: [
-    { requestId: 10, workOrderId: "live", orderNumber: "WO-10", selectable: true, paymentPreview: false },
-    { requestId: 11, workOrderId: "demo", orderNumber: "WO-DEMO-11", selectable: true, paymentPreview: true },
-    { requestId: 12, workOrderId: "pending", orderNumber: "WO-12", selectable: false, paymentPreview: false, pending: true },
-  ].map(row => ({ ...row, quantities: { carpet: 500 }, amountHalalas: 25000, linkedPayments: [] })),
+    { requestId: 10, workOrderId: "live", orderNumber: "WO-10", selectable: true, paymentPreview: false, amountHalalas: 25025 },
+    { requestId: 11, workOrderId: "demo", orderNumber: "WO-DEMO-11", selectable: true, paymentPreview: true, amountHalalas: 48050 },
+    { requestId: 12, workOrderId: "pending", orderNumber: "WO-12", selectable: false, paymentPreview: false, pending: true, amountHalalas: 25000 },
+  ].map(row => ({ ...row, quantities: { carpet: 500 }, linkedPayments: [] })),
 }) } } } }));
 
 type Element = React.ReactElement<{
@@ -68,9 +68,9 @@ beforeEach(() => {
 });
 
 it.each([
-  { first: "WO-10", second: "WO-DEMO-11", firstEntry: { requestId: 10, workOrderId: "live" }, nextEntry: { requestId: 11, workOrderId: "demo" } },
-  { first: "WO-DEMO-11", second: "WO-10", firstEntry: { requestId: 11, workOrderId: "demo" }, nextEntry: { requestId: 10, workOrderId: "live" } },
-])("uses one creation button for the type selected first ($first)", ({ first, second, firstEntry, nextEntry }) => {
+  { first: "WO-10", second: "WO-DEMO-11", firstEntry: { requestId: 10, workOrderId: "live" }, nextEntry: { requestId: 11, workOrderId: "demo" }, currentTotal: "٢٥٠٫٢٥", nextTotal: "٤٨٠٫٥" },
+  { first: "WO-DEMO-11", second: "WO-10", firstEntry: { requestId: 11, workOrderId: "demo" }, nextEntry: { requestId: 10, workOrderId: "live" }, currentTotal: "٤٨٠٫٥", nextTotal: "٢٥٠٫٢٥" },
+])("uses one creation button and shows the full selection and each batch total ($first)", ({ first, second, firstEntry, nextEntry, currentTotal, nextTotal }) => {
   button("غسيل الفرش").props.onClick();
   checkbox(first).props.onCheckedChange(true);
   expect(checkbox(second).props.disabled).toBe(false);
@@ -78,6 +78,10 @@ it.each([
   expect(checkbox("WO-10").props.checked).toBe(true);
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   expect(checkbox("WO-12").props.disabled).toBe(true);
+  expect(render().some(element => text(element) === "المحدد ٢ · إجمالي المحدد ٧٣٠٫٧٥ ريال")).toBe(true);
+  const summary = render().find(element => element.props.role === "status");
+  expect(text(summary)).toContain(`الدفعة الحالية ١ أمر بقيمة ${currentTotal} ريال`);
+  expect(text(summary)).toContain(`الدفعة التالية ١ أمر بقيمة ${nextTotal} ريال`);
 
   const creationActions = render().filter(element => element.props.onClick && text(element).trim().startsWith("إنشاء أمر صرف"));
   expect(creationActions.map(element => text(element).trim())).toEqual(["إنشاء أمر صرف"]);

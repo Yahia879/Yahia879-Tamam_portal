@@ -39,6 +39,8 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const draftRows = chosen.filter(row => Boolean(row.paymentPreview) === firstIsPreview);
   const remainingRows = chosen.filter(row => Boolean(row.paymentPreview) !== firstIsPreview);
   const draftAmount = draftRows.reduce((sum, row) => sum + row.amountHalalas, 0);
+  const remainingAmount = remainingRows.reduce((sum, row) => sum + row.amountHalalas, 0);
+  const selectedAmount = draftAmount + remainingAmount;
   const selectionLimit = Math.min(available.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
   const selectedAll = chosen.length > 0 && chosen.length === selectionLimit;
 
@@ -123,9 +125,9 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-700/15 bg-teal-700/5 p-3">
               <div className="space-y-1">
-                <p className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · {remainingRows.length ? "إجمالي الدفعة الحالية" : "الإجمالي"} {formatNumber(draftAmount / 100)} ريال</p>
+                <p className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · إجمالي المحدد {formatNumber(selectedAmount / 100)} ريال</p>
                 {remainingRows.length > 0 && (
-                  <p role="status" className="text-xs text-muted-foreground">تشمل الدفعة الحالية {formatNumber(draftRows.length)} من التقارير المحددة، والباقي يبقى محدداً للدفعة التالية.</p>
+                  <p role="status" className="text-xs text-muted-foreground">الدفعة الحالية {formatNumber(draftRows.length)} أمر بقيمة {formatNumber(draftAmount / 100)} ريال · الدفعة التالية {formatNumber(remainingRows.length)} أمر بقيمة {formatNumber(remainingAmount / 100)} ريال</p>
                 )}
               </div>
               <Button type="button" disabled={!draftRows.length || query.isFetching} onClick={openDraft}>
