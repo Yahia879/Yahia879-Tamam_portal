@@ -18,7 +18,7 @@ import { sendSms } from "../services/sms";
 import { recordHandledException } from "../_core/runtime-log";
 import { MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_NOTIFICATION_RELATED_TYPE, MAWASIM_RESCHEDULE_TRIGGER, mawasimNotificationFallback } from "../../shared/mawasim";
 import { beneficiaryAudienceSchema, directNotificationAccess } from "../../shared/notificationRecipients";
-import { beneficiaryAudienceCondition, listRecipientProjects } from "../services/notificationRecipients";
+import { beneficiaryAudienceCondition, listRecipientMawasimSeasons, listRecipientProjects, listRecipientRequestSummaries } from "../services/notificationRecipients";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -2449,7 +2449,7 @@ export const notificationsRouter = router({
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database not available" });
     }
 
-    return db
+    const recipients = await db
       .select({
         id: users.id,
         name: users.name,
@@ -2469,6 +2469,18 @@ export const notificationsRouter = router({
         )
       )
       .orderBy(desc(users.createdAt));
+    const summaries = recipients.length ? await listRecipientRequestSummaries(db, input, ctx.user, userPerms) : undefined;
+    return recipients.map(recipient => ({ ...recipient, requests: summaries?.get(recipient.id) ?? [] }));
+  }),
+
+  getBeneficiaryRecipientSeasons: protectedProcedure.query(async ({ ctx }) => {
+    const permissions = await calculateUserPermissions(ctx.user.id);
+    if (!directNotificationAccess(permissions).canSendBeneficiary) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية استعراض المستفيدين للإرسال المباشر" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر الاتصال بقاعدة البيانات" });
+    return listRecipientMawasimSeasons(db, ctx.user, permissions);
   }),
 
   getBeneficiaryRecipientProjects: protectedProcedure.query(async ({ ctx }) => {

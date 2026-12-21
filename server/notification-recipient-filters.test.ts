@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   permissions: [] as string[],
   queries: [] as { sql: string; params: unknown[] }[],
   targets: [] as unknown[][],
+  requests: [] as unknown[][],
 }));
 
 vi.mock("./permissions", () => ({ calculateUserPermissions: async () => state.permissions }));
@@ -16,7 +17,8 @@ vi.mock("./db", async () => {
   const db = drizzle({
     query: async ({ sql }: { sql: string }, params: unknown[]) => {
       state.queries.push({ sql, params });
-      return [sql.includes("from `users`") ? state.targets : [], []];
+      return [sql.includes("from `users`") ? state.targets
+        : sql.includes("from `mawasim_requests`") || sql.includes("from `mosque_requests`") ? state.requests : [], []];
     },
   } as unknown as Parameters<typeof drizzle>[0]);
   return { getDb: async () => db };
@@ -39,6 +41,7 @@ beforeEach(() => {
   state.permissions = [beneficiaryPermission];
   state.queries = [];
   state.targets = [];
+  state.requests = [];
 });
 
 describe("direct notification beneficiary filters", () => {
@@ -47,7 +50,7 @@ describe("direct notification beneficiary filters", () => {
     expect(lastQuery().sql).not.toContain("mawasim_requests");
     expect(lastQuery().params).toEqual(["service_requester"]);
 
-    await caller().getBeneficiaryRecipients({ type: "mawasim" });
+    await caller().getBeneficiaryRecipients({ type: "mawasim", seasonId: 123 });
     const { sql: mawasimSql } = lastQuery();
     expect(mawasimSql).toContain("exists (select `mawasim_requests`.`id`");
     expect(mawasimSql).toContain("`mawasim_requests`.`applicantId` = `users`.`id`");
@@ -55,6 +58,8 @@ describe("direct notification beneficiary filters", () => {
     expect(mawasimSql).toContain("`mawasim_requests`.`submittedBy` = `users`.`id`");
     expect(mawasimSql).toContain("`mosques`.`registeredBy` = `users`.`id`");
     expect(mawasimSql).toContain("`users`.`deletedAt` is null");
+    expect(mawasimSql).toContain("`mawasim_seasons`.`id` = ?");
+    expect(lastQuery().params).toEqual(["service_requester", 123]);
 
     await caller().getBeneficiaryRecipients({ type: "tamam_only" });
     expect(lastQuery().sql).toContain("not exists (select `mawasim_requests`.`id`");
@@ -64,15 +69,17 @@ describe("direct notification beneficiary filters", () => {
     await caller().getBeneficiaryRecipients({ type: "program", programId: "custom_123" });
     const { sql, params } = lastQuery();
     expect(sql).toContain("`mosque_requests`.`userId` = `users`.`id`");
-    expect(sql).toContain("`mosque_requests`.`programType` = ?");
-    expect(params).toEqual(["service_requester", "custom_123"]);
+    expect(sql).toContain("`programs`.`id` = ?");
+    expect(sql).toContain("`programs`.`isActive` = ?");
+    expect(params).toEqual(["service_requester", "custom_123", true]);
     await expect(caller().getBeneficiaryRecipients({ type: "program", programId: " " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(caller().getBeneficiaryRecipients({ type: "project", projectId: -1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("enforces beneficiary and project permissions and limits project managers to their projects", async () => {
     state.permissions = [staffPermission, "projects.view"];
-    await expect(caller().getBeneficiaryRecipients({ type: "mawasim" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller().getBeneficiaryRecipients({ type: "mawasim", seasonId: 123 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller().getBeneficiaryRecipientSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller().getBeneficiaryRecipientProjects()).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     state.permissions = [beneficiaryPermission];
@@ -91,17 +98,39 @@ describe("direct notification beneficiary filters", () => {
     expect(lastQuery().params).toEqual(["service_requester", 19, 23]);
   });
 
+  it("returns the selected season's requests and mosques and limits assigned-season staff", async () => {
+    state.permissions.push("mawasim.view_assigned");
+    await caller().getBeneficiaryRecipientSeasons();
+    expect(lastQuery().sql).toContain("`mawasim_seasons`.`managerId` = ?");
+    expect(lastQuery().params).toEqual([19]);
+    state.targets = [[7, "Beneficiary", "beneficiary@example.test", null, null, "imam", "active", "2026-01-01 12:00:00"]];
+    state.requests = [[7, 89, "مسجد النور", "رمضان 1448"], [7, 88, "جامع السلام", "رمضان 1448"]];
+    await expect(caller().getBeneficiaryRecipients({ type: "mawasim", seasonId: 123 })).resolves.toMatchObject([{
+      id: 7, requests: [{ number: "#89", name: "رمضان 1448", mosqueName: "مسجد النور" }, { number: "#88", mosqueName: "جامع السلام" }],
+    }]);
+    expect(lastQuery().params).toEqual([123, 19, "service_requester"]);
+  });
+
+  it("returns request names and mosques for the chosen active program", async () => {
+    state.targets = [[7, "Beneficiary", "beneficiary@example.test", null, null, "imam", "active", "2026-01-01 12:00:00"]];
+    state.requests = [[7, 122, "REQ-122", "صيانة دورات المياه", "عناية", "مسجد النور"]];
+    await expect(caller().getBeneficiaryRecipients({ type: "program", programId: "enaya" })).resolves.toMatchObject([{
+      id: 7, requests: [{ name: "صيانة دورات المياه", number: "REQ-122", mosqueName: "مسجد النور" }],
+    }]);
+    expect(lastQuery().params).toEqual(["enaya", true, "service_requester"]);
+  });
+
   it("rejects the whole send when any selected ID falls outside the submitted audience", async () => {
     state.targets = [[7, "Beneficiary", "beneficiary@example.test", null, "service_requester"]];
     await expect(caller().sendCustomNotification({
       recipientIds: [7, 8],
-      beneficiaryAudience: { type: "mawasim" },
+      beneficiaryAudience: { type: "mawasim", seasonId: 123 },
       message: "Test message",
       channels: { in_app: true },
     })).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     expect(lastQuery().sql).toContain("exists (select `mawasim_requests`.`id`");
-    expect(lastQuery().params).toEqual([7, 8, "service_requester"]);
+    expect(lastQuery().params).toEqual([7, 8, "service_requester", 123]);
     expect(state.queries.every(query => !query.sql.startsWith("insert"))).toBe(true);
   });
 

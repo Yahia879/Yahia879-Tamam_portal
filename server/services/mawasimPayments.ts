@@ -3,19 +3,20 @@ import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm
 import { z } from "zod";
 import { mawasimRequests, mawasimWaterPurchases } from "../../drizzle/mawasim";
 import { disbursementOrders, disbursementRequests, suppliers, users } from "../../drizzle/schema";
-import { MAX_MAWASIM_SETTLEMENT_REPORTS, mawasimBatchService, mawasimBatchServiceSchema, unsettledMawasimItems } from "../../shared/mawasimPayments";
-import { seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalWorkOrder } from "../../shared/mawasim";
+import { mawasimBatchServiceSchema, mawasimSettlementService, settlementDraftSchema, settlementEntriesSchema, settlementQuantitiesSchema, settlementServicesSchema, unsettledMawasimItems } from "../../shared/mawasimPayments";
+import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalService, type SeasonalWorkOrder } from "../../shared/mawasim";
 import type { getDb } from "../db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const id = z.number().int().positive();
-export const mawasimBatchFilterSchema = z.object({ seasonId: id, supplierId: id, service: mawasimBatchServiceSchema });
-export const mawasimBatchInputSchema = mawasimBatchFilterSchema.extend({
-  entries: z.array(z.object({ requestId: id, workOrderId: z.string().min(1).max(64) })).min(1).max(MAX_MAWASIM_SETTLEMENT_REPORTS),
+const legacyBatchFilter = z.object({ seasonId: id, supplierId: id, service: mawasimBatchServiceSchema });
+export const mawasimBatchFilterSchema = z.union([legacyBatchFilter, z.object({ seasonId: id, supplierId: id.optional(), services: settlementServicesSchema })]);
+export const mawasimBatchInputSchema = z.union([legacyBatchFilter.extend({
+  entries: settlementEntriesSchema,
   expectedTotalHalalas: z.number().int().positive(),
   expectedQuantityHundredths: z.number().int().positive(),
-});
+}), settlementDraftSchema.extend({ expectedTotalHalalas: z.number().int().positive(), expectedQuantities: settlementQuantitiesSchema })]);
 export const mawasimWaterPurchaseSchema = z.object({
   seasonId: id,
   supplierId: id,
@@ -25,6 +26,7 @@ export const mawasimWaterPurchaseSchema = z.object({
 });
 type BatchFilter = z.infer<typeof mawasimBatchFilterSchema>;
 type BatchInput = z.infer<typeof mawasimBatchInputSchema>;
+type SettlementDraft = z.infer<typeof settlementDraftSchema>;
 type Supplier = { id: number; name: string; bankName: string | null; iban: string | null; bankAccountName: string | null };
 type PaymentItem = { id: string; itemName: string; description: string; quantity: number; unit: string; unitPrice: number; totalPrice: number };
 
@@ -61,11 +63,15 @@ function isPayeeMatch(order: SeasonalWorkOrder, supplier: Supplier) {
   return !order.contractorName?.trim() || order.contractorName.trim() === supplier.name.trim();
 }
 
-function payableItems(order: SeasonalWorkOrder, extras: SeasonalExtraServiceItem[] | null, service: BatchFilter["service"], supplier: Supplier) {
-  if (order.status !== "completed" || !order.closure || !isPayeeMatch(order, supplier)) return [];
-  return unsettledMawasimItems(order.closure, extras).filter(item =>
-    mawasimBatchService(item, extras) === service && item.delivered !== false && item.actualQuantity > 0 && item.actualAmountSar >= 0,
-  );
+type PayableItem = { item: SeasonalClosureItem; service: SeasonalService };
+
+function payableItems(order: SeasonalWorkOrder, extras: SeasonalExtraServiceItem[] | null, services: SeasonalService[], supplier?: Supplier): PayableItem[] {
+  if (order.status !== "completed" || !order.closure || (supplier && !isPayeeMatch(order, supplier))) return [];
+  return unsettledMawasimItems(order.closure, extras).flatMap(item => {
+    const service = mawasimSettlementService(item, extras);
+    return service && services.includes(service) && item.delivered !== false && item.actualQuantity > 0 && item.actualAmountSar >= 0
+      ? [{ item, service }] : [];
+  });
 }
 
 function summarizeItems(items: SeasonalClosureItem[]) {
@@ -76,84 +82,110 @@ function summarizeItems(items: SeasonalClosureItem[]) {
 }
 
 export async function listMawasimSettlementCandidates(db: Db, input: BatchFilter) {
-  const supplier = await readMawasimPaymentSupplier(db, input.supplierId);
+  const supplier = input.supplierId ? await readMawasimPaymentSupplier(db, input.supplierId) : undefined;
+  const services = "service" in input ? [input.service] : input.services;
   const rows = await requestsWithOrders(db, input.seasonId);
   return rows.flatMap(request => (request.workOrders ?? []).flatMap(order => {
-    const totals = summarizeItems(payableItems(order, request.extraServices, input.service, supplier));
+    const items = payableItems(order, request.extraServices, services, supplier);
+    const totals = summarizeItems(items.map(({ item }) => item));
     if (totals.amountHalalas <= 0) return [];
     return [{
       ...totals, requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber,
       mosqueName: request.mosqueName, closedAt: order.closure!.closedAt, unassigned: order.supplierId == null,
+      supplierId: order.supplierId ?? null, contractorName: order.contractorName ?? null,
+      quantities: quantitiesByService(items),
     }];
   }));
 }
 
-function groupedPaymentItems(items: SeasonalClosureItem[], service: BatchFilter["service"]): PaymentItem[] {
-  const lines = new Map<number, { quantities: number; amounts: number; reports: number }>();
-  for (const item of items) {
+function quantitiesByService(items: PayableItem[]) {
+  const totals: Partial<Record<SeasonalService, number>> = {};
+  for (const { item, service } of items) totals[service] = (totals[service] ?? 0) + Math.round(item.actualQuantity * 100);
+  return totals;
+}
+
+function groupedPaymentItems(items: PayableItem[]): PaymentItem[] {
+  const lines = new Map<string, { service: SeasonalService; rate: number; quantities: number; amounts: number; reports: number }>();
+  for (const { item, service } of items) {
     const rate = item.unitPriceSar;
-    const line = lines.get(rate) ?? { quantities: 0, amounts: 0, reports: 0 };
+    const key = `${service}:${rate}`;
+    const line = lines.get(key) ?? { service, rate, quantities: 0, amounts: 0, reports: 0 };
     line.quantities += Math.round(item.actualQuantity * 100);
     line.amounts += Math.round(item.actualAmountSar * 100);
     line.reports += 1;
-    lines.set(rate, line);
+    lines.set(key, line);
   }
-  return Array.from(lines, ([rate, line], index) => ({
-    id: `${service}-${index + 1}`, itemName: seasonalServices[service].label, unit: seasonalServices[service].unit,
+  return Array.from(lines.values(), (line, index) => ({
+    id: `${line.service}-${index + 1}`, itemName: seasonalServices[line.service].label, unit: seasonalServices[line.service].unit,
     description: `الكميات الفعلية من ${line.reports} بند إغلاق`, quantity: line.quantities / 100,
-    unitPrice: rate, totalPrice: line.amounts / 100,
+    unitPrice: line.rate, totalPrice: line.amounts / 100,
   }));
 }
 
-export async function prepareMawasimSettlement(tx: Tx, input: BatchInput) {
-  const supplier = await readMawasimPaymentSupplier(tx, input.supplierId);
+export function toSettlementDraft(input: BatchInput): SettlementDraft {
+  return { seasonId: input.seasonId, supplierId: input.supplierId, entries: input.entries,
+    services: "service" in input ? [input.service] : input.services };
+}
+
+export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDraft, lock = false) {
+  const supplier = await readMawasimPaymentSupplier(db, input.supplierId);
   const bank = supplier.bankName?.trim();
   const iban = supplier.iban?.replace(/\s/g, "").toUpperCase();
   if (!bank || !iban || !/^SA\d{22}$/.test(iban)) invalid("حدّث اسم البنك ورقم الآيبان السعودي في سجل المورد أو المقاول قبل إصدار الدفعة.");
   const requestIds = Array.from(new Set(input.entries.map(entry => entry.requestId)));
-  const requests = await tx.select(paymentRequestFields).from(mawasimRequests).where(and(
+  const query = db.select(paymentRequestFields).from(mawasimRequests).where(and(
     eq(mawasimRequests.seasonId, input.seasonId), inArray(mawasimRequests.id, requestIds),
-  )).orderBy(asc(mawasimRequests.id)).for("update");
+  )).orderBy(asc(mawasimRequests.id));
+  const requests = await (lock ? query.for("update") : query);
   const requestsById = new Map(requests.map(request => [request.id, request]));
-  const selected = new Map<number, Set<string>>();
-  const items: SeasonalClosureItem[] = [];
+  const selected = new Map<number, Map<string, SeasonalService[]>>();
+  const items: PayableItem[] = [];
+  const reports: { requestId: number; workOrderId: string; orderNumber: string; mosqueName: string; closedAt: string }[] = [];
   for (const entry of input.entries) {
-    const ids = selected.get(entry.requestId) ?? new Set<string>();
+    const ids = selected.get(entry.requestId) ?? new Map<string, SeasonalService[]>();
     if (ids.has(entry.workOrderId)) invalid("لا يمكن إدراج تقرير الإغلاق نفسه مرتين في الدفعة.");
-    ids.add(entry.workOrderId);
-    selected.set(entry.requestId, ids);
     const request = requestsById.get(entry.requestId);
     const order = request?.workOrders?.find(order => order.id === entry.workOrderId);
-    if (!request || !order) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
-    const payable = payableItems(order, request.extraServices, input.service, supplier);
-    if (summarizeItems(payable).amountHalalas <= 0) invalid("أحد التقارير غير مستحق لهذه الدفعة أو سبق تسويته. حدّث القائمة.");
+    if (!request || !order?.closure) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
+    const payable = payableItems(order, request.extraServices, input.services, supplier);
+    if (summarizeItems(payable.map(({ item }) => item)).amountHalalas <= 0) invalid("أحد التقارير غير مستحق لهذه الدفعة أو سبق تسويته. حدّث القائمة.");
+    ids.set(entry.workOrderId, Array.from(new Set(payable.map(({ service }) => service))));
+    selected.set(entry.requestId, ids);
+    reports.push({ requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber, mosqueName: request.mosqueName, closedAt: order.closure.closedAt });
     items.push(...payable);
   }
-  const totals = summarizeItems(items);
-  if (totals.amountHalalas !== input.expectedTotalHalalas || totals.quantityHundredths !== input.expectedQuantityHundredths) {
+  return { supplier, bank, iban, totals: summarizeItems(items.map(({ item }) => item)), quantities: quantitiesByService(items),
+    requests, selected, reports, items: groupedPaymentItems(items) };
+}
+
+export function assertMawasimSettlementTotals(input: BatchInput, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>) {
+  const quantitiesChanged = "service" in input ? prepared.quantities[input.service] !== input.expectedQuantityHundredths
+    : seasonalServiceIds.some(service => prepared.quantities[service] !== input.expectedQuantities[service]);
+  if (prepared.totals.amountHalalas !== input.expectedTotalHalalas || quantitiesChanged) {
     invalid("تغيّر إجمالي الكمية أو مبلغ الدفعة. راجع القيم المحدثة قبل إصدار أمر الصرف.");
   }
-  return { supplier, bank, iban, totals, requests, selected, items: groupedPaymentItems(items, input.service) };
 }
 
 export async function markMawasimSettlement(
-  tx: Tx, input: BatchInput, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>,
+  tx: Tx, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>,
   payment: { id: number; orderNumber: string; disbursementRequestId: number },
 ) {
   for (const request of prepared.requests) {
     const selected = prepared.selected.get(request.id);
     const workOrders = request.workOrders?.map(order => {
-      if (!selected?.has(order.id) || !order.closure) return order;
+      const services = selected?.get(order.id);
+      if (!services || !order.closure) return order;
+      const batchSettlements = { ...order.closure.batchSettlements };
+      for (const service of services) {
+        batchSettlements[service] = { orderId: payment.id, orderNumber: payment.orderNumber, requestId: payment.disbursementRequestId };
+      }
       return {
         ...order,
         supplierId: prepared.supplier.id,
         contractorName: prepared.supplier.name.slice(0, 200),
         closure: {
           ...order.closure,
-          batchSettlements: {
-            ...order.closure.batchSettlements,
-            [input.service]: { orderId: payment.id, orderNumber: payment.orderNumber, requestId: payment.disbursementRequestId },
-          },
+          batchSettlements,
         },
       };
     });

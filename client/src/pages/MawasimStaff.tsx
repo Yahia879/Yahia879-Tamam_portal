@@ -24,6 +24,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { exportStyledExcel, type ExcelColumnDef } from "@/lib/excelExportHelper";
@@ -304,6 +305,8 @@ export default function MawasimStaff() {
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
   const hasCreateDisbursementPerm = usePermission("disbursement_orders.create_direct");
   const hasViewDisbursementPerm = usePermission("disbursement_orders.view");
+  const canOpenDisbursements = hasCreateDisbursementPerm && hasViewDisbursementPerm;
+  const activeSeasonTab = canOpenDisbursements && new URLSearchParams(search).get("tab") === "disbursements" ? "disbursements" : "overview";
   const canView =
     hasViewPerm ||
     hasViewAssignedPerm ||
@@ -627,7 +630,7 @@ export default function MawasimStaff() {
                       <Select
                         value={String(season.id)}
                         onValueChange={val => {
-                          navigate(`/mawasim?seasonId=${val}`);
+                          navigate(`/mawasim?seasonId=${val}${activeSeasonTab === "disbursements" ? "&tab=disbursements" : ""}`);
                           setStatusFilter("all");
                         }}
                       >
@@ -695,6 +698,18 @@ export default function MawasimStaff() {
               </CardContent>
             </Card>
 
+            <Tabs dir="rtl" value={activeSeasonTab} onValueChange={tab => navigate(`/mawasim?seasonId=${season.id}${tab === "disbursements" ? "&tab=disbursements" : ""}`)} className="gap-4">
+              {canOpenDisbursements && (
+                <TabsList className="w-full sm:w-fit">
+                  <TabsTrigger value="overview">طلبات الموسم</TabsTrigger>
+                  <TabsTrigger value="disbursements">أوامر الصرف</TabsTrigger>
+                </TabsList>
+              )}
+              {canOpenDisbursements && <TabsContent value="disbursements">
+                {dashboard.isPlaceholderData && seasonId !== season.id ? <p role="status" className="text-sm text-muted-foreground">جاري تحميل الموسم…</p>
+                  : <MawasimSettlementCard key={season.id} seasonId={season.id} canManageStock={canManage} />}
+              </TabsContent>}
+              <TabsContent value="overview" className="space-y-6">
             {/* KPI Overview */}
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
               <StatCard
@@ -970,10 +985,6 @@ export default function MawasimStaff() {
                   </div>
                 </CardContent>
               </Card>
-            )}
-
-            {hasCreateDisbursementPerm && hasViewDisbursementPerm && (
-              <MawasimSettlementCard key={season.id} seasonId={season.id} canManageStock={canManage} />
             )}
 
             {/* Season Requests List */}
@@ -1309,6 +1320,8 @@ export default function MawasimStaff() {
               )}
               </section>
             )}
+              </TabsContent>
+            </Tabs>
           </>
         )}
       </div>

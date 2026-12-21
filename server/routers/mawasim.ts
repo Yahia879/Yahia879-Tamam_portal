@@ -21,16 +21,16 @@ import {
   type SeasonalExtraServiceItem, type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
   type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
-import { directMawasimItems, mawasimBatchService } from "../../shared/mawasimPayments";
+import { directMawasimItems, mawasimBatchService, settlementDraftSchema } from "../../shared/mawasimPayments";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { checkPermission } from "../permissions";
 import { createNotification, notifyDisbursementOrderCreation, sendEmailNotification } from "./notifications";
 import type { TrpcContext } from "../_core/context";
 import {
-  allocateMawasimWater, hasMawasimWaterPurchases, insertMawasimPayment, listMawasimPaymentSuppliers, listMawasimSettlementCandidates, listMawasimWaterPurchases,
+  allocateMawasimWater, assertMawasimSettlementTotals, hasMawasimWaterPurchases, insertMawasimPayment, listMawasimPaymentSuppliers, listMawasimSettlementCandidates, listMawasimWaterPurchases,
   markMawasimSettlement, mawasimBatchFilterSchema, mawasimBatchInputSchema, mawasimWaterPurchaseSchema, prepareMawasimSettlement,
-  readMawasimPaymentSupplier, readMawasimWaterBalance, recordMawasimWaterPurchase,
+  readMawasimPaymentSupplier, readMawasimWaterBalance, recordMawasimWaterPurchase, toSettlementDraft,
 } from "../services/mawasimPayments";
 
 const id = z.number().int().positive();
@@ -305,6 +305,17 @@ async function paymentSeason(db: Db, seasonId: number, user: NonNullable<TrpcCon
   if (!season) notFound();
   await assertSeasonAccess(user, season);
   return season;
+}
+
+function settlementDetails(seasonTitle: string, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>) {
+  const services = seasonalServiceIds.filter(service => prepared.quantities[service] !== undefined);
+  const labels = services.map(service => seasonalServices[service].label).join("، ");
+  const quantities = services.map(service => `${seasonalServices[service].label} (${prepared.quantities[service]! / 100} ${seasonalServices[service].unit})`).join("، ");
+  return {
+    title: `دفعة مواسم مجمّعة - ${prepared.supplier.name} - ${labels}`.slice(0, 255),
+    description: `${seasonTitle} - ${quantities} من ${prepared.reports.length} تقارير إغلاق.`,
+    services,
+  };
 }
 
 const excludedEmployeeRoles = ["service_requester", "imam", "muezzin"] as const;
@@ -2058,6 +2069,17 @@ export const mawasimRouter = router({
     return listMawasimSettlementCandidates(db, input);
   }),
 
+  settlementDraft: mawasimProcedure.input(settlementDraftSchema).query(async ({ input, ctx }) => {
+    await assertDisbursementPermissions(ctx.user);
+    const db = await database();
+    const season = await paymentSeason(db, input.seasonId, ctx.user);
+    const prepared = await prepareMawasimSettlement(db, input);
+    return { ...settlementDetails(season.title, prepared), seasonTitle: season.title,
+      supplierName: prepared.supplier.name, accountName: prepared.supplier.bankAccountName || prepared.supplier.name,
+      bank: prepared.bank, ibanLastFour: prepared.iban.slice(-4), reports: prepared.reports,
+      quantities: prepared.quantities, totalHalalas: prepared.totals.amountHalalas, items: prepared.items };
+  }),
+
   waterBalance: mawasimProcedure.input(seasonInput.extend({ supplierId: id })).query(async ({ input, ctx }) => {
     await assertDisbursementPermissions(ctx.user);
     const db = await database();
@@ -2087,10 +2109,9 @@ export const mawasimRouter = router({
     const issue = () => db.transaction(async tx => {
       const season = await lockedSeason(tx, input.seasonId);
       await assertSeasonAccess(ctx.user, season);
-      const prepared = await prepareMawasimSettlement(tx, input);
-      const service = seasonalServices[input.service];
-      const title = `دفعة مواسم مجمّعة - ${service.label} - ${prepared.supplier.name}`.slice(0, 255);
-      const description = `${season.title} - ${service.label} - ${prepared.totals.quantityHundredths / 100} ${service.unit} من ${input.entries.length} تقارير إغلاق.`;
+      const prepared = await prepareMawasimSettlement(tx, toSettlementDraft(input), true);
+      assertMawasimSettlementTotals(input, prepared);
+      const { title, description, services } = settlementDetails(season.title, prepared);
       const payment = await insertMawasimPayment(tx, {
         requestNumber: await generateMawasimDisbursementRequestNumber(tx),
         orderNumber: await generateMawasimDisbursementOrderNumber(tx), actorId: ctx.user.id,
@@ -2099,12 +2120,12 @@ export const mawasimRouter = router({
         beneficiaryAccountName: prepared.supplier.bankAccountName ?? undefined, paymentMethod: "bank_transfer",
         items: prepared.items, attachments: [{ name: "linked_request_info", type: "application/json", url: JSON.stringify({
           sourceType: "mawasim", mawasimSeasonId: season.id, mawasimSeasonTitle: season.title,
-          mainProjectName: "برنامج مواسم", customProjectName: `${season.title} - ${service.label}`,
-          requiredWorksDesc: description, supplierId: prepared.supplier.id, service: input.service,
-          workOrderCount: input.entries.length, quantity: prepared.totals.quantityHundredths / 100,
+          mainProjectName: "برنامج مواسم", customProjectName: season.title,
+          requiredWorksDesc: description, supplierId: prepared.supplier.id, services,
+          workOrderCount: input.entries.length, quantities: Object.fromEntries(services.map(service => [service, prepared.quantities[service]! / 100])),
         }) }],
       });
-      await markMawasimSettlement(tx, input, prepared, payment);
+      await markMawasimSettlement(tx, prepared, payment);
       return payment;
     });
     // The finance numbering sequence is shared with other transaction flows.
@@ -2115,7 +2136,7 @@ export const mawasimRouter = router({
       if (isDuplicate(error)) throw new TRPCError({ code: "CONFLICT", message: "تزامن إصدار أمر صرف آخر. أعد المحاولة." });
       throw error;
     });
-    await notifyMawasimPayment(db, outcome, `دفعة مجمّعة لخدمة ${seasonalServices[input.service].label} تشمل ${input.entries.length} تقارير إغلاق`);
+    await notifyMawasimPayment(db, outcome, `دفعة مجمّعة تشمل ${input.entries.length} تقارير إغلاق`);
     return outcome;
   }),
 

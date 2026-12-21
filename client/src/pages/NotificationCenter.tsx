@@ -10,7 +10,6 @@ import NotificationLogsTab from "@/components/NotificationLogsTab";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import { directNotificationAccess } from "@shared/notificationRecipients";
-import { projectAccess } from "@shared/projectPermissions";
 
 export default function NotificationCenter() {
   useDocumentTitle("مركز الإشعارات");
@@ -141,7 +140,6 @@ export default function NotificationCenter() {
                 dbRoles={dbRoles} 
                 canSendStaff={canSendStaff}
                 canSendBeneficiary={canSendBeneficiary}
-                canBrowseProjects={projectAccess(userPerms).canView}
               />
             </TabsContent>
           )}

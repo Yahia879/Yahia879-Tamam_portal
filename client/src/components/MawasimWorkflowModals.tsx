@@ -408,7 +408,7 @@ export function MawasimWorkOrdersSection({
                       {canIssueDisbursement && isCompleted && closure && unsettledMawasimItems(closure, request.extraServices)
                         .some(item => mawasimBatchService(item, request.extraServices) && item.delivered !== false && item.actualAmountSar > 0) && (
                         <Button asChild size="sm" variant="outline" className="h-8 gap-1 rounded-lg px-2.5 text-xs">
-                          <Link href={`/mawasim?seasonId=${request.seasonId}#settlements`}><Banknote className="size-3.5" /> دفعات الموسم</Link>
+                          <Link href={`/mawasim?seasonId=${request.seasonId}&tab=disbursements`}><Banknote className="size-3.5" /> أوامر الصرف</Link>
                         </Button>
                       )}
                       {isCompleted && Object.values(closure?.batchSettlements ?? {}).map(payment => (

@@ -1,21 +1,36 @@
 import { z } from "zod";
-import { seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalWorkOrderClosure } from "./mawasim";
+import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalWorkOrderClosure } from "./mawasim";
 
 export const mawasimBatchServiceSchema = z.enum(["water", "carpet"]);
 export type MawasimBatchService = z.infer<typeof mawasimBatchServiceSchema>;
 export const MAX_MAWASIM_SETTLEMENT_REPORTS = 10_000;
+export const settlementServiceSchema = z.enum(seasonalServiceIds);
+const settlementId = z.number().int().positive();
+export const settlementEntriesSchema = z.array(z.object({ requestId: settlementId, workOrderId: z.string().min(1).max(64) }))
+  .min(1).max(MAX_MAWASIM_SETTLEMENT_REPORTS);
+export const settlementServicesSchema = z.array(settlementServiceSchema).min(1).max(seasonalServiceIds.length)
+  .refine(services => new Set(services).size === services.length);
+export const settlementDraftSchema = z.object({
+  seasonId: settlementId, supplierId: settlementId, services: settlementServicesSchema, entries: settlementEntriesSchema,
+});
+export const settlementQuantitiesSchema = z.partialRecord(settlementServiceSchema, z.number().int().nonnegative());
+
+export function mawasimSettlementService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
+  if (item.kind === "standard") return item.service;
+  const service = extras?.find(extra => extra.id === item.extraServiceId)?.category;
+  return service && service !== "other" && item.unit === seasonalServices[service].unit ? service : undefined;
+}
 
 export function mawasimBatchService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
-  const service = item.kind === "standard" ? item.service : extras?.find(extra => extra.id === item.extraServiceId)?.category;
-  if ((service === "water" || service === "carpet") && (item.kind === "standard" || item.unit === seasonalServices[service].unit)) return service;
-  return undefined;
+  const service = mawasimSettlementService(item, extras);
+  return service === "water" || service === "carpet" ? service : undefined;
 }
 
 export function unsettledMawasimItems(closure: SeasonalWorkOrderClosure, extras?: readonly SeasonalExtraServiceItem[] | null) {
   if (closure.disbursementOrderId && !closure.directDisbursementItemIds) return [];
   return closure.items.filter(item => {
-    const service = mawasimBatchService(item, extras);
-    if (!service && closure.directDisbursementItemIds?.includes(item.id)) return false;
+    const service = mawasimSettlementService(item, extras);
+    if (service !== "water" && service !== "carpet" && closure.directDisbursementItemIds?.includes(item.id)) return false;
     return !service || (!closure.batchSettlements?.[service] && (service !== "water" || !closure.prepaidWater));
   });
 }

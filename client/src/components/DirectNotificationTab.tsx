@@ -8,6 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import EnhancedPagination from "@/components/EnhancedPagination";
 import { BeneficiaryAudienceFilter, type BeneficiaryAudienceSelection } from "@/features/notification-center/components/BeneficiaryAudienceFilter";
+import { BeneficiaryRequestDetails } from "@/features/notification-center/components/BeneficiaryRequestDetails";
+import type { BeneficiaryRequestSummary } from "@shared/notificationRecipients";
 import {
   Send,
   Shield,
@@ -35,18 +37,17 @@ interface RecipientItem {
   roleBadgeColor?: string;
   city?: string | null;
   status: string;
+  requests?: BeneficiaryRequestSummary[];
 }
 
 export default function DirectNotificationTab({
   dbRoles,
   canSendStaff = true,
   canSendBeneficiary = true,
-  canBrowseProjects = false,
 }: {
   dbRoles?: Array<{ id: string; nameAr: string; isSystem?: boolean }>;
   canSendStaff?: boolean;
   canSendBeneficiary?: boolean;
-  canBrowseProjects?: boolean;
 }) {
   // فئة المستقبل (المستفيدين أو المسؤولين)
   const [activeCategory, setActiveCategory] = useState<"beneficiary" | "staff">(() => {
@@ -93,9 +94,11 @@ export default function DirectNotificationTab({
   // البحث والصفحات
   const [searchTerm, setSearchTerm] = useState("");
   const [audienceSelection, setAudienceSelection] = useState<BeneficiaryAudienceSelection>();
-  const beneficiaryAudience = audienceSelection && (audienceSelection.type !== "project" || audienceSelection.projectId !== null)
-    ? audienceSelection : undefined;
-  const needsProject = audienceSelection?.type === "project" && !beneficiaryAudience;
+  const beneficiaryAudience = audienceSelection?.type === "mawasim" && audienceSelection.seasonId !== null
+    ? { type: "mawasim" as const, seasonId: audienceSelection.seasonId }
+    : audienceSelection?.type === "program" && audienceSelection.programId !== null
+      ? { type: "program" as const, programId: audienceSelection.programId } : undefined;
+  const needsAudienceDetail = Boolean(audienceSelection && !beneficiaryAudience);
   const [page, setPage] = useState(1);
   const itemsPerPage = 8;
 
@@ -112,7 +115,7 @@ export default function DirectNotificationTab({
     isLoading: isLoadingBeneficiaries,
     isError: isBeneficiaryListError,
   } = trpc.notifications.getBeneficiaryRecipients.useQuery(beneficiaryAudience, {
-    enabled: canSendBeneficiary && !needsProject,
+    enabled: canSendBeneficiary && !needsAudienceDetail,
   });
 
   // جلب بيانات الموظفين والمسؤولين (فقط إذا كانت الصلاحية مفعلة)
@@ -151,7 +154,7 @@ export default function DirectNotificationTab({
 
   // قائمة المستفيدين
   const formattedBeneficiaries: RecipientItem[] = useMemo(() => {
-    if (needsProject || isBeneficiaryListError || !beneficiaries) return [];
+    if (needsAudienceDetail || isBeneficiaryListError || !beneficiaries) return [];
     return beneficiaries.map((b) => {
       let roleTitle = "طالب خدمة";
       if (b.requesterType === "imam") roleTitle = "إمام مسجد";
@@ -168,10 +171,11 @@ export default function DirectNotificationTab({
         roleTitle,
         roleBadgeColor: "bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20",
         city: b.city,
+        requests: b.requests,
         status: b.status || "active"
       };
     });
-  }, [beneficiaries, needsProject, isBeneficiaryListError]);
+  }, [beneficiaries, needsAudienceDetail, isBeneficiaryListError]);
 
   // قائمة المسؤولين
   const formattedStaff: RecipientItem[] = useMemo(() => {
@@ -203,7 +207,8 @@ export default function DirectNotificationTab({
         item.name.toLowerCase().includes(term) ||
         (item.email && item.email.toLowerCase().includes(term)) ||
         (item.phone && item.phone.includes(term)) ||
-        item.roleTitle.toLowerCase().includes(term)
+        item.roleTitle.toLowerCase().includes(term) ||
+        item.requests?.some(request => [request.name, request.number, request.mosqueName].some(value => value?.toLowerCase().includes(term)))
     );
   }, [activeList, searchTerm]);
 
@@ -467,7 +472,7 @@ export default function DirectNotificationTab({
               <div className="relative w-full sm:w-56">
                 <Search className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="بحث بالاسم أو الهاتف..."
+                  placeholder={beneficiaryAudience ? "بحث بالمستفيد أو المسجد أو الطلب…" : "بحث بالاسم أو الهاتف..."}
                   value={searchTerm}
                   onChange={(e) => {
                     setSearchTerm(e.target.value);
@@ -483,7 +488,6 @@ export default function DirectNotificationTab({
             <BeneficiaryAudienceFilter
               selection={audienceSelection}
               onChange={handleAudienceChange}
-              canBrowseProjects={canBrowseProjects}
               disabled={sendMutation.isPending}
             />
           )}
@@ -569,8 +573,8 @@ export default function DirectNotificationTab({
               <div className="w-8 h-8 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
               <span className="text-xs sm:text-sm">جاري تحميل القائمة...</span>
             </div>
-          ) : effectiveCategory === "beneficiary" && needsProject ? (
-            <p className="p-8 text-center text-xs text-muted-foreground sm:text-sm">اختر مشروعاً لعرض المستفيدين المرتبطين به.</p>
+          ) : effectiveCategory === "beneficiary" && needsAudienceDetail ? (
+            <p className="p-8 text-center text-xs text-muted-foreground sm:text-sm">{audienceSelection?.type === "mawasim" ? "اختر موسماً لعرض المستفيدين وطلباتهم." : "اختر برنامجاً لعرض المستفيدين وطلباتهم."}</p>
           ) : effectiveCategory === "beneficiary" && isBeneficiaryListError ? (
             <p role="alert" className="p-8 text-center text-xs text-muted-foreground sm:text-sm">تعذّر تحميل قائمة المستفيدين.</p>
           ) : filteredRecipients.length === 0 ? (
@@ -645,6 +649,7 @@ export default function DirectNotificationTab({
                                 ({recipient.city})
                               </span>
                             )}
+                            <BeneficiaryRequestDetails requests={recipient.requests} />
                           </TableCell>
 
                           {/* الدور أو الصفة */}
@@ -751,6 +756,7 @@ export default function DirectNotificationTab({
                             نشط
                           </Badge>
                         </div>
+                        <BeneficiaryRequestDetails requests={recipient.requests} />
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1 pr-6">
                           <span dir="ltr" className="font-mono">{recipient.phone || "—"}</span>
                           {recipient.email && (

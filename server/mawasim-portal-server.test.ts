@@ -1148,6 +1148,50 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
+  it("previews and settles reports from multiple services without combining their units or changing the payee", async () => {
+    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    state.paymentSuppliers = [{ id: 7, name: "المقاول", bankName: "المصرف", iban: "SA4420000001234567890123" }];
+    const closedOrder = (id: string, service: "carpet" | "audio", quantity: number, amount: number) => ({
+      id, orderNumber: id, supplierId: 7, status: "completed", services: [service],
+      closure: { closedAt: "2026-04-20", totalAmountSar: amount, items: [{ id: service, kind: "standard", service,
+        label: service, unit: service === "carpet" ? "م²" : "مسجد", actualQuantity: quantity, actualAmountSar: amount, unitPriceSar: amount / quantity }] },
+    });
+    const carpet = closedOrder("WO-111-01", "carpet", 150, 750);
+    const audio = closedOrder("WO-112-01", "audio", 1, 250);
+    state.paymentRequests = [
+      { id: 111, mosqueName: "مسجد النور", extraServices: null, workOrders: [carpet] },
+      { id: 112, mosqueName: "مسجد السلام", extraServices: null, workOrders: [audio] },
+    ];
+    try {
+      const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
+      const draft = { seasonId: 10, supplierId: 7, services: ["carpet", "audio"] as const,
+        entries: [{ requestId: 111, workOrderId: carpet.id }, { requestId: 112, workOrderId: audio.id }] };
+      const input = { ...draft, services: [...draft.services] };
+      const candidates = await admin.settlementCandidates({ seasonId: 10, services: input.services });
+      expect(candidates).toHaveLength(2);
+      const preview = await admin.settlementDraft(input);
+      expect(preview).toMatchObject({ supplierName: "المقاول", ibanLastFour: "0123", totalHalalas: 100_000, quantities: { carpet: 15_000, audio: 100 },
+        items: [{ quantity: 150, unit: "م²" }, { quantity: 1, unit: "مسجد" }] });
+      expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toHaveLength(0);
+      await expect(admin.createSettlement({ ...input, expectedQuantities: { carpet: 15_100 }, expectedTotalHalalas: preview.totalHalalas }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      state.paymentRequests[1].workOrders[0] = { ...audio, supplierId: 8 };
+      await expect(admin.createSettlement({ ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      state.paymentRequests[1].workOrders[0] = audio;
+      const order = await admin.createSettlement({ ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas });
+      expect(order.amount).toBe(1000);
+      expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toHaveLength(1);
+      expect(state.updatedMosques.at(-2)?.vals.workOrders[0].closure.batchSettlements.carpet.orderId).toBe(order.id);
+      expect(state.updatedMosques.at(-1)?.vals.workOrders[0].closure.batchSettlements.audio.orderId).toBe(order.id);
+    } finally {
+      state.grantedPermissions = null;
+      state.paymentRequests = null;
+      state.paymentSuppliers = [];
+    }
+  });
+
   it("dispatches Mawasim beneficiary and role arrival notifications on submit and review", async () => {
     notifMocks.createNotification.mockClear();
     state.allowAdmin = true;

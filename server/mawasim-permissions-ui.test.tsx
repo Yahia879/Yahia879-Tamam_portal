@@ -39,7 +39,7 @@ vi.mock("@/lib/trpc", () => {
             state.queries.push({ path: key, enabled });
             const value = key === "permissions.getUserPermissions" ? state.permissions : state.data[key];
             const isLoading = enabled && state.loadingPaths.includes(key);
-            return { data: enabled && !isLoading ? value : undefined, isLoading, error: null, refetch: vi.fn() };
+            return { data: enabled && !isLoading ? value : undefined, isLoading, isSuccess: enabled && !isLoading && value !== undefined, error: null, refetch: vi.fn() };
           };
         }
         if (name === "useMutation") return () => ({ mutate: vi.fn(), isPending: false });
@@ -215,6 +215,38 @@ it.each([
       expect(html).toContain('dateTime="2026-04-15"');
       expect(html).not.toContain("رقم الهوية");
     }
+  }
+});
+
+it("renders the payment tab and opens its populated draft within the same Mawasim route", () => {
+  state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+  state.search = "seasonId=10&tab=disbursements";
+  const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
+  state.data["mawasim.settlementCandidates"] = [{ ...report, quantities: { carpet: 10000 }, amountHalalas: 50000 }];
+  const list = renderToStaticMarkup(<MawasimStaff />);
+  expect(list).toContain("أوامر الصرف");
+  expect(list).toContain("أوامر الإغلاق المستحقة");
+  expect(list).toContain("WO-12-01");
+  expect(list).toContain("إنشاء أمر صرف");
+  expect(list).not.toContain("إصدار أمر الصرف للاعتماد");
+
+  state.search = "seasonId=10&tab=disbursements&view=new";
+  state.data["mawasim.settlementDraft"] = {
+    title: "دفعة غسيل الفرش", description: "غسيل الفرش 100 م²", seasonTitle: "موسم رمضان 1448",
+    supplierName: "مقاول التجربة", accountName: "مقاول التجربة", bank: "مصرف التجربة", ibanLastFour: "0123",
+    quantities: { carpet: 10000 }, services: ["carpet"], reports: [report], totalHalalas: 50000,
+    items: [{ id: "carpet-1", itemName: "غسيل الفرش", quantity: 100, unit: "م²", unitPrice: 5, totalPrice: 500 }],
+  };
+  const previousWindow = globalThis.window;
+  vi.stubGlobal("window", { sessionStorage: { getItem: () => JSON.stringify({ seasonId: 10, supplierId: 7, services: ["carpet"], entries: [report] }) } });
+  try {
+    const form = renderToStaticMarkup(<MawasimStaff />);
+    expect(form).toContain("مقاول التجربة");
+    expect(form).toContain("دفعة غسيل الفرش");
+    expect(form).toContain("إصدار أمر الصرف للاعتماد");
+    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements"');
+  } finally {
+    vi.stubGlobal("window", previousWindow);
   }
 });
 

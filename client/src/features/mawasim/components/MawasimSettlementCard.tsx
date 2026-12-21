@@ -1,165 +1,151 @@
 import { useState } from "react";
-import { Link } from "wouter";
-import { toast } from "sonner";
-import { Banknote } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { Banknote, ClipboardCheck } from "lucide-react";
+import type { z } from "zod";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { seasonalServices } from "@shared/mawasim";
-import { MAX_MAWASIM_SETTLEMENT_REPORTS, mawasimBatchServiceSchema, type MawasimBatchService } from "@shared/mawasimPayments";
+import { seasonalServiceIds, seasonalServices, type SeasonalService } from "@shared/mawasim";
+import { MAX_MAWASIM_SETTLEMENT_REPORTS, settlementDraftSchema } from "@shared/mawasimPayments";
 import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 import { MawasimWaterBalance } from "./MawasimWaterBalance";
+import { MawasimSettlementForm } from "./MawasimSettlementForm";
 
-function number(value: number) {
-  return value.toLocaleString("ar-SA", { maximumFractionDigits: 2 });
-}
+type Draft = z.infer<typeof settlementDraftSchema>;
+type PaymentResult = { id: number; orderNumber: string };
 
-function entryKey(entry: { requestId: number; workOrderId: string }) {
-  return `${entry.requestId}:${entry.workOrderId}`;
+const entryKey = (entry: Draft["entries"][number]) => `${entry.requestId}:${entry.workOrderId}`;
+const formatNumber = (value: number) => value.toLocaleString("ar-SA", { maximumFractionDigits: 2 });
+
+function storedDraft(seasonId: number, storageKey: string | undefined) {
+  if (!storageKey) return undefined;
+  try {
+    const value = window.sessionStorage.getItem(storageKey);
+    const parsed = settlementDraftSchema.safeParse(value ? JSON.parse(value) : undefined);
+    return parsed.success && parsed.data.seasonId === seasonId ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function MawasimSettlementCard({ seasonId, canManageStock }: { seasonId: number; canManageStock: boolean }) {
-  const [service, setService] = useState<MawasimBatchService>("water");
-  const [supplierId, setSupplierId] = useState<number | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirmation, setConfirmation] = useState<{
-    entries: { requestId: number; workOrderId: string }[];
-    amountHalalas: number;
-    quantityHundredths: number;
-    includesUnassigned: boolean;
-    payee: string;
-  }>();
-  const [result, setResult] = useState<{ id: number; orderNumber: string }>();
-  const utils = trpc.useUtils();
-  const filter = { seasonId, service, supplierId: supplierId ?? 0 };
-  const query = trpc.mawasim.settlementCandidates.useQuery(filter, { enabled: supplierId !== null });
-  const rows = query.data ?? [];
+  const [, navigate] = useLocation();
+  const search = useSearch();
+  const { user } = useAuth();
+  const storageKey = user?.id ? `mawasim-settlement:${user.id}:${seasonId}` : undefined;
+  const page = `/mawasim?seasonId=${seasonId}&tab=disbursements`;
+  const draftView = new URLSearchParams(search).get("view") === "new";
+  const [draft, setDraft] = useState<Draft | undefined>(() => storedDraft(seasonId, storageKey));
+  const [services, setServices] = useState<SeasonalService[]>(draft?.services ?? seasonalServiceIds);
+  const [supplierId, setSupplierId] = useState<number | null>(draft?.supplierId ?? null);
+  const [selected, setSelected] = useState(() => new Set(draft?.entries.map(entryKey) ?? []));
+  const [result, setResult] = useState<PaymentResult>();
+  const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services, supplierId: supplierId ?? undefined }, { enabled: !draftView });
+  const rows = query.isSuccess ? query.data : [];
   const chosen = rows.filter(row => selected.has(entryKey(row)));
-  const totalHalalas = chosen.reduce((sum, row) => sum + row.amountHalalas, 0);
-  const totalQuantity = chosen.reduce((sum, row) => sum + row.quantityHundredths, 0);
-  const unit = seasonalServices[service].unit;
-  const issue = trpc.mawasim.createSettlement.useMutation({
-    onSuccess: payment => {
-      setConfirmation(undefined);
-      setSelected(new Set());
-      setResult(payment);
-      void utils.mawasim.settlementCandidates.invalidate();
-      void utils.mawasim.staff.invalidate();
-      void utils.mawasim.workOrder.invalidate();
-      void utils.disbursements.invalidate();
-      toast.success(`تم إصدار أمر الصرف المجمّع ${payment.orderNumber}.`);
-    },
-    onError: error => {
-      setConfirmation(undefined);
-      void query.refetch();
-      toast.error(error.message);
-    },
-  });
-  const canReview = supplierId !== null && totalHalalas > 0 && !query.isFetching && !query.isError && !issue.isPending;
-  const selectableCount = Math.min(rows.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
-  const selectedAll = chosen.length === selectableCount;
+  const selectedAmount = chosen.reduce((sum, row) => sum + row.amountHalalas, 0);
+  const selectionLimit = Math.min(rows.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
+  const selectedAll = chosen.length > 0 && chosen.length === selectionLimit;
+
+  function openDraft() {
+    const parsed = settlementDraftSchema.safeParse({ seasonId, supplierId, services, entries: chosen.map(({ requestId, workOrderId }) => ({ requestId, workOrderId })) });
+    if (!parsed.success || query.isFetching) return;
+    setDraft(parsed.data);
+    try { if (storageKey) window.sessionStorage.setItem(storageKey, JSON.stringify(parsed.data)); } catch { /* The current tab still holds the draft. */ }
+    navigate(`${page}&view=new`);
+  }
+
+  function complete(payment: PaymentResult) {
+    setResult(payment);
+    setDraft(undefined);
+    setSelected(new Set());
+    try { if (storageKey) window.sessionStorage.removeItem(storageKey); } catch { /* The draft state has been cleared. */ }
+    navigate(page, { replace: true });
+  }
+
+  if (draftView) {
+    return draft ? <MawasimSettlementForm draft={draft} backUrl={page} onComplete={complete} /> : (
+      <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
+        <p>اختر أوامر الإغلاق أولاً لتعبئة أمر الصرف.</p>
+        <Button asChild variant="outline"><Link href={page}>أوامر الإغلاق</Link></Button>
+      </CardContent></Card>
+    );
+  }
 
   return (
-    <Card id="settlements" className="scroll-mt-24 border-border/60 shadow-xs">
+    <Card className="border-border/60 shadow-xs">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><Banknote className="size-5 text-teal-700 dark:text-teal-400" /> دفعات مواسم ورصيد السقيا</CardTitle>
-        <CardDescription>اختر جهة الصرف والخدمة واجمع تقارير الإغلاق المستحقة في دفعة واحدة.</CardDescription>
+        <CardTitle className="flex items-center gap-2 text-base"><ClipboardCheck className="size-5 text-teal-700 dark:text-teal-400" /> أوامر الإغلاق المستحقة</CardTitle>
+        <CardDescription>اختر جهة الصرف، ثم حدّد أوامر الإغلاق من خدمة واحدة أو عدة خدمات.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <MawasimSupplierSelect seasonId={seasonId} supplierId={supplierId} disabled={issue.isPending} onChange={id => {
-            setSupplierId(id);
-            setSelected(new Set());
-          }} />
-          <div className="space-y-2">
-            <Label htmlFor="mawasim-settlement-service" className="text-xs font-bold">الخدمة</Label>
-            <Select value={service} disabled={issue.isPending} onValueChange={value => {
-              setService(mawasimBatchServiceSchema.parse(value));
-              setSelected(new Set());
-            }}>
-              <SelectTrigger id="mawasim-settlement-service"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="water">{seasonalServices.water.label}</SelectItem>
-                <SelectItem value="carpet">{seasonalServices.carpet.label}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="max-w-md">
+          <MawasimSupplierSelect seasonId={seasonId} supplierId={supplierId} onChange={id => { setSupplierId(id); setSelected(new Set()); }} />
         </div>
-        {supplierId && service === "water" && <MawasimWaterBalance key={supplierId} seasonId={seasonId} supplierId={supplierId} canManage={canManageStock} />}
-        {supplierId && (
-          <section aria-label="تقارير الإغلاق المستحقة" className="space-y-3">
-            {query.isLoading && <p role="status" className="text-sm text-muted-foreground">جاري تحميل تقارير الإغلاق…</p>}
-            {query.isError && <p role="alert" className="text-sm text-destructive">تعذّر تحميل تقارير الإغلاق المستحقة.</p>}
-            {query.isSuccess && rows.length === 0 && <p className="text-sm text-muted-foreground">لا توجد تقارير إغلاق مستحقة لهذا الاختيار.</p>}
-            {query.isSuccess && rows.length > 0 && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold">تقارير الإغلاق المستحقة ({number(rows.length)})</h3>
-                  <Button type="button" size="sm" variant="outline" disabled={issue.isPending} onClick={() => {
-                    setSelected(selectedAll ? new Set() : new Set(rows.slice(0, selectableCount).map(entryKey)));
-                  }}>{selectedAll ? "إلغاء تحديد الكل" : selectableCount === rows.length ? "تحديد الكل" : `تحديد أول ${number(selectableCount)} تقرير`}</Button>
-                </div>
-                <ul className="max-h-80 divide-y overflow-auto rounded-lg border">
-                  {rows.map(row => (
-                    <li key={entryKey(row)}>
-                      <label className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-sm">
-                        <Checkbox checked={selected.has(entryKey(row))} disabled={issue.isPending || (selectedAll && !selected.has(entryKey(row)))} onCheckedChange={checked => setSelected(previous => {
-                          const next = new Set(previous);
-                          if (checked === true) next.add(entryKey(row));
-                          else next.delete(entryKey(row));
-                          return next;
-                        })} />
-                        <span className="min-w-0">
-                          <span className="block font-semibold">{row.mosqueName}</span>
-                          <span className="text-xs text-muted-foreground"><bdi>{row.orderNumber}</bdi> · <bdi>{row.closedAt}</bdi>{row.unassigned ? " · يحتاج تأكيد الجهة" : ""}</span>
-                        </span>
-                        <span className="text-end tabular-nums">
-                          <span className="block">{number(row.quantityHundredths / 100)} {unit}</span>
-                          <span className="text-xs text-muted-foreground">{number(row.amountHalalas / 100)} ريال</span>
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm font-bold">{number(chosen.length)} تقرير · {number(totalQuantity / 100)} {unit} · {number(totalHalalas / 100)} ريال</p>
-                  <Button type="button" disabled={!canReview} onClick={() => setConfirmation({
-                    entries: chosen.map(({ requestId, workOrderId }) => ({ requestId, workOrderId })),
-                    amountHalalas: totalHalalas, quantityHundredths: totalQuantity,
-                    includesUnassigned: chosen.some(row => row.unassigned),
-                    payee: utils.mawasim.paymentSuppliers.getData({ seasonId })?.find(supplier => supplier.id === supplierId)?.name ?? "الجهة المختارة",
-                  })}>مراجعة إصدار الدفعة</Button>
-                </div>
-              </>
-            )}
+        <div role="group" aria-label="فلترة أوامر الإغلاق حسب الخدمة" className="flex flex-wrap gap-2">
+          <Button type="button" variant={services.length === seasonalServiceIds.length ? "default" : "outline"} size="sm" aria-pressed={services.length === seasonalServiceIds.length}
+            onClick={() => { setServices(seasonalServiceIds); setSelected(new Set()); }}>كل الخدمات</Button>
+          {seasonalServiceIds.map(service => {
+            const active = services.length < seasonalServiceIds.length && services.includes(service);
+            return <Button key={service} type="button" size="sm" variant={active ? "secondary" : "outline"} aria-pressed={active} onClick={() => {
+              const next = services.length === seasonalServiceIds.length ? [service] : active ? services.filter(item => item !== service) : [...services, service];
+              setServices(next.length ? next : seasonalServiceIds);
+              setSelected(new Set());
+            }}>{seasonalServices[service].label}</Button>;
+          })}
+        </div>
+        {supplierId && services.includes("water") && <details className="rounded-xl border px-3 py-2">
+          <summary className="cursor-pointer text-sm font-bold">رصيد السقيا المسبق</summary>
+          <div className="mt-3"><MawasimWaterBalance key={supplierId} seasonId={seasonId} supplierId={supplierId} canManage={canManageStock} /></div>
+        </details>}
+        {result && <Button asChild variant="outline"><Link href={`/disbursement-orders/${result.id}/print`}>عرض أمر الصرف <bdi>{result.orderNumber}</bdi></Link></Button>}
+        {query.isLoading && <p role="status" className="text-sm text-muted-foreground">جاري تحميل أوامر الإغلاق…</p>}
+        {query.isError && <p role="alert" className="text-sm text-destructive">تعذّر تحميل أوامر الإغلاق المستحقة.</p>}
+        {query.isSuccess && !rows.length && <p className="text-sm text-muted-foreground">لا توجد أوامر إغلاق مستحقة لهذا الاختيار.</p>}
+        {rows.length > 0 && (
+          <section aria-label="اختيار أوامر الإغلاق" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">{formatNumber(rows.length)} أمر إغلاق</h3>
+              {supplierId ? <Button type="button" size="sm" variant="outline" onClick={() => {
+                setSelected(selectedAll ? new Set() : new Set(rows.slice(0, selectionLimit).map(entryKey)));
+              }}>{selectedAll ? "إلغاء تحديد الكل" : selectionLimit === rows.length ? "تحديد الكل" : `تحديد أول ${formatNumber(selectionLimit)} أمر`}</Button>
+                : <p className="text-xs text-muted-foreground">اختر المورد أو المقاول لتفعيل التحديد.</p>}
+            </div>
+            <ul className="max-h-96 divide-y overflow-auto rounded-xl border">
+              {rows.map(row => {
+                const checked = selected.has(entryKey(row));
+                return <li key={entryKey(row)}>
+                  <label className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-sm has-[:enabled]:cursor-pointer">
+                    <Checkbox checked={checked} disabled={!supplierId || (selectedAll && !checked)} onCheckedChange={value => setSelected(previous => {
+                      const next = new Set(previous);
+                      if (value === true) next.add(entryKey(row));
+                      else next.delete(entryKey(row));
+                      return next;
+                    })} />
+                    <span className="min-w-0 space-y-1">
+                      <span className="block font-bold">{row.mosqueName}</span>
+                      <span className="block text-xs text-muted-foreground"><bdi>{row.orderNumber}</bdi> · <bdi>{row.closedAt}</bdi> · {row.contractorName || "جهة غير مسندة"}</span>
+                      <span className="flex flex-wrap gap-1">
+                        {seasonalServiceIds.filter(service => row.quantities[service] !== undefined).map(service => (
+                          <Badge key={service} variant="secondary">{seasonalServices[service].label} · {formatNumber(row.quantities[service]! / 100)} {seasonalServices[service].unit}</Badge>
+                        ))}
+                      </span>
+                    </span>
+                    <span className="text-end font-bold tabular-nums">{formatNumber(row.amountHalalas / 100)} ريال</span>
+                  </label>
+                </li>;
+              })}
+            </ul>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-700/15 bg-teal-700/5 p-3">
+              <span className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · الإجمالي {formatNumber(selectedAmount / 100)} ريال</span>
+              <Button type="button" disabled={!supplierId || !chosen.length || query.isFetching} onClick={openDraft}><Banknote className="size-4" /> إنشاء أمر صرف</Button>
+            </div>
           </section>
         )}
-        {result && <Button asChild variant="outline"><Link href={`/disbursement-orders/${result.id}/print`}>عرض أمر الصرف <bdi>{result.orderNumber}</bdi></Link></Button>}
       </CardContent>
-      <AlertDialog open={Boolean(confirmation)} onOpenChange={open => { if (!open && !issue.isPending) setConfirmation(undefined); }}>
-        <AlertDialogContent dir="rtl">
-          <AlertDialogHeader className="text-right sm:text-right">
-            <AlertDialogTitle>إصدار أمر صرف مجمّع</AlertDialogTitle>
-            {confirmation && <AlertDialogDescription>
-              إصدار أمر قيد الاعتماد لـ{number(confirmation.entries.length)} تقرير، بإجمالي {number(confirmation.quantityHundredths / 100)} {unit} ومبلغ {number(confirmation.amountHalalas / 100)} ريال لحساب {confirmation.payee}.
-              {confirmation.includesUnassigned && " بتأكيدك تربط التقارير غير المسندة بهذه الجهة."}
-            </AlertDialogDescription>}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={issue.isPending}>رجوع</AlertDialogCancel>
-            <Button disabled={!confirmation || issue.isPending} onClick={() => confirmation && issue.mutate({
-              ...filter,
-              entries: confirmation.entries,
-              expectedTotalHalalas: confirmation.amountHalalas,
-              expectedQuantityHundredths: confirmation.quantityHundredths,
-            })}>{issue.isPending ? "جاري الإصدار…" : "تأكيد الإصدار"}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Card>
   );
 }
