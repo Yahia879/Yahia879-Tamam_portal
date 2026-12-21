@@ -68,9 +68,9 @@ beforeEach(() => {
 });
 
 it.each([
-  { first: "WO-10", second: "WO-DEMO-11", firstEntry: { requestId: 10, workOrderId: "live" }, nextEntry: { requestId: 11, workOrderId: "demo" }, currentTotal: "٢٥٠٫٢٥", nextTotal: "٤٨٠٫٥" },
-  { first: "WO-DEMO-11", second: "WO-10", firstEntry: { requestId: 11, workOrderId: "demo" }, nextEntry: { requestId: 10, workOrderId: "live" }, currentTotal: "٤٨٠٫٥", nextTotal: "٢٥٠٫٢٥" },
-])("uses one creation button and shows the full selection and each batch total ($first)", ({ first, second, firstEntry, nextEntry, currentTotal, nextTotal }) => {
+  { first: "WO-10", second: "WO-DEMO-11", firstEntry: { requestId: 10, workOrderId: "live" }, nextEntry: { requestId: 11, workOrderId: "demo" } },
+  { first: "WO-DEMO-11", second: "WO-10", firstEntry: { requestId: 11, workOrderId: "demo" }, nextEntry: { requestId: 10, workOrderId: "live" } },
+])("opens one order draft for the entire selection ($first)", ({ first, second, firstEntry, nextEntry }) => {
   button("غسيل الفرش").props.onClick();
   checkbox(first).props.onCheckedChange(true);
   expect(checkbox(second).props.disabled).toBe(false);
@@ -79,9 +79,7 @@ it.each([
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   expect(checkbox("WO-12").props.disabled).toBe(true);
   expect(render().some(element => text(element) === "المحدد ٢ · إجمالي المحدد ٧٣٠٫٧٥ ريال")).toBe(true);
-  const summary = render().find(element => element.props.role === "status");
-  expect(text(summary)).toContain(`الدفعة الحالية ١ أمر بقيمة ${currentTotal} ريال`);
-  expect(text(summary)).toContain(`الدفعة التالية ١ أمر بقيمة ${nextTotal} ريال`);
+  expect(render().some(element => text(element).includes("الدفعة التالية"))).toBe(false);
 
   const creationActions = render().filter(element => element.props.onClick && text(element).trim().startsWith("إنشاء أمر صرف"));
   expect(creationActions.map(element => text(element).trim())).toEqual(["إنشاء أمر صرف"]);
@@ -89,11 +87,11 @@ it.each([
   creationActions[0].props.onClick();
   expect(state.navigate).toHaveBeenCalledWith("/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=1");
   const draft = readSettlementSelection(7, 1)!;
-  expect(draft).toEqual({ seasonId: 1, services: ["carpet"], entries: [firstEntry] });
+  expect(draft).toEqual({ seasonId: 1, services: ["carpet"], entries: [firstEntry, nextEntry] });
 
   state.values = [];
   expect(checkbox("WO-10").props.checked).toBe(true);
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   completeSettlementSelection(7, draft);
-  expect(readSettlementSelection(7, 1)).toEqual({ seasonId: 1, services: ["carpet"], entries: [nextEntry] });
+  expect(readSettlementSelection(7, 1)).toBeUndefined();
 });

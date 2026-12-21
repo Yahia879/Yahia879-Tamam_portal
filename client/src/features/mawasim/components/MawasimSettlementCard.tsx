@@ -35,21 +35,16 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
   const available = rows.filter(row => row.selectable);
   const availableByKey = new Map(available.map(row => [entryKey(row), row]));
   const chosen = Array.from(selected, key => availableByKey.get(key)).filter(row => row !== undefined);
-  const firstIsPreview = Boolean(chosen[0]?.paymentPreview);
-  const draftRows = chosen.filter(row => Boolean(row.paymentPreview) === firstIsPreview);
-  const remainingRows = chosen.filter(row => Boolean(row.paymentPreview) !== firstIsPreview);
-  const draftAmount = draftRows.reduce((sum, row) => sum + row.amountHalalas, 0);
-  const remainingAmount = remainingRows.reduce((sum, row) => sum + row.amountHalalas, 0);
-  const selectedAmount = draftAmount + remainingAmount;
+  const selectedAmount = chosen.reduce((sum, row) => sum + row.amountHalalas, 0);
   const selectionLimit = Math.min(available.length, MAX_MAWASIM_SETTLEMENT_REPORTS);
   const selectedAll = chosen.length > 0 && chosen.length === selectionLimit;
 
   function openDraft() {
-    if (!draftRows.length || query.isFetching) return;
-    const toEntries = (items: typeof chosen) => items.map(({ requestId, workOrderId }) => ({ requestId, workOrderId }));
-    const parsed = settlementSelectionSchema.safeParse({ seasonId, services, entries: toEntries(draftRows) });
+    if (!chosen.length || query.isFetching) return;
+    const entries = chosen.map(({ requestId, workOrderId }) => ({ requestId, workOrderId }));
+    const parsed = settlementSelectionSchema.safeParse({ seasonId, services, entries });
     if (!parsed.success) return;
-    if (!saveSettlementSelection(user?.id, parsed.data, remainingRows.length ? toEntries(remainingRows) : undefined)) {
+    if (!saveSettlementSelection(user?.id, parsed.data)) {
       toast.error("تعذّر حفظ أوامر الإغلاق المحددة في هذه الجلسة.");
       return;
     }
@@ -124,13 +119,8 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
               })}
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-700/15 bg-teal-700/5 p-3">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · إجمالي المحدد {formatNumber(selectedAmount / 100)} ريال</p>
-                {remainingRows.length > 0 && (
-                  <p role="status" className="text-xs text-muted-foreground">الدفعة الحالية {formatNumber(draftRows.length)} أمر بقيمة {formatNumber(draftAmount / 100)} ريال · الدفعة التالية {formatNumber(remainingRows.length)} أمر بقيمة {formatNumber(remainingAmount / 100)} ريال</p>
-                )}
-              </div>
-              <Button type="button" disabled={!draftRows.length || query.isFetching} onClick={openDraft}>
+              <p className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · إجمالي المحدد {formatNumber(selectedAmount / 100)} ريال</p>
+              <Button type="button" disabled={!chosen.length || query.isFetching} onClick={openDraft}>
                 <Banknote className="size-4" /> إنشاء أمر صرف
               </Button>
             </div>

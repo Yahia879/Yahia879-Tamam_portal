@@ -204,7 +204,8 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
   )).orderBy(asc(mawasimRequests.id));
   const requests = await (lock ? query.for("update") : query);
   const paymentPreview = requests.some(request => request.paymentPreview);
-  if (paymentPreview && requests.some(request => !request.paymentPreview)) invalid("حدّد أوامر الإغلاق التجريبية والفعلية في دفعتين منفصلتين.");
+  const hasActualRequests = requests.some(request => !request.paymentPreview);
+  if (paymentPreview && process.env.NODE_ENV === "production") invalid("يمكن إصدار أمر صرف لأوامر الإغلاق التجريبية في البيئة المحلية فقط.");
   if (!paymentPreview && supplier) assertSettlementBankDetails(bank, iban);
   const requestsById = new Map(requests.map(request => [request.id, request]));
   const linkedOrders = await getLinkedSettlementOrders(db, input.entries.flatMap(entry => {
@@ -221,7 +222,8 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
     const request = requestsById.get(entry.requestId);
     const order = request?.workOrders?.find(order => order.id === entry.workOrderId);
     if (!request || order?.status !== "completed" || !order.closure) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
-    if (supplier && !isPayeeMatch(order, supplier)) invalid("أحد أوامر الإغلاق مرتبط بمورد آخر. اختر المورد المطابق أو عدّل التحديد.");
+    const checkPayee = !hasActualRequests || !request.paymentPreview;
+    if (checkPayee && supplier && !isPayeeMatch(order, supplier)) invalid("أحد أوامر الإغلاق مرتبط بمورد آخر. اختر المورد المطابق أو عدّل التحديد.");
     const { pending, availableClosure } = closureSettlementState(order.closure, linkedOrders);
     if (pending) invalid("أحد تقارير الإغلاق مرتبط بأمر صرف قيد الإجراء. حدّث القائمة.");
     const payable = settlementItems(unsettledMawasimItems(availableClosure, request.extraServices), request.extraServices, input.services);
@@ -229,7 +231,7 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
     ids.set(entry.workOrderId, Array.from(new Set(payable.map(({ service }) => service))));
     selected.set(entry.requestId, ids);
     reports.push({ requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber, mosqueName: request.mosqueName, closedAt: order.closure.closedAt });
-    payees.push({ supplierId: order.supplierId, contractorName: order.contractorName });
+    if (checkPayee) payees.push({ supplierId: order.supplierId, contractorName: order.contractorName });
     items.push(...payable);
   }
   return { supplier, bank, iban, payees, paymentPreview, totals: summarizeItems(items.map(({ item }) => item)), quantities: quantitiesByService(items),
@@ -284,6 +286,7 @@ export async function markMawasimSettlement(
   payment: { id: number; orderNumber: string; disbursementRequestId: number },
   payee: { supplierId: number | null; name: string },
 ) {
+  const hasActualRequests = prepared.requests.some(request => !request.paymentPreview);
   for (const request of prepared.requests) {
     const selected = prepared.selected.get(request.id);
     const workOrders = request.workOrders?.map(order => {
@@ -295,8 +298,8 @@ export async function markMawasimSettlement(
       }
       return {
         ...order,
-        supplierId: payee.supplierId,
-        contractorName: payee.name.slice(0, 200),
+        ...(!hasActualRequests || !request.paymentPreview
+          ? { supplierId: payee.supplierId, contractorName: payee.name.slice(0, 200) } : {}),
         closure: {
           ...order.closure,
           batchSettlements,

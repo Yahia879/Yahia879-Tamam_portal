@@ -1281,7 +1281,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("saves a pending order from demo closures locally without sending notifications", async () => {
+  it("saves one pending order for actual and demo closures locally without notifications", async () => {
     notifMocks.notifyDisbursementOrderCreation.mockClear();
     notifMocks.createNotification.mockClear();
     notifMocks.sendEmailNotification.mockClear();
@@ -1289,16 +1289,23 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     state.paymentSuppliers = [{ id: 7, name: "المورد المختار", bankName: null, iban: null }];
     state.paymentRequests = [{ id: 115, paymentPreview: true, mosqueName: "تجريبي · مسجد النور", extraServices: null,
-      workOrders: [{ id: "demo-water", orderNumber: "WO-DEMO-115-01", status: "completed", services: ["water"],
+      workOrders: [{ id: "demo-water", orderNumber: "WO-DEMO-115-01", status: "completed", services: ["water"], supplierId: 99,
         closure: { closedAt: "2026-04-20", totalAmountSar: 500, items: [{ id: "water", kind: "standard", service: "water",
           label: "السقيا", unit: "كرتون", actualQuantity: 50, actualAmountSar: 500, unitPriceSar: 10 }] },
       }],
     }];
+    const demoRequest = state.paymentRequests[0];
+    state.paymentRequests.push({ ...demoRequest, id: 116, paymentPreview: false,
+      workOrders: [{ ...demoRequest.workOrders[0], id: "live-water", orderNumber: "WO-116-01", supplierId: null }],
+    });
     try {
       const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
-      const selection = { seasonId: 10, services: ["water" as const], entries: [{ requestId: 115, workOrderId: "demo-water" }] };
+      const selection = { seasonId: 10, services: ["water" as const], entries: [
+        { requestId: 115, workOrderId: "demo-water" }, { requestId: 116, workOrderId: "live-water" },
+      ] };
+      vi.stubEnv("NODE_ENV", "development");
       const draft = await admin.settlementDraft(selection);
-      expect(draft).toMatchObject({ paymentPreview: true, supplierName: "", totalHalalas: 50_000 });
+      expect(draft).toMatchObject({ paymentPreview: true, supplierName: "", totalHalalas: 100_000 });
       const totals = { expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas };
       const input = {
         ...selection, ...totals,
@@ -1313,12 +1320,15 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       await expect(admin.createSettlement({ ...selection, ...totals, supplierId: 7 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
       state.paymentSuppliers = [];
       const order = await admin.createSettlement(input);
-      expect(order).toMatchObject({ id: 901, amount: 500 });
+      expect(order).toMatchObject({ id: 901, amount: 1000 });
       expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toEqual([
-        { table: disbursementOrders, vals: expect.objectContaining({ sourceType: "mawasim", status: "pending", amount: "500.00" }) },
+        { table: disbursementOrders, vals: expect.objectContaining({ sourceType: "mawasim", status: "pending", amount: "1000.00" }) },
       ]);
-      expect(state.updatedMosques.at(-1)?.vals.workOrders[0].closure.batchSettlements.water.orderId).toBe(order.id);
-      state.paymentRequests[0].workOrders = state.updatedMosques.at(-1)?.vals.workOrders;
+      for (const [index, update] of state.updatedMosques.slice(-2).entries()) {
+        expect(update.vals.workOrders[0].closure.batchSettlements.water.orderId).toBe(order.id);
+        state.paymentRequests[index].workOrders = update.vals.workOrders;
+      }
+      expect(state.paymentRequests[0].workOrders[0].supplierId).toBe(99);
       await expect(admin.createSettlement(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(notifMocks.notifyDisbursementOrderCreation).not.toHaveBeenCalled();
       expect(notifMocks.createNotification).not.toHaveBeenCalled();

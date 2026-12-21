@@ -2129,9 +2129,6 @@ export const mawasimRouter = router({
       const season = await lockedSeason(tx, input.seasonId);
       await assertSeasonAccess(ctx.user, season);
       const prepared = await prepareMawasimSettlement(tx, toSettlementDraft(input), true);
-      if (prepared.paymentPreview && process.env.NODE_ENV === "production") {
-        invalid("يمكن إصدار أمر صرف لأوامر الإغلاق التجريبية في البيئة المحلية فقط.");
-      }
       assertMawasimSettlementTotals(input, prepared);
       const payee = await resolveMawasimSettlementPayee(tx, input, prepared);
       const defaults = settlementDetails(season.title, prepared, payee.name);
