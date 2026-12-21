@@ -850,7 +850,7 @@ export default function MawasimStaff() {
             </Card>
 
             {canViewRequests && (
-              <MawasimExtraServicesCards seasonId={season.id} items={data.extraExpenses?.items ?? []} visuals={SERVICE_VISUALS} />
+              <MawasimExtraServicesCards items={data.extraExpenses?.items ?? []} visuals={SERVICE_VISUALS} />
             )}
 
             {byLocation.length > 0 && (

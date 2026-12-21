@@ -969,6 +969,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
               mosqueName: "جامع الفاروق",
               requestStatus: "approved",
             },
+            { id: "ex-2", category: "audio", title: "ضبط المكبرات", quantity: 2, unit: "مسجد", requestId: 12, mosqueName: "جامع النور" },
+            { id: "ex-3", category: "audio", title: "ميكروفونات", quantity: 4, unit: "جهاز", requestId: 13, mosqueName: "جامع السلام" },
+            { id: "ex-4", category: "other", title: "تركيب المظلات", quantity: 2, unit: "مظلة", requestId: 14, mosqueName: "جامع السلام" },
+            { id: "ex-5", category: "other", title: "تهيئة المدخل", quantity: 1, unit: "مدخل", requestId: 15, mosqueName: "جامع النور" },
           ],
         },
         requests: [
@@ -1001,12 +1005,18 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
         ],
       };
       const staffHtml = renderToStaticMarkup(<MawasimStaff />);
-      expect(staffHtml).toContain('aria-labelledby="mawasim-extra-services-title"');
-      expect(staffHtml).toContain("الخدمات الإضافية");
+      const extraCards = staffHtml.match(/<section aria-labelledby="mawasim-extra-services-title"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? "";
+      expect(extraCards).toContain("الخدمات الإضافية");
+      expect(extraCards.match(/ضبط الصوتيات \/ صوتيات/g)).toHaveLength(1);
+      expect(extraCards).toContain("<bdi>٣</bdi> مسجد");
+      expect(extraCards).toContain("<bdi>٤</bdi> جهاز");
+      expect(extraCards).toContain("تركيب المظلات");
+      expect(extraCards).toContain("تهيئة المدخل");
+      expect(extraCards).not.toContain("جامع الفاروق");
+      expect(extraCards).not.toContain("جامع النور");
+      expect(extraCards).not.toContain("مطلوب لصلاة التراويح");
+      expect(extraCards).not.toContain("/mawasim/requests/");
       expect(staffHtml).not.toContain("مصارف الموسم الإضافية");
-      expect(staffHtml).toContain("توفير صوتيات");
-      expect(staffHtml).toContain("مطلوب لصلاة التراويح");
-      expect(staffHtml).toContain('href="/mawasim/requests/10/11"');
       expect(staffHtml).not.toContain("إجمالي المصارف:");
       expect(staffHtml).not.toContain("ر.س");
 
