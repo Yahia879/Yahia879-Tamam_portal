@@ -1,6 +1,16 @@
 import { escapeId } from "mysql2";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 
+export async function ensureMawasimPaymentPreviewColumn(db: Pick<Pool, "query">) {
+  const [columns] = await db.query<RowDataPacket[]>("SHOW COLUMNS FROM mawasim_requests LIKE 'paymentPreview'");
+  if (columns.length) return;
+  try {
+    await db.query("ALTER TABLE mawasim_requests ADD COLUMN paymentPreview BOOLEAN NOT NULL DEFAULT FALSE");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ER_DUP_FIELDNAME")) throw error;
+  }
+}
+
 export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS mawasim_seasons (
@@ -44,6 +54,7 @@ export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
       extraServices JSON NULL,
       specialRequest TEXT NULL,
       status ENUM('submitted','approved','scheduled','completed','rejected') NOT NULL DEFAULT 'submitted',
+      paymentPreview BOOLEAN NOT NULL DEFAULT FALSE,
       approved JSON NULL,
       serviceApprovals JSON NULL,
       reviewNote TEXT NULL,
@@ -65,6 +76,7 @@ export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
       CONSTRAINT mawasim_request_executor FOREIGN KEY (executedBy) REFERENCES users(id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await ensureMawasimPaymentPreviewColumn(db);
   const [menPhotoColumns] = await db.query<(RowDataPacket & { Null: "YES" | "NO" })[]>(
     "SHOW COLUMNS FROM mawasim_requests LIKE 'menPhoto'",
   );

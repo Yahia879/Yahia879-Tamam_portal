@@ -6,6 +6,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
+import { MawasimSettlementPage } from "@/features/mawasim/components/MawasimSettlementPage";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,7 +74,11 @@ type MawasimOrderDraft = inferRouterOutputs<AppRouter>["mawasim"]["disbursementD
 export default function NewDirectDisbursementOrder() {
   const search = useSearch();
   const params = new URLSearchParams(search);
-  if (params.get("source") === "mawasim") {
+  const source = params.get("source");
+  if (source === "mawasim-settlement" || source === "mawasim-stock") {
+    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"} preview={params.get("preview") === "1"} />;
+  }
+  if (source === "mawasim") {
     return <MawasimDirectOrder key={search} source={{
       seasonId: Number(params.get("seasonId")),
       requestId: Number(params.get("requestId")),

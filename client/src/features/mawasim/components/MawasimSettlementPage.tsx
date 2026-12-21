@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { Link, useLocation } from "wouter";
+import DashboardLayout from "@/components/DashboardLayout";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { usePermission } from "@/hooks/usePermission";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MawasimSettlementForm } from "./MawasimSettlementForm";
+import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
+import { MawasimWaterBalance } from "./MawasimWaterBalance";
+import { clearSettlementSelection, readSettlementSelection } from "../utils/settlementSelection";
+
+export function MawasimSettlementPage({ seasonId, stockOnly, preview }: { seasonId: number; stockOnly: boolean; preview: boolean }) {
+  const [, navigate] = useLocation();
+  const { user, loading } = useAuth();
+  const canManageStock = usePermission("mawasim.manage");
+  const [supplierId, setSupplierId] = useState<number | null>(null);
+  const validSeason = Number.isSafeInteger(seasonId) && seasonId > 0;
+  const tabUrl = validSeason ? `/mawasim?seasonId=${seasonId}&tab=disbursements${preview ? "&preview=1" : ""}` : "/mawasim";
+  const selection = validSeason && !stockOnly ? readSettlementSelection(user?.id, seasonId) : undefined;
+
+  return (
+    <DashboardLayout tabletNavigation>
+      <div className="mx-auto max-w-5xl p-4 sm:p-6" dir="rtl">
+        {loading ? <p role="status">جاري تحميل بيانات مواسم…</p> : stockOnly && validSeason ? (
+          <Card className="border-border/60 shadow-xs">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-3 sm:flex-row">
+              <CardTitle className="text-base">رصيد السقيا المسبق</CardTitle>
+              <Button asChild variant="outline"><Link href={tabUrl}>العودة إلى أوامر الإغلاق</Link></Button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="max-w-lg"><MawasimSupplierSelect seasonId={seasonId} supplierId={supplierId} onChange={setSupplierId} /></div>
+              {supplierId && <MawasimWaterBalance key={supplierId} seasonId={seasonId} supplierId={supplierId} canManage={canManageStock} />}
+            </CardContent>
+          </Card>
+        ) : selection ? <MawasimSettlementForm selection={selection} backUrl={tabUrl} onComplete={payment => {
+          clearSettlementSelection(user?.id, seasonId);
+          navigate(`/disbursement-orders/${payment.id}/print`, { replace: true });
+        }} /> : (
+          <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
+            <p role="alert">اختر أوامر الإغلاق في مواسم أولاً لتعبئة أمر الصرف.</p>
+            <Button asChild variant="outline"><Link href={tabUrl}>العودة إلى مواسم</Link></Button>
+          </CardContent></Card>
+        )}
+      </div>
+    </DashboardLayout>
+  );
+}

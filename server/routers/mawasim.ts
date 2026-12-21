@@ -386,9 +386,8 @@ async function listCompanyEmployees(db: Db): Promise<CompanyEmployeeOption[]> {
 
 async function querySeasonRequestsWithDetails(db: Db, seasonId: number, requestId?: number) {
   const applicantUsers = alias(users, "applicantUser");
-  const whereClause = requestId != null
-    ? and(eq(mawasimRequests.seasonId, seasonId), eq(mawasimRequests.id, requestId))
-    : eq(mawasimRequests.seasonId, seasonId);
+  const whereClause = and(eq(mawasimRequests.seasonId, seasonId), eq(mawasimRequests.paymentPreview, false),
+    requestId != null ? eq(mawasimRequests.id, requestId) : undefined);
   const rawRows = await db.select({
     ...requestFields,
     assignee: users.name,
@@ -621,12 +620,13 @@ async function lockedRequest(tx: Tx, input: z.infer<typeof requestInput>) {
   const season = await lockedSeason(tx, input.seasonId);
   const [request] = await tx.select(requestFields).from(mawasimRequests).where(and(
     eq(mawasimRequests.id, input.requestId), eq(mawasimRequests.seasonId, season.id),
+    eq(mawasimRequests.paymentPreview, false),
   )).for("update");
   if (!request) notFound();
   return { season, request };
 }
 function usage(db: Db | Tx, seasonId: number) {
-  return db.select(usageFields).from(mawasimRequests).where(eq(mawasimRequests.seasonId, seasonId));
+  return db.select(usageFields).from(mawasimRequests).where(and(eq(mawasimRequests.seasonId, seasonId), eq(mawasimRequests.paymentPreview, false)));
 }
 
 async function findExhaustedSeasonIds(db: Db, seasons: Awaited<ReturnType<typeof listSeasonsWithManager>>) {
@@ -639,6 +639,7 @@ async function findExhaustedSeasonIds(db: Db, seasons: Awaited<ReturnType<typeof
     .from(mawasimRequests)
     .where(and(
       inArray(mawasimRequests.seasonId, configuredSeasons.map(season => season.id)),
+      eq(mawasimRequests.paymentPreview, false),
       ne(mawasimRequests.status, "rejected"),
       or(isNotNull(mawasimRequests.approved), eq(mawasimRequests.status, "completed")),
     ));
@@ -934,6 +935,7 @@ export const mawasimRouter = router({
     await assertSeasonAccess(ctx.user, season);
     const [request] = await db.select({ menPhoto, womenPhoto }).from(mawasimRequests).where(and(
       eq(mawasimRequests.id, input.requestId), eq(mawasimRequests.seasonId, input.seasonId),
+      eq(mawasimRequests.paymentPreview, false),
     ));
     return request ?? notFound();
   }),
@@ -2076,7 +2078,7 @@ export const mawasimRouter = router({
     const prepared = await prepareMawasimSettlement(db, input);
     return { ...settlementDetails(season.title, prepared), seasonTitle: season.title,
       supplierName: prepared.supplier.name, accountName: prepared.supplier.bankAccountName || prepared.supplier.name,
-      bank: prepared.bank, ibanLastFour: prepared.iban.slice(-4), reports: prepared.reports,
+      bank: prepared.bank, ibanLastFour: prepared.iban.slice(-4), reports: prepared.reports, paymentPreview: prepared.paymentPreview,
       quantities: prepared.quantities, totalHalalas: prepared.totals.amountHalalas, items: prepared.items };
   }),
 
@@ -2110,6 +2112,7 @@ export const mawasimRouter = router({
       const season = await lockedSeason(tx, input.seasonId);
       await assertSeasonAccess(ctx.user, season);
       const prepared = await prepareMawasimSettlement(tx, toSettlementDraft(input), true);
+      if (prepared.paymentPreview) invalid("أوامر الإغلاق التجريبية مخصصة لمعاينة نموذج الصرف فقط.");
       assertMawasimSettlementTotals(input, prepared);
       const { title, description, services } = settlementDetails(season.title, prepared);
       const payment = await insertMawasimPayment(tx, {
@@ -2149,7 +2152,7 @@ export const mawasimRouter = router({
     if (!season) notFound();
     await assertSeasonAccess(ctx.user, season);
     const [request] = await db.select({ mosqueName: mawasimRequests.mosqueName, workOrders: mawasimRequests.workOrders, extraServices: mawasimRequests.extraServices })
-      .from(mawasimRequests).where(and(eq(mawasimRequests.id, input.requestId), eq(mawasimRequests.seasonId, season.id)));
+      .from(mawasimRequests).where(and(eq(mawasimRequests.id, input.requestId), eq(mawasimRequests.seasonId, season.id), eq(mawasimRequests.paymentPreview, false)));
     if (!request) notFound();
     const { workOrder, closure } = getPayableWorkOrder(request.workOrders ?? [], input.workOrderId, request.extraServices);
     const [supplier] = workOrder.supplierId ? await db.select({

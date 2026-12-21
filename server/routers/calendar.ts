@@ -30,6 +30,7 @@ async function getMawasimAppointments(db: NonNullable<Awaited<ReturnType<typeof 
     .leftJoin(users, eq(mawasimRequests.assignedTo, users.id))
     .where(and(
       ne(mawasimRequests.status, "rejected"),
+      eq(mawasimRequests.paymentPreview, false),
       or(sql`JSON_LENGTH(${mawasimRequests.workOrders}) > 0`, and(
         sql`${mawasimRequests.scheduledFor} IS NOT NULL`,
         scope.startDate ? gte(mawasimRequests.scheduledFor, scope.startDate) : undefined,

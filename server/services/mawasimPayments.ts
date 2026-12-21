@@ -49,7 +49,7 @@ export async function readMawasimPaymentSupplier(db: Db | Tx, supplierId: number
 
 const paymentRequestFields = {
   id: mawasimRequests.id, mosqueName: mawasimRequests.mosqueName, workOrders: mawasimRequests.workOrders,
-  extraServices: mawasimRequests.extraServices,
+  extraServices: mawasimRequests.extraServices, paymentPreview: mawasimRequests.paymentPreview,
 };
 
 function requestsWithOrders(db: Db | Tx, seasonId: number) {
@@ -93,6 +93,7 @@ export async function listMawasimSettlementCandidates(db: Db, input: BatchFilter
       ...totals, requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber,
       mosqueName: request.mosqueName, closedAt: order.closure!.closedAt, unassigned: order.supplierId == null,
       supplierId: order.supplierId ?? null, contractorName: order.contractorName ?? null,
+      paymentPreview: request.paymentPreview,
       quantities: quantitiesByService(items),
     }];
   }));
@@ -129,14 +130,16 @@ export function toSettlementDraft(input: BatchInput): SettlementDraft {
 
 export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDraft, lock = false) {
   const supplier = await readMawasimPaymentSupplier(db, input.supplierId);
-  const bank = supplier.bankName?.trim();
-  const iban = supplier.iban?.replace(/\s/g, "").toUpperCase();
-  if (!bank || !iban || !/^SA\d{22}$/.test(iban)) invalid("حدّث اسم البنك ورقم الآيبان السعودي في سجل المورد أو المقاول قبل إصدار الدفعة.");
+  const bank = supplier.bankName?.trim() ?? "";
+  const iban = supplier.iban?.replace(/\s/g, "").toUpperCase() ?? "";
   const requestIds = Array.from(new Set(input.entries.map(entry => entry.requestId)));
   const query = db.select(paymentRequestFields).from(mawasimRequests).where(and(
     eq(mawasimRequests.seasonId, input.seasonId), inArray(mawasimRequests.id, requestIds),
   )).orderBy(asc(mawasimRequests.id));
   const requests = await (lock ? query.for("update") : query);
+  const paymentPreview = requests.some(request => request.paymentPreview);
+  if (paymentPreview && requests.some(request => !request.paymentPreview)) invalid("اختر أوامر الإغلاق التجريبية في معاينة مستقلة.");
+  if (!paymentPreview && (!bank || !/^SA\d{22}$/.test(iban))) invalid("حدّث اسم البنك ورقم الآيبان السعودي في سجل المورد أو المقاول قبل إصدار الدفعة.");
   const requestsById = new Map(requests.map(request => [request.id, request]));
   const selected = new Map<number, Map<string, SeasonalService[]>>();
   const items: PayableItem[] = [];
@@ -147,6 +150,7 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
     const request = requestsById.get(entry.requestId);
     const order = request?.workOrders?.find(order => order.id === entry.workOrderId);
     if (!request || !order?.closure) invalid("تغيّرت تقارير الإغلاق المحددة. راجع الدفعة مرة أخرى.");
+    if (!isPayeeMatch(order, supplier)) invalid("أحد أوامر الإغلاق مرتبط بمورد آخر. اختر المورد المطابق أو عدّل التحديد.");
     const payable = payableItems(order, request.extraServices, input.services, supplier);
     if (summarizeItems(payable.map(({ item }) => item)).amountHalalas <= 0) invalid("أحد التقارير غير مستحق لهذه الدفعة أو سبق تسويته. حدّث القائمة.");
     ids.set(entry.workOrderId, Array.from(new Set(payable.map(({ service }) => service))));
@@ -154,7 +158,7 @@ export async function prepareMawasimSettlement(db: Db | Tx, input: SettlementDra
     reports.push({ requestId: request.id, workOrderId: order.id, orderNumber: order.orderNumber, mosqueName: request.mosqueName, closedAt: order.closure.closedAt });
     items.push(...payable);
   }
-  return { supplier, bank, iban, totals: summarizeItems(items.map(({ item }) => item)), quantities: quantitiesByService(items),
+  return { supplier, bank, iban, paymentPreview, totals: summarizeItems(items.map(({ item }) => item)), quantities: quantitiesByService(items),
     requests, selected, reports, items: groupedPaymentItems(items) };
 }
 

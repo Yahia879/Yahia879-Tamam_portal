@@ -36,6 +36,7 @@ export const mawasimRequests = mysqlTable("mawasim_requests", {
   extraServices: seasonalJson<SeasonalExtraServiceItem[]>("extraServices"),
   specialRequest: text("specialRequest"),
   status: mysqlEnum("status", seasonalRequestStatuses).notNull().default("submitted"),
+  paymentPreview: boolean("paymentPreview").notNull().default(false),
   approved: seasonalJson<SeasonalQuantities>("approved"),
   serviceApprovals: seasonalJson<SeasonalServiceApprovals>("serviceApprovals"),
   reviewNote: text("reviewNote"),

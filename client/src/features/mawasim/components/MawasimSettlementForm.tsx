@@ -1,23 +1,26 @@
+import { useState } from "react";
 import { Link } from "wouter";
 import { ArrowRight, Banknote, FileText } from "lucide-react";
 import { toast } from "sonner";
-import type { z } from "zod";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { seasonalServices } from "@shared/mawasim";
-import type { settlementDraftSchema } from "@shared/mawasimPayments";
+import type { SettlementSelection } from "../utils/settlementSelection";
+import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 
 const display = (value: number) => value.toLocaleString("ar-SA", { maximumFractionDigits: 2 });
 
-export function MawasimSettlementForm({ draft, backUrl, onComplete }: {
-  draft: z.infer<typeof settlementDraftSchema>;
+export function MawasimSettlementForm({ selection, backUrl, onComplete }: {
+  selection: SettlementSelection;
   backUrl: string;
   onComplete: (payment: { id: number; orderNumber: string }) => void;
 }) {
+  const [supplierId, setSupplierId] = useState<number | null>(null);
+  const draft = { ...selection, supplierId: supplierId ?? 0 };
   const utils = trpc.useUtils();
-  const preview = trpc.mawasim.settlementDraft.useQuery(draft, { retry: false });
+  const preview = trpc.mawasim.settlementDraft.useQuery(draft, { enabled: supplierId !== null, retry: false });
   const issue = trpc.mawasim.createSettlement.useMutation({
     onSuccess: result => {
       void utils.mawasim.settlementCandidates.invalidate();
@@ -32,7 +35,7 @@ export function MawasimSettlementForm({ draft, backUrl, onComplete }: {
       void preview.refetch();
     },
   });
-  const data = preview.isError ? undefined : preview.data;
+  const data = supplierId === null || preview.isError ? undefined : preview.data;
 
   return (
     <Card className="border-border/60 shadow-xs">
@@ -45,15 +48,20 @@ export function MawasimSettlementForm({ draft, backUrl, onComplete }: {
           : <Button asChild variant="outline"><Link href={backUrl}><ArrowRight className="size-4" /> العودة إلى أوامر الإغلاق</Link></Button>}
       </CardHeader>
       <CardContent className="space-y-5">
+        <div className="max-w-lg">
+          <MawasimSupplierSelect seasonId={selection.seasonId} supplierId={supplierId} onChange={setSupplierId} disabled={issue.isPending} />
+        </div>
+        {supplierId === null && <p className="text-sm text-muted-foreground">اختر المورد أو المقاول لتعبئة بيانات أمر الصرف.</p>}
         {preview.isLoading && <p role="status" className="text-sm text-muted-foreground">جاري تعبئة أمر الصرف…</p>}
         {preview.isError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{preview.error.message}</p>}
         {data && (
           <form className="space-y-5" onSubmit={event => {
             event.preventDefault();
-            if (issue.isPending || preview.isFetching) return;
+            if (issue.isPending || preview.isFetching || data.paymentPreview) return;
             issue.mutate({ ...draft, expectedTotalHalalas: data.totalHalalas, expectedQuantities: data.quantities });
           }}>
             <section aria-label="بيانات أمر الصرف" className="space-y-3 rounded-xl border bg-muted/25 p-4">
+              {data.paymentPreview && <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-sm font-semibold">تقارير تجريبية لمعاينة النموذج فقط.</p>}
               <h3 className="font-bold">{data.title}</h3>
               <p className="text-sm text-muted-foreground">{data.description}</p>
               <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -90,7 +98,7 @@ export function MawasimSettlementForm({ draft, backUrl, onComplete }: {
                 <p className="text-sm font-bold">المبلغ الإجمالي {display(data.totalHalalas / 100)} ريال</p>
                 <p className="text-xs text-muted-foreground">{data.services.map(service => `${seasonalServices[service].label} ${display((data.quantities[service] ?? 0) / 100)} ${seasonalServices[service].unit}`).join(" · ")}</p>
               </div>
-              <Button type="submit" disabled={issue.isPending || preview.isFetching}>{issue.isPending ? "جاري الإصدار…" : "إصدار أمر الصرف للاعتماد"}</Button>
+              <Button type="submit" disabled={data.paymentPreview || issue.isPending || preview.isFetching}>{issue.isPending ? "جاري الإصدار…" : "إصدار أمر الصرف للاعتماد"}</Button>
             </div>
           </form>
         )}

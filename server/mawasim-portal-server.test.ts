@@ -1192,6 +1192,35 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
+  it("lets an authorized user preview a demo report with a selected supplier without issuing or notifying", async () => {
+    notifMocks.notifyDisbursementOrderCreation.mockClear();
+    notifMocks.createNotification.mockClear();
+    state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    state.paymentSuppliers = [{ id: 7, name: "المورد المختار", bankName: null, iban: null }];
+    state.paymentRequests = [{ id: 115, paymentPreview: true, mosqueName: "تجريبي · مسجد النور", extraServices: null,
+      workOrders: [{ id: "demo-water", orderNumber: "WO-DEMO-115-01", status: "completed", services: ["water"],
+        closure: { closedAt: "2026-04-20", totalAmountSar: 500, items: [{ id: "water", kind: "standard", service: "water",
+          label: "السقيا", unit: "كرتون", actualQuantity: 50, actualAmountSar: 500, unitPriceSar: 10 }] },
+      }],
+    }];
+    try {
+      const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
+      const selection = { seasonId: 10, supplierId: 7, services: ["water" as const], entries: [{ requestId: 115, workOrderId: "demo-water" }] };
+      const draft = await admin.settlementDraft(selection);
+      expect(draft).toMatchObject({ paymentPreview: true, supplierName: "المورد المختار", totalHalalas: 50_000 });
+      await expect(admin.createSettlement({ ...selection, expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(state.insertedByTable.some(entry => entry.table === disbursementOrders)).toBe(false);
+      expect(notifMocks.notifyDisbursementOrderCreation).not.toHaveBeenCalled();
+      expect(notifMocks.createNotification).not.toHaveBeenCalled();
+    } finally {
+      state.grantedPermissions = null;
+      state.paymentRequests = null;
+      state.paymentSuppliers = [];
+    }
+  });
+
   it("dispatches Mawasim beneficiary and role arrival notifications on submit and review", async () => {
     notifMocks.createNotification.mockClear();
     state.allowAdmin = true;

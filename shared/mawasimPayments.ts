@@ -10,9 +10,10 @@ export const settlementEntriesSchema = z.array(z.object({ requestId: settlementI
   .min(1).max(MAX_MAWASIM_SETTLEMENT_REPORTS);
 export const settlementServicesSchema = z.array(settlementServiceSchema).min(1).max(seasonalServiceIds.length)
   .refine(services => new Set(services).size === services.length);
-export const settlementDraftSchema = z.object({
-  seasonId: settlementId, supplierId: settlementId, services: settlementServicesSchema, entries: settlementEntriesSchema,
+export const settlementSelectionSchema = z.object({
+  seasonId: settlementId, services: settlementServicesSchema, entries: settlementEntriesSchema,
 });
+export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId });
 export const settlementQuantitiesSchema = z.partialRecord(settlementServiceSchema, z.number().int().nonnegative());
 
 export function mawasimSettlementService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {

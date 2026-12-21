@@ -707,7 +707,7 @@ export default function MawasimStaff() {
               )}
               {canOpenDisbursements && <TabsContent value="disbursements">
                 {dashboard.isPlaceholderData && seasonId !== season.id ? <p role="status" className="text-sm text-muted-foreground">جاري تحميل الموسم…</p>
-                  : <MawasimSettlementCard key={season.id} seasonId={season.id} canManageStock={canManage} />}
+                  : <MawasimSettlementCard key={season.id} seasonId={season.id} />}
               </TabsContent>}
               <TabsContent value="overview" className="space-y-6">
             {/* KPI Overview */}

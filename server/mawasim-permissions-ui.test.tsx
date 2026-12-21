@@ -218,33 +218,32 @@ it.each([
   }
 });
 
-it("renders the payment tab and opens its populated draft within the same Mawasim route", () => {
+it("lists demo reports in Mawasim and offers supplier selection on the direct order page", () => {
   state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
-  state.search = "seasonId=10&tab=disbursements";
+  state.search = "seasonId=10&tab=disbursements&preview=1";
   const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
-  state.data["mawasim.settlementCandidates"] = [{ ...report, quantities: { carpet: 10000 }, amountHalalas: 50000 }];
+  state.data["mawasim.settlementCandidates"] = [{ ...report, quantities: { carpet: 10000 }, amountHalalas: 50000, paymentPreview: true }];
   const list = renderToStaticMarkup(<MawasimStaff />);
   expect(list).toContain("أوامر الصرف");
   expect(list).toContain("أوامر الإغلاق المستحقة");
   expect(list).toContain("WO-12-01");
   expect(list).toContain("إنشاء أمر صرف");
+  expect(list).toContain("تقارير تجريبية للمعاينة");
+  expect(list).not.toContain("اختر من سجل الموردين");
   expect(list).not.toContain("إصدار أمر الصرف للاعتماد");
 
-  state.search = "seasonId=10&tab=disbursements&view=new";
-  state.data["mawasim.settlementDraft"] = {
-    title: "دفعة غسيل الفرش", description: "غسيل الفرش 100 م²", seasonTitle: "موسم رمضان 1448",
-    supplierName: "مقاول التجربة", accountName: "مقاول التجربة", bank: "مصرف التجربة", ibanLastFour: "0123",
-    quantities: { carpet: 10000 }, services: ["carpet"], reports: [report], totalHalalas: 50000,
-    items: [{ id: "carpet-1", itemName: "غسيل الفرش", quantity: 100, unit: "م²", unitPrice: 5, totalPrice: 500 }],
-  };
+  state.search = "source=mawasim-settlement&seasonId=10&preview=1";
+  state.data["mawasim.paymentSuppliers"] = [{ id: 7, name: "مقاول التجربة", commercialRegister: "1234" }];
   const previousWindow = globalThis.window;
-  vi.stubGlobal("window", { sessionStorage: { getItem: () => JSON.stringify({ seasonId: 10, supplierId: 7, services: ["carpet"], entries: [report] }) } });
+  vi.stubGlobal("window", { sessionStorage: { getItem: () => JSON.stringify({ seasonId: 10, services: ["carpet"], entries: [report] }) } });
   try {
-    const form = renderToStaticMarkup(<MawasimStaff />);
-    expect(form).toContain("مقاول التجربة");
-    expect(form).toContain("دفعة غسيل الفرش");
-    expect(form).toContain("إصدار أمر الصرف للاعتماد");
-    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements"');
+    const form = renderToStaticMarkup(<NewDirectDisbursementOrder />);
+    expect(form).toContain("المورد أو المقاول");
+    expect(form).toContain("اختر المورد أو المقاول لتعبئة بيانات أمر الصرف.");
+    expect(form).not.toContain("إصدار أمر الصرف للاعتماد");
+    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements&amp;preview=1"');
+    expect(state.queries).toContainEqual({ path: "mawasim.paymentSuppliers", enabled: true });
+    expect(state.queries).toContainEqual({ path: "mawasim.settlementDraft", enabled: false });
   } finally {
     vi.stubGlobal("window", previousWindow);
   }
