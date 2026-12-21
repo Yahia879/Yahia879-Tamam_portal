@@ -13,7 +13,7 @@ export const settlementServicesSchema = z.array(settlementServiceSchema).min(1).
 export const settlementSelectionSchema = z.object({
   seasonId: settlementId, services: settlementServicesSchema, entries: settlementEntriesSchema,
 });
-export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId });
+export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId.optional() });
 export const settlementQuantitiesSchema = z.partialRecord(settlementServiceSchema, z.number().int().nonnegative());
 
 export function mawasimSettlementService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {

@@ -218,7 +218,7 @@ it.each([
   }
 });
 
-it("lists demo and actual reports together in Mawasim and offers supplier selection on the direct order page", () => {
+it("opens the direct order form with Mawasim details and empty beneficiary fields", () => {
   state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
   state.search = "seasonId=10&tab=disbursements";
   const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
@@ -238,17 +238,23 @@ it("lists demo and actual reports together in Mawasim and offers supplier select
   expect(list).not.toContain("إصدار أمر الصرف للاعتماد");
 
   state.search = "source=mawasim-settlement&seasonId=10";
-  state.data["mawasim.paymentSuppliers"] = [{ id: 7, name: "مقاول التجربة", commercialRegister: "1234" }];
+  state.data["mawasim.settlementDraft"] = { title: "دفعة مواسم مجمّعة", description: "غسيل الفرش 100 م²", mainProjectName: "برنامج مواسم",
+    customProjectName: "موسم رمضان", amount: 500, totalHalalas: 50000, quantities: { carpet: 10000 }, reports: [report],
+    items: [{ id: "carpet-1", itemName: "غسيل الفرش", unit: "م²", quantity: 100, unitPrice: 5, totalPrice: 500 }], paymentPreview: true };
   const previousWindow = globalThis.window;
   vi.stubGlobal("window", { sessionStorage: { getItem: () => JSON.stringify({ seasonId: 10, services: ["carpet"], entries: [report] }) } });
   try {
     const form = renderToStaticMarkup(<NewDirectDisbursementOrder />);
-    expect(form).toContain("المورد أو المقاول");
-    expect(form).toContain("اختر المورد أو المقاول لتعبئة بيانات أمر الصرف.");
-    expect(form).not.toContain("إصدار أمر الصرف للاعتماد");
-    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements"');
-    expect(state.queries).toContainEqual({ path: "mawasim.paymentSuppliers", enabled: true });
-    expect(state.queries).toContainEqual({ path: "mawasim.settlementDraft", enabled: false });
+    expect(form).toContain("إضافة أمر صرف مباشر");
+    expect(form).toContain('value="دفعة مواسم مجمّعة"');
+    expect(form).toContain('value="موسم رمضان"');
+    expect(form).toContain('value="500"');
+    expect(form).toContain("WO-12-01");
+    expect(form).toMatch(/<input[^>]*placeholder="الاسم الثلاثي أو اسم الشركة"[^>]*value=""/);
+    expect(form).toMatch(/<input[^>]*placeholder="SA\.\.\."[^>]*value=""/);
+    expect(form).not.toContain("اختر المورد أو المقاول");
+    expect(state.queries).not.toContainEqual({ path: "mawasim.paymentSuppliers", enabled: true });
+    expect(state.queries).toContainEqual({ path: "mawasim.settlementDraft", enabled: true });
   } finally {
     vi.stubGlobal("window", previousWindow);
   }

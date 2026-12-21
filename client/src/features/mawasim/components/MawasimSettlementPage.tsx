@@ -1,23 +1,31 @@
-import { useState } from "react";
-import { Link, useLocation } from "wouter";
+import { useState, type ReactNode } from "react";
+import { Link } from "wouter";
+import { skipToken } from "@tanstack/react-query";
 import DashboardLayout from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { MawasimSettlementForm } from "./MawasimSettlementForm";
+import type { MawasimSettlementDraft } from "./MawasimSettlementSummary";
 import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 import { MawasimWaterBalance } from "./MawasimWaterBalance";
-import { clearSettlementSelection, readSettlementSelection } from "../utils/settlementSelection";
+import { readSettlementSelection, type SettlementSelection } from "../utils/settlementSelection";
+import { trpc } from "@/lib/trpc";
 
-export function MawasimSettlementPage({ seasonId, stockOnly }: { seasonId: number; stockOnly: boolean }) {
-  const [, navigate] = useLocation();
+export function MawasimSettlementPage({ seasonId, stockOnly, renderOrder }: {
+  seasonId: number;
+  stockOnly: boolean;
+  renderOrder: (selection: SettlementSelection, draft: MawasimSettlementDraft, backUrl: string) => ReactNode;
+}) {
   const { user, loading } = useAuth();
   const canManageStock = usePermission("mawasim.manage");
   const [supplierId, setSupplierId] = useState<number | null>(null);
   const validSeason = Number.isSafeInteger(seasonId) && seasonId > 0;
   const tabUrl = validSeason ? `/mawasim?seasonId=${seasonId}&tab=disbursements` : "/mawasim";
   const selection = validSeason && !stockOnly ? readSettlementSelection(user?.id, seasonId) : undefined;
+  const draft = trpc.mawasim.settlementDraft.useQuery(selection ?? skipToken, { enabled: Boolean(selection), retry: false });
+
+  if (selection && draft.data && !draft.isError) return renderOrder(selection, draft.data, tabUrl);
 
   return (
     <DashboardLayout tabletNavigation>
@@ -33,12 +41,10 @@ export function MawasimSettlementPage({ seasonId, stockOnly }: { seasonId: numbe
               {supplierId && <MawasimWaterBalance key={supplierId} seasonId={seasonId} supplierId={supplierId} canManage={canManageStock} />}
             </CardContent>
           </Card>
-        ) : selection ? <MawasimSettlementForm selection={selection} backUrl={tabUrl} onComplete={payment => {
-          clearSettlementSelection(user?.id, seasonId);
-          navigate(`/disbursement-orders/${payment.id}/print`, { replace: true });
-        }} /> : (
+        ) : (
           <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
-            <p role="alert">اختر أوامر الإغلاق في مواسم أولاً لتعبئة أمر الصرف.</p>
+            {selection && !draft.isError ? <p role="status">جاري تعبئة أمر الصرف من أوامر الإغلاق…</p>
+              : <p role="alert">{draft.error?.message || "اختر أوامر الإغلاق في مواسم أولاً لتعبئة أمر الصرف."}</p>}
             <Button asChild variant="outline"><Link href={tabUrl}>العودة إلى مواسم</Link></Button>
           </CardContent></Card>
         )}

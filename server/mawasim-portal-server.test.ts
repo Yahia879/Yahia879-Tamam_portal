@@ -1165,26 +1165,45 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     ];
     try {
       const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
-      const draft = { seasonId: 10, supplierId: 7, services: ["carpet", "audio"] as const,
+      const draft = { seasonId: 10, services: ["carpet", "audio"] as const,
         entries: [{ requestId: 111, workOrderId: carpet.id }, { requestId: 112, workOrderId: audio.id }] };
       const input = { ...draft, services: [...draft.services] };
       const candidates = await admin.settlementCandidates({ seasonId: 10, services: input.services });
       expect(candidates).toHaveLength(2);
       const preview = await admin.settlementDraft(input);
-      expect(preview).toMatchObject({ supplierName: "المقاول", ibanLastFour: "0123", totalHalalas: 100_000, quantities: { carpet: 15_000, audio: 100 },
+      expect(preview).toMatchObject({ supplierName: "", bank: "", ibanLastFour: "", accountName: "", totalHalalas: 100_000, quantities: { carpet: 15_000, audio: 100 },
         items: [{ quantity: 150, unit: "م²" }, { quantity: 1, unit: "مسجد" }] });
       expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toHaveLength(0);
-      await expect(admin.createSettlement({ ...input, expectedQuantities: { carpet: 15_100 }, expectedTotalHalalas: preview.totalHalalas }))
+      const beneficiary = { name: "المقاول", bank: "المصرف", iban: "SA4420000001234567890123", accountName: "المقاول" };
+      const issue = { ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas, beneficiary,
+        formDetails: { title: "دفعة مواسم", description: "غسيل الفرش والصوتيات", customProjectName: "رمضان", fundingSupport: "", date: "2026-04-20" } };
+      await expect(admin.createSettlement({ ...issue, expectedQuantities: { carpet: 15_100 } }))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
       state.paymentRequests[1].workOrders[0] = { ...audio, supplierId: 8 };
-      await expect(admin.createSettlement({ ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas }))
+      await expect(admin.createSettlement(issue))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
       state.paymentRequests[1].workOrders[0] = audio;
-      const order = await admin.createSettlement({ ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas });
+      await expect(admin.createSettlement({ ...issue, beneficiary: { ...beneficiary, iban: "SA0000000000000000000000" } }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const order = await admin.createSettlement(issue);
       expect(order.amount).toBe(1000);
       expect(state.insertedByTable.filter(entry => entry.table === disbursementOrders)).toHaveLength(1);
       expect(state.updatedMosques.at(-2)?.vals.workOrders[0].closure.batchSettlements.carpet.orderId).toBe(order.id);
       expect(state.updatedMosques.at(-1)?.vals.workOrders[0].closure.batchSettlements.audio.orderId).toBe(order.id);
+
+      const unassigned = { ...carpet, id: "WO-113-01", supplierId: null };
+      state.paymentSuppliers = [];
+      state.paymentRequests.push({ id: 113, mosqueName: "مسجد الرحمة", extraServices: null, workOrders: [unassigned] });
+      const manualBeneficiary = { ...beneficiary, name: "منفذ الغسيل", accountName: "منفذ الغسيل" };
+      const manualOrder = await admin.createSettlement({
+        ...issue, services: ["carpet"], entries: [{ requestId: 113, workOrderId: unassigned.id }],
+        expectedQuantities: { carpet: 15_000 }, expectedTotalHalalas: 75_000, beneficiary: manualBeneficiary,
+      });
+      expect(manualOrder.amount).toBe(750);
+      expect(state.updatedMosques.at(-1)?.vals.workOrders[0]).toMatchObject({
+        supplierId: null, contractorName: manualBeneficiary.name,
+        closure: { batchSettlements: { carpet: { orderId: manualOrder.id } } },
+      });
     } finally {
       state.grantedPermissions = null;
       state.paymentRequests = null;
@@ -1192,7 +1211,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("lets an authorized user preview a demo report with a selected supplier without issuing or notifying", async () => {
+  it("previews a demo report before receiving beneficiary information and blocks issue and notifications", async () => {
     notifMocks.notifyDisbursementOrderCreation.mockClear();
     notifMocks.createNotification.mockClear();
     state.grantedPermissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
@@ -1206,11 +1225,14 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }];
     try {
       const admin = callerFor({ id: 1, role: "super_admin", requesterType: null });
-      const selection = { seasonId: 10, supplierId: 7, services: ["water" as const], entries: [{ requestId: 115, workOrderId: "demo-water" }] };
+      const selection = { seasonId: 10, services: ["water" as const], entries: [{ requestId: 115, workOrderId: "demo-water" }] };
       const draft = await admin.settlementDraft(selection);
-      expect(draft).toMatchObject({ paymentPreview: true, supplierName: "المورد المختار", totalHalalas: 50_000 });
-      await expect(admin.createSettlement({ ...selection, expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas }))
-        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(draft).toMatchObject({ paymentPreview: true, supplierName: "", totalHalalas: 50_000 });
+      await expect(admin.createSettlement({
+        ...selection, expectedQuantities: draft.quantities, expectedTotalHalalas: draft.totalHalalas,
+        beneficiary: { name: "مستفيد تجريبي", bank: "المصرف", iban: "SA4420000001234567890123", accountName: "مستفيد تجريبي" },
+        formDetails: { title: draft.title, description: draft.description, customProjectName: draft.seasonTitle, fundingSupport: "", date: "2026-04-20" },
+      })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "أوامر الإغلاق التجريبية مخصصة لمعاينة نموذج الصرف فقط." });
       expect(state.insertedByTable.some(entry => entry.table === disbursementOrders)).toBe(false);
       expect(notifMocks.notifyDisbursementOrderCreation).not.toHaveBeenCalled();
       expect(notifMocks.createNotification).not.toHaveBeenCalled();

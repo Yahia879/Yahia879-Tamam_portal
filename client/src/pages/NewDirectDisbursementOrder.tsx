@@ -7,6 +7,8 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
 import { MawasimSettlementPage } from "@/features/mawasim/components/MawasimSettlementPage";
+import { MawasimSettlementSummary, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementSummary";
+import { clearSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,13 +72,17 @@ const SADAD_BILLERS: Record<string, string> = {
 
 type MawasimOrderSource = inferRouterInputs<AppRouter>["mawasim"]["disbursementDraft"];
 type MawasimOrderDraft = inferRouterOutputs<AppRouter>["mawasim"]["disbursementDraft"];
+type MawasimFormContext =
+  | { kind: "single"; source: MawasimOrderSource; draft: MawasimOrderDraft; returnUrl: string }
+  | { kind: "batch"; source: SettlementSelection; draft: MawasimSettlementDraft; returnUrl: string };
 
 export default function NewDirectDisbursementOrder() {
   const search = useSearch();
   const params = new URLSearchParams(search);
   const source = params.get("source");
   if (source === "mawasim-settlement" || source === "mawasim-stock") {
-    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"} />;
+    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"}
+      renderOrder={(selection, draft, returnUrl) => <DirectOrderForm mawasim={{ kind: "batch", source: selection, draft, returnUrl }} />} />;
   }
   if (source === "mawasim") {
     return <MawasimDirectOrder key={search} source={{
@@ -94,7 +100,7 @@ function MawasimDirectOrder({ source }: { source: MawasimOrderSource }) {
     Number.isSafeInteger(source.requestId) && source.requestId > 0 &&
     source.workOrderId.length > 0 && source.workOrderId.length <= 64;
   const draft = trpc.mawasim.disbursementDraft.useQuery(source, { enabled: valid, retry: false });
-  if (draft.data) return <DirectOrderForm mawasim={{ source, draft: draft.data, returnUrl }} />;
+  if (draft.data) return <DirectOrderForm mawasim={{ kind: "single", source, draft: draft.data, returnUrl }} />;
 
   return (
     <DashboardLayout tabletNavigation>
@@ -108,13 +114,13 @@ function MawasimDirectOrder({ source }: { source: MawasimOrderSource }) {
   );
 }
 
-function DirectOrderForm({ mawasim }: {
-  mawasim?: { source: MawasimOrderSource; draft: MawasimOrderDraft; returnUrl: string };
-}) {
+function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
   const { user } = useAuth();
   const [, navigate] = useLocation();
   const search = useSearch();
   const utils = trpc.useUtils();
+  const singleDraft = mawasim?.kind === "single" ? mawasim.draft : undefined;
+  const batch = mawasim?.kind === "batch" ? mawasim : undefined;
 
   // الحالات والخطوات
   const [step, setStep] = useState<number>(1);
@@ -147,10 +153,10 @@ function DirectOrderForm({ mawasim }: {
     linkUrl: "",
     
     // بيانات المستفيد
-    beneficiaryName: mawasim?.draft.beneficiaryName ?? "",
-    beneficiaryBank: mawasim?.draft.beneficiaryBank ?? "",
-    beneficiaryIban: mawasim?.draft.beneficiaryIban ?? "",
-    bankAccountName: mawasim?.draft.bankAccountName ?? "",
+    beneficiaryName: singleDraft?.beneficiaryName ?? "",
+    beneficiaryBank: singleDraft?.beneficiaryBank ?? "",
+    beneficiaryIban: singleDraft?.beneficiaryIban ?? "",
+    bankAccountName: singleDraft?.bankAccountName ?? "",
     sadadNumber: "",
     billerCode: "",
     billerName: "",
@@ -339,12 +345,25 @@ function DirectOrderForm({ mawasim }: {
     },
     onError: error => toast.error(error.message),
   });
-  const isSaving = createDirectOrderMutation.isPending || createMawasimOrder.isPending;
+  const createMawasimSettlement = trpc.mawasim.createSettlement.useMutation({
+    onSuccess: data => {
+      if (batch) clearSettlementSelection(user?.id, batch.source.seasonId);
+      toast.success(`تم إصدار أمر الصرف رقم ${data.orderNumber}.`);
+      void utils.mawasim.settlementCandidates.invalidate();
+      void utils.mawasim.staff.invalidate();
+      void utils.mawasim.workOrder.invalidate();
+      void utils.disbursements.invalidate();
+      navigate(`/disbursement-orders/${data.id}/print`, { replace: true });
+    },
+    onError: error => toast.error(error.message),
+  });
+  const isSaving = createDirectOrderMutation.isPending || createMawasimOrder.isPending || createMawasimSettlement.isPending;
 
   // معالجة تغيير اسم المستفيد والبحث عن مورد متطابق للتعبئة التلقائية
   const handleBeneficiaryNameChange = (val: string) => {
     setFormData(prev => {
-      const matched = allSuppliers?.find(s => s.name.trim() === val.trim());
+      const matches = allSuppliers?.filter(s => s.name.trim() === val.trim());
+      const matched = batch && matches?.length !== 1 ? undefined : matches?.[0];
       if (mawasim && prev.beneficiaryName.trim() !== val.trim()) {
         return {
           ...prev,
@@ -431,7 +450,7 @@ function DirectOrderForm({ mawasim }: {
     }
 
     if (!formData.mainProjectName) missing.push("اسم المشروع الرئيسي");
-    if (!formData.fundingSupport) missing.push("التمويل / الدعم");
+    if (!batch && !formData.fundingSupport) missing.push("التمويل / الدعم");
     if (!formData.title) missing.push("عنوان أمر الصرف");
     if (formData.amount <= 0) missing.push("المبلغ الإجمالي");
     if (!formData.dateMiladi) missing.push("تاريخ الصرف");
@@ -474,7 +493,23 @@ function DirectOrderForm({ mawasim }: {
       }
     }
 
-    if (mawasim) {
+    if (batch) {
+      if (batch.draft.paymentPreview || isSaving) return;
+      createMawasimSettlement.mutate({
+        ...batch.source,
+        expectedTotalHalalas: batch.draft.totalHalalas,
+        expectedQuantities: batch.draft.quantities,
+        beneficiary: { name: formData.beneficiaryName, bank: formData.beneficiaryBank, iban: formData.beneficiaryIban, accountName: formData.bankAccountName },
+        formDetails: {
+          title: formData.title, description: formData.requiredWorksDesc, customProjectName: formData.customProjectName,
+          fundingSupport: formData.fundingSupport, date: formData.dateMiladi,
+          ...(formData.linkUrl.trim() ? { attachment: { name: formData.linkName.trim() || "رابط خارجي", url: formData.linkUrl.trim() } } : {}),
+        },
+      });
+      return;
+    }
+
+    if (mawasim?.kind === "single") {
       const beneficiaryName = formData.beneficiaryName.trim();
       const supplierId = beneficiaryName === mawasim.draft.beneficiaryName.trim()
         ? mawasim.draft.supplierId
@@ -875,7 +910,7 @@ function DirectOrderForm({ mawasim }: {
 
                   {/* التمويل / الدعم */}
                   <div className="space-y-2 text-right">
-                    <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">التمويل / الدعم *</Label>
+                    <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">التمويل / الدعم{!batch && " *"}</Label>
                     <Select
                       value={formData.fundingSupport || ""}
                       onValueChange={(value) => setFormData({ ...formData, fundingSupport: value })}
@@ -960,6 +995,8 @@ function DirectOrderForm({ mawasim }: {
                     />
                   </div>
                 </div>
+
+                {batch && <MawasimSettlementSummary draft={batch.draft} />}
 
                 <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800/40 mt-4 space-y-4">
                   <div className="flex items-center gap-2 justify-start">
@@ -1344,7 +1381,7 @@ function DirectOrderForm({ mawasim }: {
             <div className="flex flex-col sm:flex-row-reverse items-stretch sm:items-center justify-between border-t border-border/60 pt-4 gap-3">
               <Button
                 onClick={handleSubmit}
-                disabled={isSaving}
+                disabled={isSaving || batch?.draft.paymentPreview}
                 className="gradient-primary text-white font-bold px-6 sm:px-8 h-11 rounded-xl shadow-sm text-xs sm:text-sm w-full sm:w-auto cursor-pointer"
               >
                 {isSaving ? "جاري الحفظ..." : "تأكيد وإنشاء أمر الصرف"}

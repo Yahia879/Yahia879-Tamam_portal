@@ -30,7 +30,7 @@ import type { TrpcContext } from "../_core/context";
 import {
   allocateMawasimWater, assertMawasimSettlementTotals, hasMawasimWaterPurchases, insertMawasimPayment, listMawasimPaymentSuppliers, listMawasimSettlementCandidates, listMawasimWaterPurchases,
   markMawasimSettlement, mawasimBatchFilterSchema, mawasimBatchInputSchema, mawasimWaterPurchaseSchema, prepareMawasimSettlement,
-  readMawasimPaymentSupplier, readMawasimWaterBalance, recordMawasimWaterPurchase, toSettlementDraft,
+  readMawasimPaymentSupplier, readMawasimWaterBalance, recordMawasimWaterPurchase, resolveMawasimSettlementPayee, toSettlementDraft,
 } from "../services/mawasimPayments";
 
 const id = z.number().int().positive();
@@ -307,12 +307,12 @@ async function paymentSeason(db: Db, seasonId: number, user: NonNullable<TrpcCon
   return season;
 }
 
-function settlementDetails(seasonTitle: string, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>) {
+function settlementDetails(seasonTitle: string, prepared: Awaited<ReturnType<typeof prepareMawasimSettlement>>, beneficiaryName?: string) {
   const services = seasonalServiceIds.filter(service => prepared.quantities[service] !== undefined);
   const labels = services.map(service => seasonalServices[service].label).join("، ");
   const quantities = services.map(service => `${seasonalServices[service].label} (${prepared.quantities[service]! / 100} ${seasonalServices[service].unit})`).join("، ");
   return {
-    title: `دفعة مواسم مجمّعة - ${prepared.supplier.name} - ${labels}`.slice(0, 255),
+    title: ["دفعة مواسم مجمّعة", labels, beneficiaryName].filter(Boolean).join(" - ").slice(0, 255),
     description: `${seasonTitle} - ${quantities} من ${prepared.reports.length} تقارير إغلاق.`,
     services,
   };
@@ -2076,8 +2076,9 @@ export const mawasimRouter = router({
     const db = await database();
     const season = await paymentSeason(db, input.seasonId, ctx.user);
     const prepared = await prepareMawasimSettlement(db, input);
-    return { ...settlementDetails(season.title, prepared), seasonTitle: season.title,
-      supplierName: prepared.supplier.name, accountName: prepared.supplier.bankAccountName || prepared.supplier.name,
+    return { ...settlementDetails(season.title, prepared, prepared.supplier?.name), seasonTitle: season.title,
+      mainProjectName: "برنامج مواسم", customProjectName: season.title, amount: prepared.totals.amountHalalas / 100,
+      supplierName: prepared.supplier?.name ?? "", accountName: prepared.supplier?.bankAccountName || prepared.supplier?.name || "",
       bank: prepared.bank, ibanLastFour: prepared.iban.slice(-4), reports: prepared.reports, paymentPreview: prepared.paymentPreview,
       quantities: prepared.quantities, totalHalalas: prepared.totals.amountHalalas, items: prepared.items };
   }),
@@ -2114,21 +2115,25 @@ export const mawasimRouter = router({
       const prepared = await prepareMawasimSettlement(tx, toSettlementDraft(input), true);
       if (prepared.paymentPreview) invalid("أوامر الإغلاق التجريبية مخصصة لمعاينة نموذج الصرف فقط.");
       assertMawasimSettlementTotals(input, prepared);
-      const { title, description, services } = settlementDetails(season.title, prepared);
+      const payee = await resolveMawasimSettlementPayee(tx, input, prepared);
+      const defaults = settlementDetails(season.title, prepared, payee.name);
+      const formDetails = "formDetails" in input ? input.formDetails : undefined;
+      const title = formDetails?.title ?? defaults.title;
+      const description = formDetails?.description ?? defaults.description;
       const payment = await insertMawasimPayment(tx, {
         requestNumber: await generateMawasimDisbursementRequestNumber(tx),
         orderNumber: await generateMawasimDisbursementOrderNumber(tx), actorId: ctx.user.id,
         title, description, amount: prepared.totals.amountHalalas / 100, paymentType: "progress",
-        beneficiaryName: prepared.supplier.name, beneficiaryBank: prepared.bank, beneficiaryIban: prepared.iban,
-        beneficiaryAccountName: prepared.supplier.bankAccountName ?? undefined, paymentMethod: "bank_transfer",
+        date: formDetails?.date, beneficiaryName: payee.name, beneficiaryBank: payee.bank, beneficiaryIban: payee.iban,
+        beneficiaryAccountName: payee.accountName, paymentMethod: "bank_transfer",
         items: prepared.items, attachments: [{ name: "linked_request_info", type: "application/json", url: JSON.stringify({
           sourceType: "mawasim", mawasimSeasonId: season.id, mawasimSeasonTitle: season.title,
-          mainProjectName: "برنامج مواسم", customProjectName: season.title,
-          requiredWorksDesc: description, supplierId: prepared.supplier.id, services,
-          workOrderCount: input.entries.length, quantities: Object.fromEntries(services.map(service => [service, prepared.quantities[service]! / 100])),
-        }) }],
+          mainProjectName: "برنامج مواسم", customProjectName: formDetails?.customProjectName ?? season.title,
+          fundingSupport: formDetails?.fundingSupport, requiredWorksDesc: description, supplierId: payee.supplierId, services: defaults.services,
+          workOrderCount: input.entries.length, quantities: Object.fromEntries(defaults.services.map(service => [service, prepared.quantities[service]! / 100])),
+        }) }, ...(formDetails?.attachment ? [{ ...formDetails.attachment, type: "link" }] : [])],
       });
-      await markMawasimSettlement(tx, prepared, payment);
+      await markMawasimSettlement(tx, prepared, payment, payee);
       return payment;
     });
     // The finance numbering sequence is shared with other transaction flows.
