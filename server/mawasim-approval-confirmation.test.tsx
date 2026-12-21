@@ -2,7 +2,7 @@ import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { defaultSeasonalSettings } from "../shared/mawasim";
 
-const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), revoke: vi.fn(), addExtra: vi.fn(), reschedule: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null, onExtraSaved: null as ((data: unknown, input: unknown) => Promise<void>) | null }));
+const state = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, approve: vi.fn(), revoke: vi.fn(), addExtra: vi.fn(), reschedule: vi.fn(), closeOrder: vi.fn(), onSuccess: null as ((data: unknown, input: unknown) => void) | null, onExtraSaved: null as ((data: unknown, input: unknown) => Promise<void>) | null }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -29,12 +29,14 @@ vi.mock("@/lib/trpc", () => ({ trpc: { mawasim: {
   revokeApproval: { useMutation: () => ({ mutate: state.revoke, isPending: false }) },
   deleteRequest: { useMutation: () => ({ isPending: false }) },
   rescheduleExecution: { useMutation: () => ({ mutate: state.reschedule, isPending: false }) },
+  cancelWorkOrder: { useMutation: () => ({ isPending: false }) },
+  closeWorkOrder: { useMutation: () => ({ mutate: state.closeOrder, isPending: false }) },
 } } }));
 
 function elements(node: React.ReactNode): React.ReactElement<any>[] {
   return React.Children.toArray(node).flatMap(child => {
     if (!React.isValidElement<{ children?: React.ReactNode }>(child)) return [];
-    const childContent = typeof child.type === "function" && (child.type as any).name === "MawasimExtraServicesEditor"
+    const childContent = typeof child.type === "function" && ["MawasimExtraServicesEditor", "CloseWorkOrderModal"].includes(child.type.name)
       ? (child.type as any)(child.props)
       : child.props.children;
     return [child, ...elements(childContent)];
@@ -54,6 +56,45 @@ beforeEach(() => {
   state.revoke.mockClear();
   state.addExtra.mockClear();
   state.reschedule.mockClear();
+  state.closeOrder.mockClear();
+});
+
+it("keeps extra service prices blank until entered and prevents saving with a blank price", async () => {
+  const { MawasimWorkOrdersSection } = await import("../client/src/components/MawasimWorkflowModals");
+  const props: Parameters<typeof MawasimWorkOrdersSection>[0] = {
+    request: {
+      id: 129, seasonId: 1, mosqueName: "جامع النور", status: "scheduled", requested: {},
+      snapshot: { city: "أبها", district: "المنسك", address: "", worshippers: 100 },
+      extraServices: [{ id: "repair", title: "صيانة إضافية", category: "maintenance", quantity: 2, unit: "مسجد", costHalalas: 0 }],
+      workOrders: [{ id: "order-129", orderNumber: "WO-129-01", scheduledFor: "2026-12-22", timeSlot: "morning_early",
+        status: "scheduled", services: [], extraServiceIds: ["repair"], createdAt: "2026-12-22" }],
+    },
+    season: { id: 1, title: "رمضان", hijriYear: 1448, managerId: null, settings: defaultSeasonalSettings() },
+    employees: [], canIssueClosingOrder: true, canIssueDisbursement: false, refresh: vi.fn(),
+  };
+  const render = () => {
+    state.cursor = 0;
+    return elements(MawasimWorkOrdersSection(props));
+  };
+  render().find(element => element.props.onClick && text(element) === "رفع تقرير الإغلاق")!.props.onClick();
+  const price = () => render().find(element => element.props.inputMode === "decimal")!;
+  const save = () => render().find(element => element.props.onClick && text(element) === "حفظ تقرير الإغلاق الفعلي")!;
+  expect(price().props).toMatchObject({ required: true, value: "" });
+  expect(save().props.disabled).toBe(true);
+  save().props.onClick();
+  expect(state.closeOrder).not.toHaveBeenCalled();
+
+  price().props.onChange({ currentTarget: { valueAsNumber: 0 } });
+  expect(save().props.disabled).toBe(false);
+  price().props.onChange({ currentTarget: { valueAsNumber: NaN } });
+  expect(price().props.value).toBe("");
+  expect(save().props.disabled).toBe(true);
+
+  price().props.onChange({ currentTarget: { valueAsNumber: 125.25 } });
+  save().props.onClick();
+  expect(state.closeOrder).toHaveBeenCalledWith(expect.objectContaining({
+    items: [expect.objectContaining({ unitPriceSar: 125.25, actualAmountSar: 250.5 })],
+  }));
 });
 
 it("waits for confirmation before approving and shows a receipt only after success", async () => {

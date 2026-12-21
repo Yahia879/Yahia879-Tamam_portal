@@ -19,6 +19,7 @@ import {
   getApprovedServicesSummary,
   getSeasonalWorkOrderHours,
   hasLegacySeasonalAppointment,
+  seasonalClosureUnitPriceSchema,
   seasonalServices,
   seasonalWorkOrderStatusLabels,
   type SeasonalClosureItem,
@@ -99,12 +100,14 @@ function todayIsoDate(): string {
   }).format(new Date());
 }
 
+type ClosureItemDraft = Omit<SeasonalClosureItem, "unitPriceSar"> & { unitPriceSar?: number };
+
 function buildDefaultClosureItems(
   request: MawasimWorkflowRequest,
   season: MawasimWorkflowSeason,
   workOrder: SeasonalWorkOrder,
-): SeasonalClosureItem[] {
-  const items: SeasonalClosureItem[] = [];
+): ClosureItemDraft[] {
+  const items: ClosureItemDraft[] = [];
   const targetExtraIds = new Set(workOrder.extraServiceIds ?? []);
 
   for (const service of workOrder.services) {
@@ -142,7 +145,7 @@ function buildDefaultClosureItems(
       actualQuantity: extra.quantity,
       delivered: true,
       defaultUnitPriceSar: unitPrice,
-      unitPriceSar: unitPrice,
+      unitPriceSar: unitPrice > 0 ? unitPrice : undefined,
       actualAmountSar: calculateMawasimClosureAmountSar(extra.quantity, unitPrice),
       notes: extra.notes ?? "",
     });
@@ -908,14 +911,16 @@ function CloseWorkOrderModal({
   const [supplierId, setSupplierId] = useState<number | null>(workOrder.supplierId ?? null);
   const [notes, setNotes] = useState("");
   const canAssignSupplier = !workOrder.supplierId && items.some(item => mawasimBatchService(item, request.extraServices));
+  const invalidExtraUnitPrice = items.some(item => item.kind === "extra" && !seasonalClosureUnitPriceSchema.safeParse(item.unitPriceSar).success);
 
-  const updateItem = (idx: number, patch: Partial<SeasonalClosureItem>, recalcTotal = false) => {
+  const updateItem = (idx: number, patch: Partial<ClosureItemDraft>, recalcTotal = false) => {
     setItems(prev =>
       prev.map((it, i) => {
         if (i !== idx) return it;
         const next = { ...it, ...patch };
         if (recalcTotal) {
-          next.actualAmountSar = next.kind === "extra" && !next.delivered ? 0 : calculateMawasimClosureAmountSar(next.actualQuantity, next.unitPriceSar);
+          next.actualAmountSar = next.kind === "extra" && !next.delivered
+            ? 0 : calculateMawasimClosureAmountSar(next.actualQuantity, Math.max(0, next.unitPriceSar ?? 0));
         }
         return next;
       }),
@@ -953,6 +958,7 @@ function CloseWorkOrderModal({
       toast.error("لا توجد بنود لإغلاقها.");
       return;
     }
+    if (invalidExtraUnitPrice) return;
 
     closeMutation.mutate({
       seasonId: request.seasonId,
@@ -1060,14 +1066,18 @@ function CloseWorkOrderModal({
                       />
                     </MawasimField>
                     {item.kind === "extra" && (
-                      <MawasimField label="سعر الوحدة (ريال)">
+                      <MawasimField label="سعر الوحدة (ريال) *">
                         <Input
                           type="number"
                           inputMode="decimal"
                           min="0"
                           step="0.01"
-                          value={item.unitPriceSar}
-                          onChange={e => updateItem(idx, { unitPriceSar: Math.max(0, Number(e.target.value) || 0) }, true)}
+                          required
+                          value={item.unitPriceSar ?? ""}
+                          onChange={e => {
+                            const price = e.currentTarget.valueAsNumber;
+                            updateItem(idx, { unitPriceSar: Number.isFinite(price) ? price : undefined }, true);
+                          }}
                           className="h-9 rounded-lg bg-background tabular-nums"
                         />
                       </MawasimField>
@@ -1119,10 +1129,11 @@ function CloseWorkOrderModal({
 
         </div>
 
+        {invalidExtraUnitPrice && <p role="status" className="text-xs text-muted-foreground">أدخل سعر وحدة صالحاً لكل خدمة إضافية.</p>}
         <DialogFooter className="gap-2 sm:justify-start">
           <Button
             type="button"
-            disabled={closeMutation.isPending || items.length === 0}
+            disabled={closeMutation.isPending || items.length === 0 || invalidExtraUnitPrice}
             onClick={handleSubmit}
             className="gap-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
           >

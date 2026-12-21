@@ -13,7 +13,7 @@ import {
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
   MAWASIM_NOTIFICATION_RELATED_TYPE,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
-  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
+  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema, seasonalClosureUnitPriceSchema,
   seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema, seasonalWorkOrderClosureSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
@@ -1880,7 +1880,9 @@ export const mawasimRouter = router({
     men: prayerMeasurementsSchema.nullable().optional(),
     women: prayerMeasurementsSchema.nullable().optional(),
     items: z.array(seasonalClosureItemSchema.extend({
-      unitPriceSar: seasonalClosureItemSchema.shape.unitPriceSar.removeDefault().optional(),
+      unitPriceSar: seasonalClosureUnitPriceSchema.optional(),
+    }).refine(item => item.kind !== "extra" || item.unitPriceSar !== undefined, {
+      path: ["unitPriceSar"], message: "أدخل سعر الوحدة لكل خدمة إضافية.",
     })).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
     notes: z.string().trim().max(2000).default(""),
     attachmentUrl: z.string().trim().max(1000).nullable().optional(),
@@ -1930,7 +1932,7 @@ export const mawasimRouter = router({
         if (inputItem.kind === "extra" && !extra) invalid("أحد بنود الخدمة الإضافية غير موجود في الطلب.");
         const item = extra ? { ...inputItem, label: extra.title, unit: extra.unit, approvedQuantity: extra.quantity } : inputItem;
         const defaultUnitPriceSar = extra ? defaultMawasimExtraUnitPriceSar(extra) : item.defaultUnitPriceSar;
-        const pricedItem = { ...item, defaultUnitPriceSar, unitPriceSar: item.unitPriceSar ?? (extra ? defaultUnitPriceSar : 0) };
+        const pricedItem = { ...item, defaultUnitPriceSar, unitPriceSar: item.unitPriceSar ?? 0 };
         const service = mawasimBatchService(pricedItem, request.extraServices);
         const recalculateAmount = Boolean(service || extra);
         const actualQuantity = recalculateAmount && !item.delivered ? 0 : item.actualQuantity;

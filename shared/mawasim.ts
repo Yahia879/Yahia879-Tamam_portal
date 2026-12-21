@@ -728,6 +728,8 @@ export function canRevokeSeasonalApproval(request: Parameters<typeof getApproved
 // 3. تقرير الإغلاق الفعلي والربط مع أمر الصرف
 // ============================================================================
 
+export const seasonalClosureUnitPriceSchema = z.number().min(0).max(100_000_000);
+
 export const seasonalClosureItemSchema = z.object({
   id: z.string().trim().min(1).max(80),
   kind: z.enum(["standard", "extra"]),
@@ -739,7 +741,7 @@ export const seasonalClosureItemSchema = z.object({
   actualQuantity: z.number().min(0).max(100_000_000),
   delivered: z.boolean().default(true),
   defaultUnitPriceSar: z.number().min(0).max(100_000_000).default(0),
-  unitPriceSar: z.number().min(0).max(100_000_000).default(0),
+  unitPriceSar: seasonalClosureUnitPriceSchema.default(0),
   actualAmountSar: z.number().min(0).max(100_000_000).default(0),
   exceededApproved: z.boolean().optional(),
   excessQuantity: z.number().min(0).max(100_000_000).optional(),

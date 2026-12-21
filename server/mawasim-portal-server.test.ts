@@ -1139,7 +1139,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("prices extra services at closure and uses the calculated totals for disbursement", async () => {
+  it("requires an explicit price for each extra service and uses the resulting totals for disbursement", async () => {
     state.grantedPermissions = ["mawasim.view", "mawasim.issue_closing_order", "mawasim.create_disbursements"];
     state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
     const extraServices = [
@@ -1152,7 +1152,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       workOrders: [{ id: "extra-closure", orderNumber: "WO-116-01", status: "scheduled", services: [], extraServiceIds: extraServices.map(extra => extra.id) }],
     };
     const api = callerFor({ id: 1, role: "super_admin", requesterType: null });
-    const prices = [175.25, 120.25, undefined, 500];
+    const prices = [175.25, 120.25, 22.5, 0];
     const items = extraServices.map((extra, index) => ({
       id: extra.id, kind: "extra" as const, extraServiceId: extra.id, label: extra.title, unit: extra.unit,
       approvedQuantity: extra.quantity, actualQuantity: extra.quantity, delivered: extra.category !== "other",
@@ -1160,6 +1160,11 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }));
     const input = { seasonId: 10, requestId: 116, workOrderId: "extra-closure", items };
     try {
+      for (const missingIndex of [2, 3]) {
+        const missingPrice = items.map((item, index) => index === missingIndex ? { ...item, unitPriceSar: undefined } : item);
+        await expect(api.closeWorkOrder({ ...input, items: missingPrice }))
+          .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("أدخل سعر الوحدة لكل خدمة إضافية") });
+      }
       await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: -1 }, ...items.slice(1)] }))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
       await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: 100_000_000 }, ...items.slice(1)] }))
@@ -1171,7 +1176,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
         { defaultUnitPriceSar: 0, unitPriceSar: 175.25, actualAmountSar: 1051.5 },
         { defaultUnitPriceSar: 400, unitPriceSar: 120.25, actualAmountSar: 240.5 },
         { defaultUnitPriceSar: 22.5, unitPriceSar: 22.5, actualAmountSar: 45 },
-        { unitPriceSar: 500, actualQuantity: 0, actualAmountSar: 0 },
+        { unitPriceSar: 0, actualQuantity: 0, actualAmountSar: 0 },
       ] });
       state.paymentRequests = [{ ...state.lockedRequestRow, workOrders: result.workOrders }];
       await expect(api.settlementCandidates({ seasonId: 10, services: ["maintenance", "carpet", "audio"] }))

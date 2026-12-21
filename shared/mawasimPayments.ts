@@ -25,13 +25,15 @@ export function calculateMawasimClosureAmountSar(quantity: number, unitPriceSar:
   return Number((quantity * unitPriceSar).toFixed(2));
 }
 
-export function mawasimSettlementService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
+type ClosureServiceItem = Pick<SeasonalClosureItem, "kind" | "service" | "extraServiceId" | "unit">;
+
+export function mawasimSettlementService(item: ClosureServiceItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
   if (item.kind === "standard") return item.service;
   const service = extras?.find(extra => extra.id === item.extraServiceId)?.category;
   return service && service !== "other" && item.unit === seasonalServices[service].unit ? service : undefined;
 }
 
-export function mawasimBatchService(item: SeasonalClosureItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
+export function mawasimBatchService(item: ClosureServiceItem, extras?: readonly SeasonalExtraServiceItem[] | null) {
   const service = mawasimSettlementService(item, extras);
   return service === "water" || service === "carpet" ? service : undefined;
 }
