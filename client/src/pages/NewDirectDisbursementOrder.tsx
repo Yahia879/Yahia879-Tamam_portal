@@ -7,7 +7,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
 import { MawasimSettlementPage } from "@/features/mawasim/components/MawasimSettlementPage";
-import { MawasimSettlementSummary, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementSummary";
+import { MawasimSettlementDocument, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementDocument";
 import { clearSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
@@ -124,6 +124,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
 
   // الحالات والخطوات
   const [step, setStep] = useState<number>(1);
+  const [showSettlementDocument, setShowSettlementDocument] = useState(false);
   const [requestType, setRequestType] = useState<string>(mawasim ? "mawasim" : "supplier_one_time");
   const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(false);
 
@@ -494,7 +495,11 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
     }
 
     if (batch) {
-      if (batch.draft.paymentPreview || isSaving) return;
+      if (isSaving) return;
+      if (batch.draft.paymentPreview) {
+        setShowSettlementDocument(true);
+        return;
+      }
       createMawasimSettlement.mutate({
         ...batch.source,
         expectedTotalHalalas: batch.draft.totalHalalas,
@@ -598,6 +603,10 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
       billerCode: isSadad ? formData.billerCode : undefined,
     });
   };
+
+  if (batch?.draft.paymentPreview && showSettlementDocument) {
+    return <MawasimSettlementDocument draft={batch.draft} form={formData} onBack={() => setShowSettlementDocument(false)} />;
+  }
 
   return (
     <DashboardLayout tabletNavigation>
@@ -996,8 +1005,6 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
                   </div>
                 </div>
 
-                {batch && <MawasimSettlementSummary draft={batch.draft} />}
-
                 <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800/40 mt-4 space-y-4">
                   <div className="flex items-center gap-2 justify-start">
                     <Checkbox 
@@ -1381,7 +1388,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
             <div className="flex flex-col sm:flex-row-reverse items-stretch sm:items-center justify-between border-t border-border/60 pt-4 gap-3">
               <Button
                 onClick={handleSubmit}
-                disabled={isSaving || batch?.draft.paymentPreview}
+                disabled={isSaving}
                 className="gradient-primary text-white font-bold px-6 sm:px-8 h-11 rounded-xl shadow-sm text-xs sm:text-sm w-full sm:w-auto cursor-pointer"
               >
                 {isSaving ? "جاري الحفظ..." : "تأكيد وإنشاء أمر الصرف"}

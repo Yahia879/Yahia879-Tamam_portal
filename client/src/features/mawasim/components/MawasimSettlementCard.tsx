@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation } from "wouter";
+import { useLocation } from "wouter";
 import { Banknote, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -50,9 +50,6 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
         <CardDescription>حدّد أوامر الإغلاق من خدمة واحدة أو عدة خدمات، ثم اختر المورد في نموذج إنشاء أمر الصرف.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm" variant="outline"><Link href={`/disbursement-orders/new-direct?source=mawasim-stock&seasonId=${seasonId}`}>رصيد السقيا المسبق</Link></Button>
-        </div>
         <div role="group" aria-label="فلترة أوامر الإغلاق حسب الخدمة" className="flex flex-wrap gap-2">
           <Button type="button" variant={services.length === seasonalServiceIds.length ? "default" : "outline"} size="sm" aria-pressed={services.length === seasonalServiceIds.length}
             onClick={() => { setServices(seasonalServiceIds); setSelected(new Set()); }}>كل الخدمات</Button>
@@ -89,14 +86,17 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
                       return next;
                     })} />
                     <span className="min-w-0 space-y-1">
-                      <span className="flex flex-wrap items-center gap-2 font-bold">
-                        {row.mosqueName}
-                        {row.paymentPreview && <Badge variant="outline" className="border-amber-600/30 text-amber-800 dark:text-amber-300">للمعاينة</Badge>}
+                      <span className="block font-bold">{row.mosqueName}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        <bdi>{row.orderNumber}</bdi> · <bdi>{row.closedAt}</bdi>
+                        {row.contractorName?.trim() && <> · <bdi>{row.contractorName.trim()}</bdi></>}
                       </span>
-                      <span className="block text-xs text-muted-foreground"><bdi>{row.orderNumber}</bdi> · <bdi>{row.closedAt}</bdi> · {row.contractorName || "جهة غير مسندة"}</span>
                       <span className="flex flex-wrap gap-1">
                         {seasonalServiceIds.filter(service => row.quantities[service] !== undefined).map(service => (
-                          <Badge key={service} variant="secondary">{seasonalServices[service].label} · {formatNumber(row.quantities[service]! / 100)} {seasonalServices[service].unit}</Badge>
+                          <Badge key={service} variant="secondary" className="gap-2">
+                            <span>{seasonalServices[service].label}</span>
+                            <bdi className="border-s border-current/20 ps-2 tabular-nums">{formatNumber(row.quantities[service]! / 100)} {seasonalServices[service].unit}</bdi>
+                          </Badge>
                         ))}
                       </span>
                     </span>

@@ -6,7 +6,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { MawasimSettlementDraft } from "./MawasimSettlementSummary";
+import type { MawasimSettlementDraft } from "./MawasimSettlementDocument";
 import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 import { MawasimWaterBalance } from "./MawasimWaterBalance";
 import { readSettlementSelection, type SettlementSelection } from "../utils/settlementSelection";
