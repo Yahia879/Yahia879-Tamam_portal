@@ -67,24 +67,29 @@ beforeEach(() => {
   } });
 });
 
-it("allows selecting the second carpet closure and saves separate actual and demo drafts", () => {
+it.each([
+  { first: "WO-10", second: "WO-DEMO-11", firstEntry: { requestId: 10, workOrderId: "live" }, nextEntry: { requestId: 11, workOrderId: "demo" } },
+  { first: "WO-DEMO-11", second: "WO-10", firstEntry: { requestId: 11, workOrderId: "demo" }, nextEntry: { requestId: 10, workOrderId: "live" } },
+])("uses one creation button for the type selected first ($first)", ({ first, second, firstEntry, nextEntry }) => {
   button("غسيل الفرش").props.onClick();
-  checkbox("WO-10").props.onCheckedChange(true);
-  expect(checkbox("WO-DEMO-11").props.disabled).toBe(false);
-  checkbox("WO-DEMO-11").props.onCheckedChange(true);
+  checkbox(first).props.onCheckedChange(true);
+  expect(checkbox(second).props.disabled).toBe(false);
+  checkbox(second).props.onCheckedChange(true);
   expect(checkbox("WO-10").props.checked).toBe(true);
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   expect(checkbox("WO-12").props.disabled).toBe(true);
 
-  expect(button("إنشاء أمر صرف فعلي").props.disabled).toBe(false);
-  button("إنشاء أمر صرف تجريبي").props.onClick();
+  const creationActions = render().filter(element => element.props.onClick && text(element).trim().startsWith("إنشاء أمر صرف"));
+  expect(creationActions.map(element => text(element).trim())).toEqual(["إنشاء أمر صرف"]);
+  expect(creationActions[0].props.disabled).toBe(false);
+  creationActions[0].props.onClick();
   expect(state.navigate).toHaveBeenCalledWith("/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=1");
   const draft = readSettlementSelection(7, 1)!;
-  expect(draft).toEqual({ seasonId: 1, services: ["carpet"], entries: [{ requestId: 11, workOrderId: "demo" }] });
+  expect(draft).toEqual({ seasonId: 1, services: ["carpet"], entries: [firstEntry] });
 
   state.values = [];
   expect(checkbox("WO-10").props.checked).toBe(true);
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   completeSettlementSelection(7, draft);
-  expect(readSettlementSelection(7, 1)).toEqual({ seasonId: 1, services: ["carpet"], entries: [{ requestId: 10, workOrderId: "live" }] });
+  expect(readSettlementSelection(7, 1)).toEqual({ seasonId: 1, services: ["carpet"], entries: [nextEntry] });
 });
