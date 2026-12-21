@@ -218,21 +218,26 @@ it.each([
   }
 });
 
-it("lists demo reports in Mawasim and offers supplier selection on the direct order page", () => {
+it("lists demo and actual reports together in Mawasim and offers supplier selection on the direct order page", () => {
   state.permissions = ["mawasim.view", "disbursement_orders.view", "disbursement_orders.create_direct"];
-  state.search = "seasonId=10&tab=disbursements&preview=1";
+  state.search = "seasonId=10&tab=disbursements";
   const report = { requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق", closedAt: "2026-04-15" };
-  state.data["mawasim.settlementCandidates"] = [{ ...report, quantities: { carpet: 10000 }, amountHalalas: 50000, paymentPreview: true }];
+  state.data["mawasim.settlementCandidates"] = [
+    { ...report, quantities: { carpet: 10000 }, amountHalalas: 50000, paymentPreview: false },
+    { ...report, requestId: 13, workOrderId: "wo_demo_13_01", orderNumber: "WO-DEMO-13-01", quantities: { carpet: 15000 }, amountHalalas: 75000, paymentPreview: true },
+  ];
   const list = renderToStaticMarkup(<MawasimStaff />);
   expect(list).toContain("أوامر الصرف");
-  expect(list).toContain("أوامر الإغلاق المستحقة");
+  expect(list).toContain("أوامر الإغلاق");
   expect(list).toContain("WO-12-01");
+  expect(list).toContain("WO-DEMO-13-01");
   expect(list).toContain("إنشاء أمر صرف");
-  expect(list).toContain("تقارير تجريبية للمعاينة");
+  expect(list).toContain("للمعاينة");
+  expect(list).not.toContain("عرض التقارير التجريبية");
   expect(list).not.toContain("اختر من سجل الموردين");
   expect(list).not.toContain("إصدار أمر الصرف للاعتماد");
 
-  state.search = "source=mawasim-settlement&seasonId=10&preview=1";
+  state.search = "source=mawasim-settlement&seasonId=10";
   state.data["mawasim.paymentSuppliers"] = [{ id: 7, name: "مقاول التجربة", commercialRegister: "1234" }];
   const previousWindow = globalThis.window;
   vi.stubGlobal("window", { sessionStorage: { getItem: () => JSON.stringify({ seasonId: 10, services: ["carpet"], entries: [report] }) } });
@@ -241,7 +246,7 @@ it("lists demo reports in Mawasim and offers supplier selection on the direct or
     expect(form).toContain("المورد أو المقاول");
     expect(form).toContain("اختر المورد أو المقاول لتعبئة بيانات أمر الصرف.");
     expect(form).not.toContain("إصدار أمر الصرف للاعتماد");
-    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements&amp;preview=1"');
+    expect(form).toContain('href="/mawasim?seasonId=10&amp;tab=disbursements"');
     expect(state.queries).toContainEqual({ path: "mawasim.paymentSuppliers", enabled: true });
     expect(state.queries).toContainEqual({ path: "mawasim.settlementDraft", enabled: false });
   } finally {

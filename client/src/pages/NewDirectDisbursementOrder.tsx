@@ -76,7 +76,7 @@ export default function NewDirectDisbursementOrder() {
   const params = new URLSearchParams(search);
   const source = params.get("source");
   if (source === "mawasim-settlement" || source === "mawasim-stock") {
-    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"} preview={params.get("preview") === "1"} />;
+    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"} />;
   }
   if (source === "mawasim") {
     return <MawasimDirectOrder key={search} source={{

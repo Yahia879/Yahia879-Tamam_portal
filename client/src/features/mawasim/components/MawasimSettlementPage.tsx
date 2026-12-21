@@ -10,13 +10,13 @@ import { MawasimSupplierSelect } from "./MawasimSupplierSelect";
 import { MawasimWaterBalance } from "./MawasimWaterBalance";
 import { clearSettlementSelection, readSettlementSelection } from "../utils/settlementSelection";
 
-export function MawasimSettlementPage({ seasonId, stockOnly, preview }: { seasonId: number; stockOnly: boolean; preview: boolean }) {
+export function MawasimSettlementPage({ seasonId, stockOnly }: { seasonId: number; stockOnly: boolean }) {
   const [, navigate] = useLocation();
   const { user, loading } = useAuth();
   const canManageStock = usePermission("mawasim.manage");
   const [supplierId, setSupplierId] = useState<number | null>(null);
   const validSeason = Number.isSafeInteger(seasonId) && seasonId > 0;
-  const tabUrl = validSeason ? `/mawasim?seasonId=${seasonId}&tab=disbursements${preview ? "&preview=1" : ""}` : "/mawasim";
+  const tabUrl = validSeason ? `/mawasim?seasonId=${seasonId}&tab=disbursements` : "/mawasim";
   const selection = validSeason && !stockOnly ? readSettlementSelection(user?.id, seasonId) : undefined;
 
   return (
