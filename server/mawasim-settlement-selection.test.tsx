@@ -42,9 +42,9 @@ function text(node: React.ReactNode): string {
     ? text((child as Element).props.children) : String(child)).join("");
 }
 
-function render() {
+function render(draftUrl?: string) {
   state.index = 0;
-  return elements(MawasimSettlementCard({ seasonId: 1 }));
+  return elements(MawasimSettlementCard({ seasonId: 1, draftUrl }));
 }
 
 function checkbox(orderNumber: string) {
@@ -94,4 +94,14 @@ it.each([
   expect(checkbox("WO-DEMO-11").props.checked).toBe(true);
   completeSettlementSelection(7, draft);
   expect(readSettlementSelection(7, 1)).toBeUndefined();
+});
+
+it("opens the same draft from the direct-order flow and keeps its selection", () => {
+  checkbox("WO-10").props.onCheckedChange(true);
+  const draftUrl = "/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=1&from=direct";
+  const createOrder = render(draftUrl).find(element => text(element).trim() === "إنشاء أمر صرف" && element.props.onClick)!;
+  createOrder.props.onClick();
+
+  expect(state.navigate).toHaveBeenCalledWith(draftUrl);
+  expect(readSettlementSelection(7, 1)?.entries).toEqual([{ requestId: 10, workOrderId: "live" }]);
 });

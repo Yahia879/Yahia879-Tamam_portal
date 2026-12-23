@@ -21,7 +21,7 @@ const settlementStatusLabels: Record<string, string> = {
   unavailable: "حالة الصرف غير متاحة",
 };
 
-export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
+export function MawasimSettlementCard({ seasonId, draftUrl }: { seasonId: number; draftUrl?: string }) {
   const [, navigate] = useLocation();
   const { user } = useAuth();
   const [saved] = useState(() => readSettlementSelection(user?.id, seasonId, { includeRemaining: true }));
@@ -48,7 +48,7 @@ export function MawasimSettlementCard({ seasonId }: { seasonId: number }) {
       toast.error("تعذّر حفظ أوامر الإغلاق المحددة في هذه الجلسة.");
       return;
     }
-    navigate(`/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=${seasonId}`);
+    navigate(draftUrl ?? `/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=${seasonId}`);
   }
 
   return (

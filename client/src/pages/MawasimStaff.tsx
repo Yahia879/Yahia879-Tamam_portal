@@ -14,6 +14,9 @@ import {
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
 import { MawasimExtraServicesCards } from "@/features/mawasim/components/MawasimExtraServicesCards";
 import { MawasimSettlementCard } from "@/features/mawasim/components/MawasimSettlementCard";
+import { MawasimAssignOrdersDialog } from "@/features/mawasim/components/MawasimAssignOrdersDialog";
+import { mawasimRequestTabTheme } from "@/features/mawasim/utils/requestDetailsTheme";
+import { MAWASIM_ASSIGNMENT_PATH } from "@shared/mawasimAssignments";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +38,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import {
+  getSeasonalPerformedQuantities,
+  getSeasonalPerformedExtras,
   canRevokeSeasonalApproval,
   carpetArea,
   defaultSeasonalSettings,
@@ -302,6 +307,7 @@ export default function MawasimStaff() {
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
   const hasRevokeApprovalPerm = usePermission("mawasim.revoke_approval");
   const hasScheduleExecutionPerm = usePermission("mawasim.schedule_execution");
+  const [showAssignmentDialog, setShowAssignmentDialog] = useState(false);
   const hasIssueClosingOrderPerm = usePermission("mawasim.issue_closing_order");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
   const canOpenDisbursements = usePermission(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
@@ -813,8 +819,8 @@ export default function MawasimStaff() {
                                 <dd>{displayQuantity(row.service, row.requested)}</dd>
                               </div>
                               <div>
-                                <dt>المعتمد</dt>
-                                <dd>{displayQuantity(row.service, row.approved)}</dd>
+                                <dt>المحجوز من السعة</dt>
+                                <dd>{displayQuantity(row.service, row.reserved)}</dd>
                               </div>
                               <div>
                                 <dt>المتبقي</dt>
@@ -926,6 +932,16 @@ export default function MawasimStaff() {
                         ? "مراجعة الطلبات الموسمية واعتماد الكميات وحجز السعة"
                         : "عرض الطلبات الموسمية ومتابعة حالاتها"}
                     </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {hasScheduleExecutionPerm && (hasViewPerm || hasViewAssignedPerm) && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => setShowAssignmentDialog(true)}>
+                          <ClipboardList className="size-4" /> تكليف مجمّع
+                        </Button>
+                      )}
+                      <Button asChild variant="outline" size="sm">
+                        <Link href={MAWASIM_ASSIGNMENT_PATH}>تكليفاتي في مواسم</Link>
+                      </Button>
+                    </div>
                   </div>
 
                 {(requestStats.total > 0 || hasActiveFilters) && (
@@ -1142,6 +1158,8 @@ export default function MawasimStaff() {
                     const detailsPath = `/mawasim/requests/${request.seasonId}/${request.id}`;
                     const status = reviewStatus(request.status);
                     const statusStyle = STATUS_STYLES[status];
+                    const performed = getSeasonalPerformedQuantities(request);
+                    const performedExtras = getSeasonalPerformedExtras(request.workOrders);
                     const requestedServices = seasonalServiceIds.filter(service => (request.requested[service] ?? 0) > 0);
 
                     return (
@@ -1203,7 +1221,8 @@ export default function MawasimStaff() {
                                         variant="outline"
                                         className={cn("rounded-md text-[11px] font-medium", SERVICE_VISUALS[service].badgeBg)}
                                       >
-                                        {seasonalServices[service].label} ({displayQuantity(service, request.requested[service] ?? 0)} {seasonalServices[service].unit})
+                                        {seasonalServices[service].label} ({performed[service] !== undefined && "المنفّذ "}
+                                        {displayQuantity(service, performed[service] ?? request.requested[service] ?? 0)} {seasonalServices[service].unit})
                                       </Badge>
                                     ))}
                                     {request.extraServices?.map(extra => (
@@ -1212,7 +1231,8 @@ export default function MawasimStaff() {
                                         variant="outline"
                                         className="rounded-md border-amber-200 bg-amber-50/80 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                                       >
-                                        + {extra.title} ({extra.quantity} {extra.unit})
+                                        + {extra.title} ({performedExtras.has(extra.id) && "المنفّذ "}
+                                        {performedExtras.get(extra.id) ?? extra.quantity} {extra.unit})
                                       </Badge>
                                     ))}
                                   </div>
@@ -1246,6 +1266,7 @@ export default function MawasimStaff() {
               )}
               </section>
             )}
+              {showAssignmentDialog && <MawasimAssignOrdersDialog onClose={() => setShowAssignmentDialog(false)} />}
               </TabsContent>
             </Tabs>
           </>
@@ -1368,7 +1389,7 @@ export function MawasimRequestDetailsPage() {
                       </div>
                     </div>
                   </div>
-                  {data.request.status !== "rejected" && data.request.workOrders?.some(order => order.status !== "cancelled") && (
+                  {data.request.status !== "rejected" && data.request.workOrders?.some(order => order.status === "scheduled" || order.status === "completed") && (
                     <Button asChild variant="outline" className="rounded-xl border-primary/30 bg-background font-bold text-primary hover:bg-primary/5">
                       <Link href={`/mawasim/requests/${seasonId}/${requestId}/orders`}><Printer className="size-4" /> تجميع أوامر عمل هذا الطلب</Link>
                     </Button>
@@ -2195,7 +2216,12 @@ export function RequestDetails({
   const availableExtraCategories = getAvailableSeasonalExtraCategories(request);
   const canAddExtraServices = canApprove && !["completed", "rejected"].includes(request.status) &&
     extraServices.length < 20 && availableExtraCategories.length > 0;
-  const displayedExtras = extraServices.map(item => ({ ...item, state: getExtraServiceApprovalStatus(request, item.id) }));
+  const performedExtras = getSeasonalPerformedExtras(request.workOrders);
+  const displayedExtras = extraServices.map(item => ({
+    ...item,
+    state: getExtraServiceApprovalStatus(request, item.id),
+    performed: performedExtras.get(item.id),
+  }));
 
   const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
   const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
@@ -2213,6 +2239,7 @@ export function RequestDetails({
       canDelete,
   );
   const effectiveTab = activeTab === "settings" && !hasSettingsActions ? "info" : activeTab;
+  const performed = getSeasonalPerformedQuantities(request);
   const totalServicesCount = activeServices.length + extraServices.length;
   const requesterDisplayName = request.applicantName?.trim() || request.contact.name;
   const requesterDisplayPhone = request.applicantPhone?.trim() || request.contact.phone;
@@ -2363,9 +2390,8 @@ export function RequestDetails({
           onClick={() => setActiveTab("info")}
           className={cn(
             "inline-flex flex-1 min-w-[160px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer",
-            effectiveTab === "info"
-              ? "bg-background text-primary shadow-xs ring-1 ring-border/60"
-              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            mawasimRequestTabTheme.info.base,
+            effectiveTab === "info" && mawasimRequestTabTheme.info.active,
           )}
         >
           <Building2 className="size-4 shrink-0" />
@@ -2381,9 +2407,8 @@ export function RequestDetails({
           onClick={() => setActiveTab("services")}
           className={cn(
             "inline-flex flex-1 min-w-[150px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer",
-            effectiveTab === "services"
-              ? "bg-background text-primary shadow-xs ring-1 ring-border/60"
-              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            mawasimRequestTabTheme.services.base,
+            effectiveTab === "services" && mawasimRequestTabTheme.services.active,
           )}
         >
           <ClipboardList className="size-4 shrink-0" />
@@ -2392,8 +2417,8 @@ export function RequestDetails({
             className={cn(
               "rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums",
               effectiveTab === "services"
-                ? "bg-primary/12 text-primary"
-                : "bg-background/80 text-muted-foreground",
+                ? "bg-sky-500/20"
+                : "bg-background/70",
             )}
           >
             {totalServicesCount}
@@ -2409,9 +2434,8 @@ export function RequestDetails({
           onClick={() => setActiveTab("execution")}
           className={cn(
             "inline-flex flex-1 min-w-[145px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer",
-            effectiveTab === "execution"
-              ? "bg-background text-primary shadow-xs ring-1 ring-border/60"
-              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            mawasimRequestTabTheme.execution.base,
+            effectiveTab === "execution" && mawasimRequestTabTheme.execution.active,
           )}
         >
           <Wrench className="size-4 shrink-0" />
@@ -2420,8 +2444,8 @@ export function RequestDetails({
             className={cn(
               "rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums",
               activeOrdersCount > 0
-                ? "bg-primary/12 text-primary"
-                : "bg-background/80 text-muted-foreground",
+                ? "bg-indigo-500/20"
+                : "bg-background/70",
             )}
           >
             {activeOrdersCount}
@@ -2438,9 +2462,8 @@ export function RequestDetails({
             onClick={() => setActiveTab("settings")}
             className={cn(
               "inline-flex flex-1 min-w-[125px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer",
-              effectiveTab === "settings"
-                ? "bg-background text-primary shadow-xs ring-1 ring-border/60"
-                : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              mawasimRequestTabTheme.settings.base,
+              effectiveTab === "settings" && mawasimRequestTabTheme.settings.active,
             )}
           >
             <Settings2 className="size-4 shrink-0" />
@@ -2455,7 +2478,7 @@ export function RequestDetails({
         id="mawasim-panel-info"
         aria-labelledby="mawasim-tab-info"
         hidden={effectiveTab !== "info"}
-        className="space-y-3"
+        className={cn("space-y-3", mawasimRequestTabTheme.info.panel)}
       >
         <section aria-label="بيانات المسجد ومقدم الطلب" className="grid gap-3 md:grid-cols-2">
           <div className="overflow-hidden rounded-2xl border border-border/60 bg-card text-sm shadow-2xs">
@@ -2571,7 +2594,7 @@ export function RequestDetails({
         id="mawasim-panel-services"
         aria-labelledby="mawasim-tab-services"
         hidden={effectiveTab !== "services"}
-        className="space-y-4"
+        className={cn("space-y-4", mawasimRequestTabTheme.services.panel)}
       >
       <section aria-label="الخدمات والكميات والخدمات الإضافية" className="space-y-4">
       {hasEditableApproved && (
@@ -2659,9 +2682,9 @@ export function RequestDetails({
                         المعتمد: <strong className="text-primary">{displayQuantity(service, request.approved[service] ?? 0)}</strong>
                       </span>
                     )}
-                    {request.execution && (
+                    {performed[service] !== undefined && (
                       <span>
-                        المنفّذ: <strong className="text-emerald-700 dark:text-emerald-400">{displayQuantity(service, request.execution.performed[service] ?? 0)}</strong>
+                        المنفّذ: <strong className="text-emerald-700 dark:text-emerald-400">{displayQuantity(service, performed[service] ?? 0)}</strong>
                       </span>
                     )}
                   </div>
@@ -2713,6 +2736,9 @@ export function RequestDetails({
                     <span>
                       الكمية: <strong className="text-foreground tabular-nums">{item.quantity > 0 ? `${item.quantity} ${item.unit}` : "—"}</strong>
                     </span>
+                    {item.performed !== undefined && (
+                      <span>المنفّذ: <strong className="text-emerald-700 dark:text-emerald-400">{item.performed} {item.unit}</strong></span>
+                    )}
                   </div>
                   {item.notes && <p className="mt-1 text-[11px] text-muted-foreground">{item.notes}</p>}
                 </div>
@@ -2895,7 +2921,7 @@ export function RequestDetails({
         id="mawasim-panel-execution"
         aria-labelledby="mawasim-tab-execution"
         hidden={effectiveTab !== "execution"}
-        className="space-y-3"
+        className={cn("space-y-3", mawasimRequestTabTheme.execution.panel)}
       >
       <section aria-label="تفاصيل التنفيذ والإغلاق" className="space-y-3">
         {/* Stage 2, 3, 4: Work Orders (Scheduling/Splitting), Closure Reports, Disbursement Orders */}
@@ -2946,7 +2972,7 @@ export function RequestDetails({
           id="mawasim-panel-settings"
           aria-labelledby="mawasim-tab-settings"
           hidden={effectiveTab !== "settings"}
-          className="space-y-4"
+          className={cn("space-y-4", mawasimRequestTabTheme.settings.panel)}
         >
           <section aria-label="إعدادات وإجراءات الطلب" className="space-y-4">
             {canAddExtraServices && effectiveTab === "settings" && (

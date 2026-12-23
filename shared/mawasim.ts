@@ -252,20 +252,25 @@ export type SeasonalExecution = z.infer<typeof seasonalExecutionSchema>;
 
 export function summarizeSeasonalCapacity(
   settings: SeasonalSettings,
-  requests: { status: string; requested: SeasonalQuantities; approved: SeasonalQuantities | null; execution: SeasonalExecution | null }[],
+  requests: {
+    status: string; requested: SeasonalQuantities; approved: SeasonalQuantities | null;
+    execution: SeasonalExecution | null; workOrders?: readonly SeasonalWorkOrder[] | null;
+  }[],
 ) {
+  const activeRequests = requests.filter(request => request.status !== "rejected")
+    .map(request => ({ ...request, actual: getSeasonalPerformedQuantities(request) }));
   return seasonalServiceIds.map(service => {
     const limit = seasonalCapacity(service, settings.services[service]);
     let requested = 0;
     let approved = 0;
     let performed = 0;
     let reserved = 0;
-    for (const request of requests) {
-      if (request.status === "rejected") continue;
+    for (const request of activeRequests) {
+      const actual = request.actual[service];
       requested += request.requested[service] ?? 0;
       approved += request.approved?.[service] ?? 0;
-      performed += request.execution?.performed[service] ?? 0;
-      reserved += (request.status === "completed" ? request.execution?.performed[service] : request.approved?.[service]) ?? 0;
+      performed += actual ?? 0;
+      reserved += actual ?? (request.status === "completed" ? 0 : request.approved?.[service] ?? 0);
     }
     return { service, limit, requested, approved, performed, reserved, available: Math.max(0, limit - reserved) };
   });
@@ -578,6 +583,7 @@ export function summarizeSeasonalExtraExpenses(
     scheduledFor?: string | null;
     createdAt?: Date | string | null;
     extraServices?: ReadonlyArray<SeasonalExtraServiceItem> | null;
+    workOrders?: ReadonlyArray<SeasonalWorkOrder> | null;
   }>,
 ): SeasonalExtraExpensesSummary {
   let totalHalalas = 0;
@@ -589,6 +595,7 @@ export function summarizeSeasonalExtraExpenses(
     if (row.status === "rejected") continue;
     const extras = row.extraServices;
     if (!Array.isArray(extras) || extras.length === 0) continue;
+    const performedExtras = getSeasonalPerformedExtras(row.workOrders);
     const isApproved = row.status === "approved" || row.status === "completed";
     for (const item of extras) {
       const cost = Math.max(0, Math.round(Number(item.costHalalas) || 0));
@@ -600,6 +607,7 @@ export function summarizeSeasonalExtraExpenses(
       }
       items.push({
         ...item,
+        quantity: performedExtras.get(item.id) ?? item.quantity,
         costHalalas: cost,
         requestId: row.id,
         mosqueName: row.mosqueName,
@@ -775,13 +783,14 @@ export const seasonalWorkOrderClosureSchema = z.object({
 });
 export type SeasonalWorkOrderClosure = z.infer<typeof seasonalWorkOrderClosureSchema>;
 
-export const seasonalWorkOrderStatusIds = ["scheduled", "completed", "cancelled"] as const;
+export const seasonalWorkOrderStatusIds = ["scheduled", "completed", "cancelled", "awaiting_schedule"] as const;
 export type SeasonalWorkOrderStatus = (typeof seasonalWorkOrderStatusIds)[number];
 
 export const seasonalWorkOrderStatusLabels: Record<SeasonalWorkOrderStatus, string> = {
   scheduled: "مجدول للتنفيذ",
   completed: "مغلق ومنفّذ",
   cancelled: "ملغي",
+  awaiting_schedule: "بانتظار الجدولة",
 };
 
 export const seasonalWorkOrderSchema = z.object({
@@ -789,7 +798,7 @@ export const seasonalWorkOrderSchema = z.object({
   orderNumber: z.string().trim().min(1).max(64),
   services: z.array(z.enum(seasonalServiceIds)).default([]),
   extraServiceIds: z.array(z.string().trim().min(1).max(64)).default([]),
-  scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  scheduledFor: z.iso.date().nullable(),
   timeSlot: z.enum(seasonalTimeSlotIds).default("morning_early"),
   customTimeFrom: z.string().trim().max(16).nullable().optional(),
   customTimeTo: z.string().trim().max(16).nullable().optional(),
@@ -802,6 +811,13 @@ export const seasonalWorkOrderSchema = z.object({
   createdAt: z.string().trim().min(1).max(40),
   createdBy: z.number().int().positive().nullable().optional(),
   closure: seasonalWorkOrderClosureSchema.nullable().optional(),
+  assignment: z.object({
+    id: z.uuid(),
+    assignedAt: z.iso.datetime(),
+  }).optional(),
+}).refine(order => order.scheduledFor !== null || order.status === "awaiting_schedule" || order.status === "cancelled", {
+  path: ["scheduledFor"],
+  message: "أدخل تاريخ تنفيذ صالحاً.",
 });
 export type SeasonalWorkOrder = z.infer<typeof seasonalWorkOrderSchema>;
 
@@ -829,6 +845,26 @@ export function buildPerformedFromWorkOrders(
     }
   }
   return performed;
+}
+
+export function getSeasonalPerformedQuantities(request: {
+  execution?: SeasonalExecution | null;
+  workOrders?: readonly SeasonalWorkOrder[] | null;
+}): SeasonalQuantities {
+  return { ...request.execution?.performed, ...buildPerformedFromWorkOrders(request.workOrders) };
+}
+
+export function getSeasonalPerformedExtras(workOrders?: readonly SeasonalWorkOrder[] | null) {
+  const quantities = new Map<string, number>();
+  for (const order of workOrders ?? []) {
+    if (order.status !== "completed" || !order.closure) continue;
+    for (const item of order.closure.items) {
+      if (item.kind === "extra" && item.extraServiceId) {
+        quantities.set(item.extraServiceId, (quantities.get(item.extraServiceId) ?? 0) + item.actualQuantity);
+      }
+    }
+  }
+  return quantities;
 }
 
 export function areAllApprovedItemsClosed(request: {

@@ -52,6 +52,7 @@ function makeSelectChain(table: any, columns: any) {
     if (table === mawasimExceptions) return state.mawasimExceptions;
     if (table === mawasimRequests) {
       if (hasJoin) return state.allRequests;
+      if (columns && "requested" in columns && "execution" in columns && !("id" in columns)) return state.usageRows;
       if (columns && "id" in columns && "workOrders" in columns && !("seasonId" in columns) && state.paymentRequests) {
         return state.paymentRequests;
       }

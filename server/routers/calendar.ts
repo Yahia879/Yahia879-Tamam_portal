@@ -40,10 +40,11 @@ async function getMawasimAppointments(db: NonNullable<Awaited<ReturnType<typeof 
     ));
 
   return requests.flatMap(request => {
-    const appointments = (request.workOrders ?? []).filter(order => order.status === "scheduled" || order.status === "completed").map(order => {
+    const appointments = (request.workOrders ?? []).flatMap(order => {
+      if (!order.scheduledFor || (order.status !== "scheduled" && order.status !== "completed")) return [];
       const [startTime, endTime] = getSeasonalWorkOrderHours(order);
-      return { id: order.id, number: order.orderNumber, date: order.scheduledFor,
-        startTime, endTime, assignee: order.assignedTo, assigneeName: order.assigneeName, status: order.status };
+      return [{ id: order.id, number: order.orderNumber, date: order.scheduledFor,
+        startTime, endTime, assignee: order.assignedTo, assigneeName: order.assigneeName, status: order.status }];
     });
     if (request.scheduledFor && hasLegacySeasonalAppointment(request)) {
       appointments.push({ id: "legacy", number: `#${request.id}`, date: request.scheduledFor,

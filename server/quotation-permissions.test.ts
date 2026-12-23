@@ -33,7 +33,7 @@ vi.mock("./db", () => ({ getDb: async () => {
   function query(fields?: any): any {
     let table: any;
     const chain: any = { from: (t: any) => { table = t; return chain; }, then: (resolve: any, reject: any) => Promise.resolve(rows(table, fields)).then(resolve, reject) };
-    for (const method of ["where", "limit", "orderBy", "leftJoin", "innerJoin", "groupBy", "offset"]) chain[method] = () => chain;
+    for (const method of ["where", "limit", "orderBy", "leftJoin", "innerJoin", "groupBy", "offset", "for"]) chain[method] = () => chain;
     return chain;
   }
   const write = (table: any) => (values: any) => {
@@ -41,7 +41,8 @@ vi.mock("./db", () => ({ getDb: async () => {
     const result = Promise.resolve([{ insertId: 99 }]);
     return Object.assign(result, { where: () => result });
   };
-  return { select: query, update: (t: any) => ({ set: write(t) }), insert: (t: any) => ({ values: write(t) }), delete: (t: any) => ({ where: () => { state.writes.push({ table: getTableName(t), values: "deleted" }); return Promise.resolve(); } }) };
+  const db = { select: query, update: (t: any) => ({ set: write(t) }), insert: (t: any) => ({ values: write(t) }), delete: (t: any) => ({ where: () => { state.writes.push({ table: getTableName(t), values: "deleted" }); return Promise.resolve(); } }) };
+  return { ...db, transaction: async (callback: (tx: typeof db) => unknown) => callback(db) };
 } }));
 
 import { calculateUserPermissions, checkPermission } from "./permissions";
@@ -103,6 +104,22 @@ describe("quotation permissions and roles", () => {
 });
 
 describe("quotation entry methods", () => {
+  it.each(["enaya", "sedana"])("stores the edited unit on the %s quotation", async program => {
+    state.program = program;
+    state.selected = program === "sedana" ? ["sedana_quotations.view", "sedana_quotations.add"] : ["quotations.view", "quotations.add"];
+    const quote = { ...manualQuote, items: [{ ...manualQuote.items[0], unit: "  كرتون  " }] };
+
+    await expect(caller().createQuotation(quote)).resolves.toMatchObject({ id: 99 });
+    expect(state.writes).toHaveLength(1);
+    expect(state.writes[0]).toMatchObject({
+      table: "quotations",
+      values: { items: [{ boqItemId: 1, unit: "كرتون", quantity: 1, unitPrice: 100 }] },
+    });
+    await expect(caller().createQuotation({ ...quote, items: [{ ...quote.items[0], unit: "م".repeat(51) }] }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.writes).toHaveLength(1);
+  });
+
   it("blocks all creation methods for view-only users", async () => {
     for (const entryMethod of ["manual", "template", "link"] as const) {
       const payload = entryMethod === "link" ? { ...manualQuote, totalAmount: 0, items: [], documentUrl: "https://example.com/quote" } : manualQuote;

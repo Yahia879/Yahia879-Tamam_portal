@@ -1,0 +1,1 @@
+export const QUOTATION_UNIT_MAX_LENGTH = 50;

@@ -135,6 +135,40 @@ it("authorizes the Mawasim direct form with the season and Mawasim disbursement 
   expect(renderRoute()).toContain("نموذج صرف مواسم");
 });
 
+it("allows Mawasim-only payment creators into the chooser and the closure step", () => {
+  state.location = "/disbursement-orders/new-direct";
+  state.permissions = ["mawasim.view_assigned", "mawasim.create_disbursements"];
+  state.sessionPermissions = state.permissions;
+  const renderRoute = () => renderToStaticMarkup(<PermissionRouteGuard><span>صفحة أمر الصرف</span></PermissionRouteGuard>);
+
+  expect(renderRoute()).toContain("صفحة أمر الصرف");
+  state.search = "source=mawasim-selection";
+  expect(renderRoute()).toContain("صفحة أمر الصرف");
+  state.search = "source=custom";
+  expect(renderRoute()).not.toContain("صفحة أمر الصرف");
+});
+
+it("shows both direct-order types and opens the existing Mawasim closure picker", () => {
+  state.location = "/disbursement-orders/new-direct";
+  state.permissions = ["disbursement_orders.create_direct", "mawasim.view", "mawasim.create_disbursements"];
+  const chooser = renderToStaticMarkup(<NewDirectDisbursementOrder />);
+  expect(chooser).toContain("إنشاء أمر صرف مخصص");
+  expect(chooser).toContain("إنشاء أمر صرف لبرنامج مواسم");
+  expect(state.queries).not.toContainEqual({ path: "mawasim.settlementCandidates", enabled: true });
+
+  state.search = "source=mawasim-selection&seasonId=10";
+  state.data["mawasim.settlementSeasons"] = [{ id: 10, title: "رمضان", hijriYear: 1448 }];
+  state.data["mawasim.settlementCandidates"] = [{
+    requestId: 12, workOrderId: "wo_12_01", orderNumber: "WO-12-01", mosqueName: "جامع الفاروق",
+    closedAt: "2026-04-15", amountHalalas: 50000, selectable: true, quantities: { carpet: 10000 }, linkedPayments: [],
+  }];
+  const picker = renderToStaticMarkup(<NewDirectDisbursementOrder />);
+  expect(picker).toContain("تحديد أمر الإغلاق WO-12-01");
+  expect(picker).toContain("العودة إلى نوع أمر الصرف");
+  expect(state.queries).toContainEqual({ path: "mawasim.settlementSeasons", enabled: true });
+  expect(state.queries).toContainEqual({ path: "mawasim.settlementCandidates", enabled: true });
+});
+
 it("labels and routes Mawasim notifications by their relation even if the mosque name mentions Sedana", async () => {
   const { default: Notifications } = await import("../client/src/pages/Notifications");
   const mawasim = {
@@ -152,6 +186,15 @@ it("labels and routes Mawasim notifications by their relation even if the mosque
   expect(staffHtml).toContain('href="/mawasim/requests/2/145"');
   expect(staffHtml).not.toContain(">برنامج سدانة</span>");
   expect(staffHtml).not.toContain("/sedana/execution");
+
+  state.data["notifications.getMyNotifications"].notifications.push({
+    id: 3,
+    title: "تكليف مجمّع بأوامر عمل مواسم",
+    message: "أُسندت إليك أوامر عمل من طلبات مختلفة.",
+    relatedType: "mawasim_work_assignment",
+  });
+  expect(renderToStaticMarkup(<Notifications />)).toContain('href="/mawasim/assignments"');
+  state.data["notifications.getMyNotifications"].notifications.pop();
 
   state.role = "service_requester";
   const beneficiaryHtml = renderToStaticMarkup(<Notifications />);
@@ -468,7 +511,7 @@ it("renders consumption cards only for enabled services, with their icons and bo
 
   expect(html).toContain("<dt>السعة</dt>");
   expect(html).toContain("<dt>المطلوب القائم</dt>");
-  expect(html).toContain("<dt>المعتمد</dt>");
+  expect(html).toContain("<dt>المحجوز من السعة</dt>");
   expect(html).toContain("<dt>المتبقي</dt>");
   expect(html).toContain("lucide-droplets");
   expect(html).toContain("lucide-volume2");
@@ -1195,6 +1238,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(adminHtml).not.toContain('id="mawasim-tab-attachments"');
       expect(adminHtml).toContain('id="mawasim-tab-settings"');
       expect(adminHtml).toContain("جامع السلام بحي السلام");
+      for (const color of ["teal", "sky", "indigo", "violet"]) {
+        expect(adminHtml).toMatch(new RegExp(`bg-${color}-500/(?:10|20)`));
+        expect(adminHtml).toContain(`var(--color-${color}-500)`);
+      }
 
       const settingsPanel = adminHtml.slice(adminHtml.indexOf('id="mawasim-panel-settings"'));
       expect(settingsPanel).toContain("إلغاء الاعتماد");

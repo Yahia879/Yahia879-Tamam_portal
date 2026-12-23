@@ -118,6 +118,28 @@ describe("Mawasim season rules", () => {
     });
   });
 
+  it("uses actual quantities per closed service while the rest of the request is still scheduled", () => {
+    const settings = defaultSeasonalSettings();
+    settings.services.carpet.capacity = 1_000_000;
+    settings.services.water.capacity = 100;
+    const quantities = [
+      { approved: 214400, actual: 125900, actualWater: undefined },
+      { approved: 500000, actual: 300000, actualWater: 0 },
+      { approved: 50000, actual: 65000, actualWater: undefined },
+    ];
+    const rows = quantities.map(({ approved, actual, actualWater }) => ({
+      status: "scheduled",
+      requested: { carpet: approved, water: 10 },
+      approved: { carpet: approved, water: 10 },
+      execution: { performed: { carpet: actual, ...(actualWater !== undefined ? { water: actualWater } : {}) }, notes: "" },
+    }));
+    const summary = summarizeSeasonalCapacity(settings, rows);
+    expect(summary.find(row => row.service === "carpet")).toMatchObject({
+      approved: 764400, performed: 490900, reserved: 490900, available: 509100,
+    });
+    expect(summary.find(row => row.service === "water")).toMatchObject({ performed: 0, reserved: 20, available: 80 });
+  });
+
   it("tracks partial approvals, time slots, and actual performed quantities from closed work orders", () => {
     expect(formatSeasonalTimeSlot("morning_early")).toContain("7:00");
     expect(formatSeasonalTimeSlot("custom", "09:00", null)).toBe("الساعة 09:00 ص");

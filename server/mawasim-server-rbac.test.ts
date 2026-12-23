@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   selected: [] as string[],
   legacy: [] as string[],
   direct: [] as { permissionId: string; granted: boolean }[],
+  seasons: [] as { id: number; title: string; hijriYear: number; managerId: number }[],
 }));
 
 vi.mock("./db", () => ({
@@ -33,6 +34,8 @@ vi.mock("./db", () => ({
           return state.legacy.map(permissionId => ({ roleId: state.role, permissionId }));
         case "user_permissions":
           return state.direct;
+        case "mawasim_seasons":
+          return state.seasons.filter(season => id === undefined || season.managerId === id);
         default:
           return [];
       }
@@ -68,6 +71,21 @@ beforeEach(() => {
   state.selected = ["mawasim.view"];
   state.legacy = [];
   state.direct = [];
+  state.seasons = [];
+});
+
+it("lists payment seasons only within the creator's season access", async () => {
+  state.seasons = [
+    { id: 10, title: "Assigned", hijriYear: 1448, managerId: 1 },
+    { id: 11, title: "Other", hijriYear: 1447, managerId: 2 },
+  ];
+  await expect(caller().settlementSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  state.selected = ["mawasim.create_disbursements"];
+  await expect(caller().settlementSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  state.selected.push("mawasim.view_assigned");
+  expect((await caller().settlementSeasons()).map(season => season.id)).toEqual([10]);
+  state.selected.push("mawasim.view");
+  expect((await caller().settlementSeasons()).map(season => season.id)).toEqual([10, 11]);
 });
 
 describe.each(["super_admin", "system_admin", "projects_office", "custom_role_test"])(

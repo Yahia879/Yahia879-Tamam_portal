@@ -25,7 +25,7 @@ export default function MawasimWorkOrderBatch() {
   const request = query.data?.request;
   const orders = request && request.status !== "rejected"
     ? (request.workOrders ?? [])
-      .filter(order => order.status !== "cancelled")
+      .filter(order => order.status === "scheduled" || order.status === "completed")
       .map(order => ({ order, sheets: getWorkOrderSheets(request, order) }))
       .filter(({ sheets }) => sheets.length > 0)
     : [];

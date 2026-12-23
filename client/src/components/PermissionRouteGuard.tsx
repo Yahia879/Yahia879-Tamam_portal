@@ -6,6 +6,7 @@ import { hasRouteAccess, EXEMPT_ROUTES, REQUESTER_ROUTES } from "@/lib/routePerm
 import { trpc } from "@/lib/trpc";
 import { RUNTIME_LOG_PATH } from "@shared/runtimeLogPermission";
 import { hasMawasimSeasonViewPermission, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
+import { DIRECT_ORDER_PATH, isDirectOrderTypeStep } from "@/features/disbursements/utils/directOrderRoute";
 
 interface PermissionRouteGuardProps {
   children: React.ReactNode;
@@ -24,10 +25,13 @@ interface PermissionRouteGuardProps {
 export default function PermissionRouteGuard({ children }: PermissionRouteGuardProps) {
   const { user, loading } = useAuth();
   const [location, navigate] = useLocation();
-  const source = new URLSearchParams(useSearch()).get("source");
-  const isMawasimDisbursement = location.replace(/\/$/, "") === "/disbursement-orders/new-direct" && (source === "mawasim" || source === "mawasim-settlement");
+  const params = new URLSearchParams(useSearch());
+  const source = params.get("source");
+  const isDirectOrder = location.replace(/\/$/, "") === DIRECT_ORDER_PATH;
+  const isDirectOrderStart = isDirectOrder && isDirectOrderTypeStep(params);
+  const isMawasimDisbursement = isDirectOrder && (source === "mawasim" || source === "mawasim-settlement" || source === "mawasim-selection");
   const isRuntimeLogRoute = location.replace(/\/$/, "") === RUNTIME_LOG_PATH;
-  const needsLivePermissions = isRuntimeLogRoute || isMawasimDisbursement || ((location === "/mawasim" || location.startsWith("/mawasim/") || location === "/projects" || location.startsWith("/projects/") || location.startsWith("/project/") || location === "/mosques" || location.startsWith("/mosques/") || location === "/requests" || location.startsWith("/requests/") || /^\/disbursement-orders\/\d+\/print$/.test(location) || /^\/disbursements\/orders\/\d+\/print$/.test(location) || ["/progress-reports", "/progress-invoices", "/board-executive", "/board-analytics", "/information-dashboard", "/pending-reports", "/beneficiary-satisfaction", "/field-visits/calendar"].includes(location.replace(/\/$/, ""))) &&
+  const needsLivePermissions = isRuntimeLogRoute || isMawasimDisbursement || isDirectOrderStart || ((location === "/mawasim" || location.startsWith("/mawasim/") || location === "/projects" || location.startsWith("/projects/") || location.startsWith("/project/") || location === "/mosques" || location.startsWith("/mosques/") || location === "/requests" || location.startsWith("/requests/") || /^\/disbursement-orders\/\d+\/print$/.test(location) || /^\/disbursements\/orders\/\d+\/print$/.test(location) || ["/progress-reports", "/progress-invoices", "/board-executive", "/board-analytics", "/information-dashboard", "/pending-reports", "/beneficiary-satisfaction", "/field-visits/calendar"].includes(location.replace(/\/$/, ""))) &&
     user?.role !== "service_requester");
   const { data: livePermissions, isLoading: livePermissionsLoading } = trpc.permissions.getUserPermissions.useQuery(
     { userId: user?.id ?? 0 },
@@ -90,11 +94,13 @@ export default function PermissionRouteGuard({ children }: PermissionRouteGuardP
     const hasCustom = !!(user as any)?.customRole || !isBaseRole;
 
     const routeRole = isDashboardViewerUser(user) ? "dashboard_viewer" : user.role;
+    const canCreateMawasimDisbursement = routeRole !== "dashboard_viewer" &&
+      hasMawasimSeasonViewPermission(userPerms) && userPerms.includes(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
     const allowed = isMawasimDisbursement
-      ? routeRole !== "dashboard_viewer" && hasMawasimSeasonViewPermission(userPerms) && userPerms.includes(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION)
-      : hasRouteAccess(location, routeRole, userPerms, hasCustom, user);
+      ? canCreateMawasimDisbursement
+      : (isDirectOrderStart && canCreateMawasimDisbursement) || hasRouteAccess(location, routeRole, userPerms, hasCustom, user);
     return { allowed, reason: allowed ? "permission-ok" : "permission-denied", pending: false };
-  }, [user, loading, location, isRuntimeLogRoute, isMawasimDisbursement, needsLivePermissions, livePermissions, livePermissionsLoading]);
+  }, [user, loading, location, isRuntimeLogRoute, isMawasimDisbursement, isDirectOrderStart, needsLivePermissions, livePermissions, livePermissionsLoading]);
 
   useEffect(() => {
     if (accessResult.pending) return;

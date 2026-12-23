@@ -249,6 +249,7 @@ export function MawasimWorkOrdersSection({
           {workOrders.map(wo => {
             const isCancelled = wo.status === "cancelled";
             const isCompleted = wo.status === "completed";
+            const awaitingSchedule = wo.status === "awaiting_schedule";
             const extraItems = (request.extraServices ?? []).filter(ex => (wo.extraServiceIds ?? []).includes(ex.id));
             const periodLabel = formatSeasonalTimeSlot(wo.timeSlot, wo.customTimeFrom, wo.customTimeTo);
             const closure = wo.closure;
@@ -301,12 +302,12 @@ export function MawasimWorkOrdersSection({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1 font-medium text-foreground">
                         <Calendar className="size-3.5 text-indigo-600" />
-                        {wo.scheduledFor}
+                        {awaitingSchedule ? (wo.assignment ? "الموعد قيد الجدولة" : "جاهز للتكليف المجمّع") : wo.scheduledFor}
                       </span>
-                      <span className="inline-flex items-center gap-1">
+                      {!awaitingSchedule && <span className="inline-flex items-center gap-1">
                         <Clock className="size-3.5 text-indigo-600" />
                         {periodLabel}
-                      </span>
+                      </span>}
                       {wo.assigneeName && (
                         <span className="inline-flex items-center gap-1">
                           <UserCheck className="size-3.5 text-primary" />
@@ -322,16 +323,20 @@ export function MawasimWorkOrdersSection({
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {wo.services.map(service => (
-                        <Badge key={service} variant="secondary" className="rounded-md text-[11px] font-medium">
-                          {seasonalServices[service].label} ({displayQuantity(service, request.approved?.[service] ?? 0)} {seasonalServices[service].unit})
-                        </Badge>
-                      ))}
-                      {extraItems.map(extra => (
-                        <Badge key={extra.id} variant="secondary" className="rounded-md bg-amber-50 text-amber-900 text-[11px] font-medium">
-                          + {extra.title} ({extra.quantity} {extra.unit})
-                        </Badge>
-                      ))}
+                      {wo.services.map(service => {
+                        const actual = closure?.items.find(item => item.kind === "standard" && item.service === service)?.actualQuantity;
+                        return <Badge key={service} variant="secondary" className="rounded-md text-[11px] font-medium">
+                          {seasonalServices[service].label} ({actual === undefined
+                            ? displayQuantity(service, request.approved?.[service] ?? 0)
+                            : `المنفّذ ${actual.toLocaleString("ar-SA")}`} {seasonalServices[service].unit})
+                        </Badge>;
+                      })}
+                      {extraItems.map(extra => {
+                        const actual = closure?.items.find(item => item.kind === "extra" && item.extraServiceId === extra.id)?.actualQuantity;
+                        return <Badge key={extra.id} variant="secondary" className="rounded-md bg-amber-50 text-amber-900 text-[11px] font-medium">
+                          + {extra.title} ({actual === undefined ? extra.quantity : `المنفّذ ${actual.toLocaleString("ar-SA")}`} {extra.unit})
+                        </Badge>;
+                      })}
                     </div>
 
                     {wo.notes && (
@@ -343,7 +348,7 @@ export function MawasimWorkOrdersSection({
 
                   {!isCancelled && (
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <Button
+                      {!awaitingSchedule && <Button
                         asChild
                         size="sm"
                         variant="outline"
@@ -353,7 +358,7 @@ export function MawasimWorkOrdersSection({
                           <Printer className="size-3.5" />
                           <span>طباعة أمر العمل</span>
                         </Link>
-                      </Button>
+                      </Button>}
 
                       {canScheduleExecution && wo.status === "scheduled" && request.status !== "completed" && (
                         <Button type="button" size="sm" variant="outline" onClick={() => setReschedulingOrder(wo)}
@@ -566,15 +571,18 @@ export function MawasimWorkOrdersSection({
   );
 }
 
-export function RescheduleExecutionDialog({ request, order, onClose, refresh }: {
-  request: MawasimWorkflowRequest; order: SeasonalWorkOrder | null; onClose: () => void; refresh: () => void;
+export function RescheduleExecutionDialog({ request, order, assignmentId, onClose, refresh }: {
+  request: Pick<MawasimWorkflowRequest, "id" | "seasonId"> & { scheduledFor?: string | null };
+  order: Pick<SeasonalWorkOrder, "id" | "orderNumber" | "scheduledFor" | "timeSlot" | "customTimeFrom" | "customTimeTo" | "status"> | null;
+  assignmentId?: string; onClose: () => void; refresh: () => void;
 }) {
-  const originalStart = order ? getSeasonalWorkOrderHours(order)[0] : "";
-  const originalDate = order?.scheduledFor ?? request.scheduledFor ?? "";
+  const awaitingSchedule = order?.status === "awaiting_schedule";
+  const originalStart = order && !awaitingSchedule ? getSeasonalWorkOrderHours(order)[0] : "";
+  const originalDate = awaitingSchedule ? "" : order?.scheduledFor ?? request.scheduledFor ?? "";
   const [date, setDate] = useState(originalDate);
   const [start, setStart] = useState(originalStart);
   const unchanged = date === originalDate && start === originalStart;
-  const canSave = !unchanged && Boolean(date && (!order || start));
+  const canSave = (awaitingSchedule || !unchanged) && Boolean(date && (!order || start));
   const mutation = trpc.mawasim.rescheduleExecution.useMutation({
     onSuccess: ({ changed }) => {
       toast.success(changed ? "تم تحديث موعد التنفيذ." : "الموعد المختار هو الموعد الحالي.");
@@ -588,13 +596,13 @@ export function RescheduleExecutionDialog({ request, order, onClose, refresh }: 
     <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}>
       <DialogContent dir="rtl" className="rounded-2xl sm:max-w-lg">
         <DialogHeader className="text-right sm:text-right pe-8">
-          <DialogTitle>تعديل موعد التنفيذ {order && <bdi>({order.orderNumber})</bdi>}</DialogTitle>
-          <DialogDescription>سيُشعَر المستفيد بالموعد الجديد بعد الحفظ.</DialogDescription>
+          <DialogTitle>{awaitingSchedule ? "جدولة التنفيذ" : "تعديل موعد التنفيذ"} {order && <bdi>({order.orderNumber})</bdi>}</DialogTitle>
+          <DialogDescription>سيُشعَر المستفيد بالموعد بعد الحفظ.</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={event => {
           event.preventDefault();
           if (!canSave || mutation.isPending) return;
-          mutation.mutate({ seasonId: request.seasonId, requestId: request.id, workOrderId: order?.id,
+          mutation.mutate({ seasonId: request.seasonId, requestId: request.id, workOrderId: order?.id, assignmentId,
             scheduledFor: date, startTime: start || undefined });
         }}>
           <MawasimField label="تاريخ التنفيذ">
@@ -655,6 +663,7 @@ function CreateWorkOrderModal({
   const [scheduledFor, setScheduledFor] = useState<string>(todayIsoDate());
   const [scheduledTime, setScheduledTime] = useState<string>("09:00");
   const [assignedTo, setAssignedTo] = useState<number | null>(request.assignedTo ?? season.managerId ?? employees[0]?.id ?? null);
+  const [scheduleLater, setScheduleLater] = useState(false);
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
@@ -666,6 +675,7 @@ function CreateWorkOrderModal({
     setScheduledFor(request.scheduledFor || todayIsoDate());
     setScheduledTime("09:00");
     setAssignedTo(request.assignedTo ?? season.managerId ?? employees[0]?.id ?? null);
+    setScheduleLater(false);
     setNotes("");
   }, [open, approvedServices, approvedExtras, alreadyCoveredStandard, alreadyCoveredExtras, request.scheduledFor, request.assignedTo, season.managerId, employees]);
 
@@ -697,15 +707,15 @@ function CreateWorkOrderModal({
       toast.error("اختر خدمة معتمدة واحدة على الأقل لتضمينها في أمر العمل.");
       return;
     }
-    if (!scheduledFor) {
+    if (!scheduleLater && !scheduledFor) {
       toast.error("حدد تاريخ موعد التنفيذ.");
       return;
     }
-    if (!scheduledTime) {
+    if (!scheduleLater && !scheduledTime) {
       toast.error("حدد الساعة لموعد التنفيذ.");
       return;
     }
-    if (!assignedTo) {
+    if (!scheduleLater && !assignedTo) {
       toast.error("يجب اختيار المسؤول المكلّف من الفريق.");
       return;
     }
@@ -714,11 +724,13 @@ function CreateWorkOrderModal({
       requestId: request.id,
       services: selectedServices,
       extraServiceIds: selectedExtraIds,
-      scheduledFor,
-      timeSlot: "custom",
-      customTimeFrom: scheduledTime,
-      customTimeTo: null,
-      assignedTo,
+      ...(scheduleLater ? { scheduleLater: true } : {
+        scheduledFor,
+        timeSlot: "custom" as const,
+        customTimeFrom: scheduledTime,
+        customTimeTo: null,
+        assignedTo: assignedTo ?? undefined,
+      }),
       notes: notes.trim() || undefined,
     });
   };
@@ -768,7 +780,7 @@ function CreateWorkOrderModal({
                         <span className="font-bold text-foreground">{meta.label}</span>
                         {covered && (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                            مجدول سابقاً
+                            صدر له أمر عمل
                           </span>
                         )}
                       </div>
@@ -804,7 +816,7 @@ function CreateWorkOrderModal({
                         <span className="font-bold text-foreground">{extra.title}</span>
                         {covered && (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                            مجدول سابقاً
+                            صدر لها أمر عمل
                           </span>
                         )}
                       </div>
@@ -818,6 +830,15 @@ function CreateWorkOrderModal({
             </div>
           </div>
 
+          {!hasLegacySeasonalAppointment(request) && (
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Checkbox checked={scheduleLater} onCheckedChange={checked => setScheduleLater(checked === true)} />
+              تجهيز للتكليف المجمّع والجدولة لاحقاً
+            </label>
+          )}
+          {scheduleLater ? (
+            <p className="text-xs text-muted-foreground">بعد الإصدار يمكن اختيار الأوامر من «تكليف مجمّع» في قائمة طلبات مواسم.</p>
+          ) : <>
           <div className="grid gap-3 sm:grid-cols-2">
             <MawasimField label="تاريخ التنفيذ *">
               <Input
@@ -857,6 +878,7 @@ function CreateWorkOrderModal({
               </SelectContent>
             </Select>
           </MawasimField>
+          </>}
 
           <MawasimField label="ملاحظات وتوجيهات أمر العمل (اختياري)">
             <Textarea
@@ -872,12 +894,12 @@ function CreateWorkOrderModal({
         <DialogFooter className="gap-2 sm:justify-start">
           <Button
             type="button"
-            disabled={createMutation.isPending || !scheduledFor || !scheduledTime || !assignedTo || (selectedServices.length === 0 && selectedExtraIds.length === 0)}
+            disabled={createMutation.isPending || (!scheduleLater && (!scheduledFor || !scheduledTime || !assignedTo)) || (selectedServices.length === 0 && selectedExtraIds.length === 0)}
             onClick={handleSubmit}
             className="gap-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
           >
             {createMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-            <span>تأكيد التكليف وإصدار أوامر العمل</span>
+            <span>{scheduleLater ? "إصدار أوامر العمل للتكليف المجمّع" : "تأكيد التكليف وإصدار أوامر العمل"}</span>
           </Button>
           <Button
             type="button"

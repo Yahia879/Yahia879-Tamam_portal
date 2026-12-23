@@ -1,4 +1,5 @@
 import { canViewQuotationRequest, isSedanaQuotationRequest } from "@shared/quotationPermissions";
+import { QuotationUnitInput } from "@/features/quotations/components/QuotationUnitInput";
 import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import { jsPDF } from "jspdf";
@@ -846,7 +847,7 @@ export function QuotationsView({
           boqItemId: item.id,
           itemName: item.itemName,
           quantity: parseFloat(item.quantity),
-          unit: item.unit,
+          unit: item.unit ?? "",
           unitPrice: "",
           totalPrice: 0,
         }))
@@ -1542,6 +1543,10 @@ export function QuotationsView({
     });
   };
 
+  const updateItemUnit = (boqItemId: number, unit: string) => {
+    setQuotationItems(items => items.map(item => item.boqItemId === boqItemId ? { ...item, unit } : item));
+  };
+
   // حساب الإجمالي
   const totalAmount = useMemo(() => {
     return quotationItems.reduce((sum, item) => sum + item.totalPrice, 0);
@@ -1676,7 +1681,7 @@ export function QuotationsView({
         boqItemId: item.boqItemId,
         itemName: item.itemName,
         quantity: item.quantity,
-        unit: item.unit,
+        unit: item.unit.trim(),
         unitPrice: parseFloat(item.unitPrice),
         totalPrice: item.totalPrice,
       })),
@@ -3596,10 +3601,14 @@ export function QuotationsView({
                               {item.itemName}
                             </p>
                             <Badge variant="secondary" className="text-[11px] shrink-0">
-                              {item.quantity.toLocaleString("ar-SA")} {item.unit}
+                              {item.quantity.toLocaleString("ar-SA")}
                             </Badge>
                           </div>
                           <div className="grid grid-cols-2 gap-2.5 items-end pt-1">
+                            <div>
+                              <Label className="mb-1 block text-[11px] text-muted-foreground">الوحدة</Label>
+                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
+                            </div>
                             <div>
                               <Label className="text-[11px] text-muted-foreground mb-1 flex items-center gap-1">
                                 سعر الوحدة (<SaudiRiyal className="w-3 h-3" />)
@@ -3614,7 +3623,7 @@ export function QuotationsView({
                                 step="0.01"
                               />
                             </div>
-                            <div className="text-left bg-muted/30 rounded-lg p-2 border border-border/50">
+                            <div className="col-span-2 text-left bg-muted/30 rounded-lg p-2 border border-border/50">
                               <span className="text-[11px] text-muted-foreground block">الإجمالي</span>
                               <span className={`font-bold text-sm ${hasValidPrice ? 'text-green-700' : 'text-muted-foreground'}`}>
                                 {hasValidPrice ? `${item.totalPrice.toLocaleString("ar-SA")}` : "-"}
@@ -3633,7 +3642,7 @@ export function QuotationsView({
                         <TableRow className="bg-gradient-to-r from-primary/10 to-primary/5">
                           <TableHead className="w-14 text-center font-bold">#</TableHead>
                           <TableHead className="min-w-[220px] max-w-[450px] font-bold text-right">البند</TableHead>
-                          <TableHead className="w-24 text-center font-bold">الوحدة</TableHead>
+                          <TableHead className="w-28 min-w-24 text-center font-bold">الوحدة</TableHead>
                           <TableHead className="w-28 text-center font-bold">{isSedanaProgram ? "الكمية المعتمدة" : "الكمية"}</TableHead>
                           <TableHead className="w-40 text-center font-bold">
                             <span className="inline-flex items-center justify-center gap-1">سعر الوحدة (<SaudiRiyal className="w-3.5 h-3.5" />)</span>
@@ -3654,7 +3663,7 @@ export function QuotationsView({
                               </div>
                             </TableCell>
                             <TableCell className="text-center align-middle">
-                              <Badge variant="secondary" className="font-normal">{item.unit}</Badge>
+                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
                             </TableCell>
                             <TableCell className="text-center font-medium align-middle">{item.quantity.toLocaleString("ar-SA")}</TableCell>
                             <TableCell className="align-middle">

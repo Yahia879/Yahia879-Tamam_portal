@@ -4,6 +4,7 @@ import {
   requireRelatedQuotationRead,
 } from "../quotationAccess";
 import { z } from "zod";
+import { QUOTATION_UNIT_MAX_LENGTH } from "../../shared/quotationUnits";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { getBoqPaymentCoverage, hasProjectPayment, validateBoqAllocationTotals } from "../boqPayments";
@@ -4888,7 +4889,7 @@ export const projectsRouter = router({
               boqItemId: z.number().optional(),
               itemName: z.string(),
               quantity: z.number(),
-              unit: z.string().optional(),
+              unit: z.string().trim().max(QUOTATION_UNIT_MAX_LENGTH).optional(),
               unitPrice: z.number(),
               totalPrice: z.number(),
             })

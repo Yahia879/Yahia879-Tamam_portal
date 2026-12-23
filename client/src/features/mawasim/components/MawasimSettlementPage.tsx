@@ -15,9 +15,10 @@ import { trpc } from "@/lib/trpc";
 
 export type MawasimSettlementDraft = inferRouterOutputs<AppRouter>["mawasim"]["settlementDraft"];
 
-export function MawasimSettlementPage({ seasonId, stockOnly, renderOrder }: {
+export function MawasimSettlementPage({ seasonId, stockOnly, backUrl, renderOrder }: {
   seasonId: number;
   stockOnly: boolean;
+  backUrl?: string;
   renderOrder: (selection: SettlementSelection, draft: MawasimSettlementDraft, backUrl: string) => ReactNode;
 }) {
   const { user, loading } = useAuth();
@@ -28,7 +29,7 @@ export function MawasimSettlementPage({ seasonId, stockOnly, renderOrder }: {
   const selection = validSeason && !stockOnly ? readSettlementSelection(user?.id, seasonId) : undefined;
   const draft = trpc.mawasim.settlementDraft.useQuery(selection ?? skipToken, { enabled: Boolean(selection), retry: false });
 
-  if (selection && draft.data && !draft.isError) return renderOrder(selection, draft.data, tabUrl);
+  if (selection && draft.data && !draft.isError) return renderOrder(selection, draft.data, backUrl ?? tabUrl);
 
   return (
     <DashboardLayout tabletNavigation>
@@ -48,7 +49,7 @@ export function MawasimSettlementPage({ seasonId, stockOnly, renderOrder }: {
           <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
             {selection && !draft.isError ? <p role="status">جاري تعبئة أمر الصرف من أوامر الإغلاق…</p>
               : <p role="alert">{draft.error?.message || "اختر أوامر الإغلاق في مواسم أولاً لتعبئة أمر الصرف."}</p>}
-            <Button asChild variant="outline"><Link href={tabUrl}>العودة إلى مواسم</Link></Button>
+            <Button asChild variant="outline"><Link href={backUrl ?? tabUrl}>{backUrl ? "العودة إلى أوامر الإغلاق" : "العودة إلى مواسم"}</Link></Button>
           </CardContent></Card>
         )}
       </div>

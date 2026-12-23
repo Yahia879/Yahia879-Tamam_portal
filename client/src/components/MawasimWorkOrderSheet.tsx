@@ -32,7 +32,8 @@ export function getWorkOrderSheets(request: WorkOrderSheetRequest, order: Season
     return extra ? [{ key: `extra-${extraId}`, label: extra.title, unit: extra.unit, quantity: extra.quantity }] : [];
   });
   return [...standard, ...extras].map(service => ({
-    ...service, key: `${request.id}-${order.id}-${service.key}`, request, orderNumber: order.orderNumber, scheduledFor: order.scheduledFor,
+    ...service, key: `${request.id}-${order.id}-${service.key}`, request, orderNumber: order.orderNumber,
+    scheduledFor: order.status === "awaiting_schedule" ? "بانتظار الجدولة" : order.scheduledFor ?? "—",
   }));
 }
 
@@ -48,7 +49,7 @@ export function MawasimWorkOrderMosqueInfo({ request }: {
   request: Pick<WorkOrderSheetRequest, "mosqueName" | "snapshot" | "imamName" | "imamPhone" | "contact">;
 }) {
   const addressParts = [request.snapshot.city, request.snapshot.district, request.snapshot.address];
-  const address = [...new Set(addressParts.map(part => part?.trim()).filter(Boolean))].join("، ") || "الموقع غير مسجل";
+  const address = Array.from(new Set(addressParts.map(part => part?.trim()).filter(Boolean))).join("، ") || "الموقع غير مسجل";
   const imamName = request.imamName?.trim() || request.contact?.name || "غير مسجل";
   const imamPhone = request.imamPhone?.trim() || request.contact?.phone || "—";
 

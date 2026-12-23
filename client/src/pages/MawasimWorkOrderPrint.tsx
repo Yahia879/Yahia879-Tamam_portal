@@ -44,7 +44,7 @@ export default function MawasimWorkOrderPrint() {
   const season = data?.season;
   const selectedWorkOrder = data?.selectedWorkOrder ?? null;
   const closure = mode === "closure" ? selectedWorkOrder?.closure : null;
-  const orders = selectedWorkOrder ? [selectedWorkOrder] : (request?.workOrders ?? []).filter(order => order.status !== "cancelled");
+  const orders = selectedWorkOrder ? [selectedWorkOrder] : (request?.workOrders ?? []).filter(order => order.status === "scheduled" || order.status === "completed");
   const sheets = request && mode === "work_order" ? orders.flatMap(order => getWorkOrderSheets(request, order)) : [];
   const mergedOrders = request && mode === "merged" && request.status !== "rejected"
     ? orders.filter(order => mergeIds.has(order.id) && getWorkOrderSheets(request, order).length > 0)

@@ -93,6 +93,7 @@ const ROUTE_TITLE_MAP: { pattern: RegExp; title: string }[] = [
   { pattern: /^\/progress-invoices\/?$/, title: "المستخلصات" },
   { pattern: /^\/progress-reports\/[^/]+\/print\/?$/, title: "طباعة تقرير الإنجاز" },
   { pattern: /^\/mawasim\/requests\/[^/]+\/[^/]+\/print\/?$/, title: "أمر العمل - برنامج مواسم" },
+  { pattern: /^\/mawasim\/assignments\/?$/, title: "تكليفاتي في مواسم" },
   { pattern: /^\/mawasim\/requests\/[^/]+\/[^/]+\/?$/, title: "تفاصيل طلب مواسم" },
   { pattern: /^\/mawasim\/requests\/[^/]+\/[^/]+\/orders\/?$/, title: "تجميع أوامر عمل الطلب" },
   { pattern: /^\/mawasim\/settings(?:\/[^/]+)?\/?$/, title: "إعدادات موسم" },

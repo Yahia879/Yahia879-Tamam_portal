@@ -31,6 +31,7 @@ import { ar } from "date-fns/locale";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Link, useLocation } from "wouter";
 import { MAWASIM_NOTIFICATION_RELATED_TYPE } from "@shared/mawasim";
+import { MAWASIM_ASSIGNMENT_NOTIFICATION_TYPE, MAWASIM_ASSIGNMENT_PATH } from "@shared/mawasimAssignments";
 
 const notificationIcons: Record<string, any> = {
   request_update: FileText,
@@ -191,14 +192,15 @@ export default function Notifications() {
                 <div className="divide-y divide-border">
                   {notifications.map((notification) => {
                     const isEvalNotif = notification.relatedType === "request_evaluation";
-                    const isMawasimNotif = notification.relatedType === MAWASIM_NOTIFICATION_RELATED_TYPE;
+                    const isMawasimAssignment = notification.relatedType === MAWASIM_ASSIGNMENT_NOTIFICATION_TYPE;
+                    const isMawasimNotif = isMawasimAssignment || notification.relatedType === MAWASIM_NOTIFICATION_RELATED_TYPE;
                     const isSedanaNotif = !isMawasimNotif && (
                       notification.relatedType?.startsWith("sedana") ||
                       notification.title.includes("سدانة") ||
                       notification.message.includes("سدانة")
                     );
                     const mawasimHref = isMawasimNotif && (
-                      isRequester
+                      isMawasimAssignment ? MAWASIM_ASSIGNMENT_PATH : isRequester
                         ? "/my-requests?seasonal=mawasim"
                         : notification.mawasimSeasonId && notification.relatedId
                           ? `/mawasim/requests/${notification.mawasimSeasonId}/${notification.relatedId}`
@@ -334,7 +336,7 @@ export default function Notifications() {
                               handleMarkAsRead(notification.id, Boolean(notification.isRead));
                             }}>
                               <MoonStar className="size-3.5" />
-                              {isRequester
+                              {isMawasimAssignment ? (isEn ? "View Assignments" : "عرض التكليفات") : isRequester
                                 ? (isEn ? "View Mawasim" : "عرض طلبات المواسم")
                                 : (isEn ? "View Details" : "عرض التفاصيل")}
                             </Link>

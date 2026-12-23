@@ -8,7 +8,10 @@ import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
 import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/mawasim/components/MawasimSettlementPage";
+import { MawasimSettlementSelectionPage } from "@/features/mawasim/components/MawasimSettlementSelectionPage";
 import { completeSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
+import { DirectOrderTypeStep } from "@/features/disbursements/components/DirectOrderTypeStep";
+import { DIRECT_ORDER_PATH, isDirectOrderTypeStep } from "@/features/disbursements/utils/directOrderRoute";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -80,16 +83,28 @@ export default function NewDirectDisbursementOrder() {
   const search = useSearch();
   const params = new URLSearchParams(search);
   const source = params.get("source");
+  const seasonId = Number(params.get("seasonId"));
+  if (source === "mawasim-selection") {
+    return <MawasimSettlementSelectionPage key={search} initialSeasonId={seasonId} backUrl={DIRECT_ORDER_PATH} />;
+  }
   if (source === "mawasim-settlement" || source === "mawasim-stock") {
-    return <MawasimSettlementPage key={search} seasonId={Number(params.get("seasonId"))} stockOnly={source === "mawasim-stock"}
-      renderOrder={(selection, draft, returnUrl) => <DirectOrderForm mawasim={{ kind: "batch", source: selection, draft, returnUrl }} />} />;
+    const backUrl = source === "mawasim-settlement" && params.get("from") === "direct"
+      ? `${DIRECT_ORDER_PATH}?source=mawasim-selection&seasonId=${seasonId}` : undefined;
+    return <MawasimSettlementPage key={search} seasonId={seasonId} stockOnly={source === "mawasim-stock"} backUrl={backUrl}
+      renderOrder={(selection, draft, returnUrl) => <DirectOrderForm stepOffset={backUrl ? 1 : 0} mawasim={{ kind: "batch", source: selection, draft, returnUrl }} />} />;
   }
   if (source === "mawasim") {
     return <MawasimDirectOrder key={search} source={{
-      seasonId: Number(params.get("seasonId")),
+      seasonId,
       requestId: Number(params.get("requestId")),
       workOrderId: params.get("workOrderId")?.trim() ?? "",
     }} />;
+  }
+  if (isDirectOrderTypeStep(params)) return <DirectOrderTypeStep search={search} />;
+  if (source === "custom") {
+    params.delete("source");
+    const backUrl = params.size ? `${DIRECT_ORDER_PATH}?${params}` : DIRECT_ORDER_PATH;
+    return <DirectOrderForm backUrl={backUrl} stepOffset={1} />;
   }
   return <DirectOrderForm />;
 }
@@ -114,7 +129,7 @@ function MawasimDirectOrder({ source }: { source: MawasimOrderSource }) {
   );
 }
 
-function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
+function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: MawasimFormContext; backUrl?: string; stepOffset?: number }) {
   const { user } = useAuth();
   const [, navigate] = useLocation();
   const search = useSearch();
@@ -612,7 +627,7 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
               onClick={() => {
                 if (step === 2) setStep(1);
                 else {
-                  const returnUrl = mawasim?.returnUrl ?? new URLSearchParams(search).get("returnUrl");
+                  const returnUrl = backUrl ?? mawasim?.returnUrl ?? new URLSearchParams(search).get("returnUrl");
                   if (returnUrl) {
                     navigate(returnUrl);
                   } else if (typeof window !== "undefined" && window.history.length > 1) {
@@ -637,14 +652,14 @@ function DirectOrderForm({ mawasim }: { mawasim?: MawasimFormContext }) {
         <div className="w-full bg-white dark:bg-slate-900 border border-border/40 p-3 sm:p-4 rounded-xl flex items-center justify-between gap-2 text-right">
           <div className="flex items-center gap-2 min-w-0">
             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${step === 1 ? 'bg-primary text-white' : 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-400'}`}>
-              {step === 1 ? "1" : <Check className="w-4 h-4" />}
+              {step === 1 ? 1 + stepOffset : <Check className="w-4 h-4" />}
             </div>
             <span className="text-xs sm:text-sm font-bold leading-tight">تعبئة البيانات</span>
           </div>
           <div className="flex-1 border-t border-dashed border-slate-200 dark:border-slate-800 mx-1 sm:mx-4 min-w-[20px]"></div>
           <div className="flex items-center gap-2 min-w-0">
             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${step === 2 ? 'bg-primary text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
-              2
+              {2 + stepOffset}
             </div>
             <span className={`text-xs sm:text-sm font-bold leading-tight ${step === 2 ? 'text-primary' : 'text-muted-foreground'}`}>المطابقة والبيانات المالية</span>
           </div>
