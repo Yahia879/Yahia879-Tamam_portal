@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { mawasimRequests, mawasimSeasons } from "../../../drizzle/mawasim";
-import { notifications } from "../../../drizzle/schema";
+import { mosques, notifications } from "../../../drizzle/schema";
 import { MAWASIM_ASSIGNMENT_NOTIFICATION_TYPE } from "../../../shared/mawasimAssignments";
 import type { getDb } from "../../db";
 
@@ -15,6 +15,8 @@ const requestFields = {
   id: mawasimRequests.id,
   seasonId: mawasimRequests.seasonId,
   mosqueName: mawasimRequests.mosqueName,
+  mosqueId: mawasimRequests.mosqueId,
+  status: mawasimRequests.status,
   extraServices: mawasimRequests.extraServices,
   workOrders: mawasimRequests.workOrders,
 };
@@ -26,20 +28,41 @@ function readRequests(db: MawasimAssignmentDb) {
     .innerJoin(mawasimSeasons, eq(mawasimSeasons.id, mawasimRequests.seasonId));
 }
 
-export function readAssignableRequests(
+export function readAssignmentOptionRequests(
   db: MawasimAssignmentDb,
-  seasonIds: number[]
+  seasonId: number
 ) {
   return readRequests(db)
     .where(
       and(
-        inArray(mawasimRequests.seasonId, seasonIds),
+        eq(mawasimRequests.seasonId, seasonId),
         eq(mawasimRequests.paymentPreview, false),
-        inArray(mawasimRequests.status, ["approved", "scheduled"]),
         isNotNull(mawasimRequests.workOrders)
       )
     )
     .orderBy(desc(mawasimRequests.id));
+}
+
+export function readAssignmentPreviewRequests(db: MawasimAssignmentDb, seasonId: number, requestIds: number[]) {
+  return db.select({
+    ...requestFields,
+    approved: mawasimRequests.approved,
+    requested: mawasimRequests.requested,
+    snapshot: mawasimRequests.snapshot,
+    contact: mawasimRequests.contact,
+    imamName: mosques.imamName,
+    imamPhone: mosques.imamPhone,
+  }).from(mawasimRequests)
+    .leftJoin(mosques, eq(mawasimRequests.mosqueId, mosques.id))
+    .where(and(eq(mawasimRequests.seasonId, seasonId), inArray(mawasimRequests.id, requestIds), eq(mawasimRequests.paymentPreview, false)));
+}
+
+export function readGroupedRequests(db: MawasimAssignmentDb, seasonIds: number[]) {
+  return readRequests(db).where(and(
+    inArray(mawasimRequests.seasonId, seasonIds),
+    eq(mawasimRequests.paymentPreview, false),
+    sql`JSON_CONTAINS_PATH(${mawasimRequests.workOrders}, 'one', '$[*].assignment', '$[*].mergedBatch') = 1`
+  ));
 }
 
 export function readAssignedRequests(
@@ -74,7 +97,7 @@ export function lockAssignmentRequests(
   requestIds: number[]
 ) {
   return tx
-    .select({ ...requestFields, status: mawasimRequests.status })
+    .select(requestFields)
     .from(mawasimRequests)
     .where(
       and(

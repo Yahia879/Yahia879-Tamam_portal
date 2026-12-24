@@ -28,8 +28,9 @@ import { getDb } from "../db";
 import { checkPermission } from "../permissions";
 import { createNotification, notifyDisbursementOrderCreation, sendEmailNotification } from "./notifications";
 import type { TrpcContext } from "../_core/context";
-import { assignMawasimWorkOrders, listMawasimAssignmentOptions, listMyMawasimAssignments, mawasimWorkOrderSchedule } from "../modules/mawasim/assignment.service";
-import { assignmentOptionsSchema, createAssignmentSchema } from "../modules/mawasim/assignment.validation";
+import { assignMawasimWorkOrders, listMawasimAssignmentOptions, listMyMawasimAssignments, mawasimWorkOrderSchedule, previewMawasimAssignment } from "../modules/mawasim/assignment.service";
+import { assignmentOptionsSchema, assignmentPreviewSchema, createAssignmentSchema, mergeRequestOrdersSchema, workOrderGroupsSchema } from "../modules/mawasim/assignment.validation";
+import { listMawasimWorkOrderGroups, mergeMawasimRequestOrders } from "../modules/mawasim/grouped-orders.service";
 import {
   allocateMawasimWater, assertMawasimSettlementTotals, hasMawasimWaterPurchases, insertMawasimPayment, listMawasimPaymentSuppliers, listMawasimSettlementCandidates, listMawasimWaterPurchases,
   markMawasimSettlement, mawasimBatchFilterSchema, mawasimBatchInputSchema, mawasimWaterPurchaseSchema, prepareMawasimSettlement,
@@ -714,7 +715,7 @@ export const mawasimRouter = router({
     const allRequests = beneficiaryRequests.map(request => ({
       ...request,
       workOrders: request.workOrders?.filter(order => order.status !== "awaiting_schedule" && order.scheduledFor !== null)
-        .map(({ assignment: _assignment, ...order }) => order) ?? null,
+        .map(({ assignment: _assignment, mergedBatch: _mergedBatch, ...order }) => order) ?? null,
     }));
     const [latestException = null] = await db.select()
       .from(mawasimExceptions)
@@ -1654,12 +1655,15 @@ export const mawasimRouter = router({
     if (!(await userCanScheduleExecution(ctx.user)) ||
         (!(await userCanViewAllSeasons(ctx.user)) && !(await userCanViewAssignedSeasons(ctx.user)))) denied();
     const db = await database();
-    const seasons = await filterAccessibleSeasons(ctx.user, await listSeasonsWithManager(db));
+    const [season] = await db.select({ title: mawasimSeasons.title, managerId: mawasimSeasons.managerId })
+      .from(mawasimSeasons).where(eq(mawasimSeasons.id, input.seasonId));
+    if (!season) notFound();
+    await assertSeasonAccess(ctx.user, season);
     const [options, employees] = await Promise.all([
-      listMawasimAssignmentOptions(db, seasons.map(season => season.id), input),
+      listMawasimAssignmentOptions(db, input),
       listCompanyEmployees(db),
     ]);
-    return { ...options, employees: employees.map(({ id, name }) => ({ id, name })) };
+    return { ...options, seasonTitle: season.title, employees: employees.map(({ id, name }) => ({ id, name })) };
   }),
 
   assignWorkOrders: mawasimProcedure.input(createAssignmentSchema).mutation(async ({ input, ctx }) => {
@@ -1670,9 +1674,33 @@ export const mawasimRouter = router({
     });
   }),
 
+  assignmentPreview: mawasimProcedure.input(assignmentPreviewSchema).query(async ({ input, ctx }) => {
+    if (!(await userCanScheduleExecution(ctx.user)) ||
+        (!(await userCanViewAllSeasons(ctx.user)) && !(await userCanViewAssignedSeasons(ctx.user)))) denied();
+    const db = await database();
+    const [season] = await db.select({ managerId: mawasimSeasons.managerId })
+      .from(mawasimSeasons).where(eq(mawasimSeasons.id, input.orders[0].seasonId));
+    if (!season) notFound();
+    await assertSeasonAccess(ctx.user, season);
+    return previewMawasimAssignment(db, input);
+  }),
+
   myWorkOrderAssignments: protectedProcedure.query(async ({ ctx }) => {
     if (ctx.user.status !== "active" || ctx.user.deletedAt || excludedEmployeeRoleSet.has(ctx.user.role)) denied();
     return listMyMawasimAssignments(await database(), ctx.user.id);
+  }),
+
+  workOrderGroups: mawasimProcedure.input(workOrderGroupsSchema).query(async ({ input, ctx }) => {
+    if (!(await userCanViewRequests(ctx.user)) ||
+        (!(await userCanViewAllSeasons(ctx.user)) && !(await userCanViewAssignedSeasons(ctx.user)))) denied();
+    const db = await database();
+    const seasons = await filterAccessibleSeasons(ctx.user, await listSeasonsWithManager(db));
+    return listMawasimWorkOrderGroups(db, seasons.map(season => season.id), input.page);
+  }),
+
+  mergeRequestOrders: mawasimProcedure.input(mergeRequestOrdersSchema).mutation(async ({ input, ctx }) => {
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
+    return mergeMawasimRequestOrders(await database(), input, season => assertSeasonAccess(ctx.user, season));
   }),
 
   // المرحلة 2: التكليف والجدولة وإصدار أمر مستقل لكل خدمة

@@ -404,8 +404,8 @@ it("links the request list and settings to their separate pages, including a clo
   const batch = renderToStaticMarkup(<MawasimWorkOrderBatch />);
   expect(batch).toContain('href="/mawasim/requests/10/12"');
   expect(batch).toContain("WO-12-01");
-  expect(batch).toContain("معاينة التقرير المدمج");
-  expect(batch).toContain("mode=merged&amp;orderId=wo_12_01&amp;orderId=wo_12_03");
+  expect(batch).toContain("معاينة أمر العمل المدمج");
+  expect(batch).toContain("معاينة أمر العمل");
   expect(batch).not.toContain("WO-12-02");
   expect(batch).not.toContain('type="date"');
   state.search = "mode=merged&orderId=wo_12_01&orderId=wo_12_03";
@@ -445,6 +445,78 @@ it("renders the direct disbursement form with fields from the Mawasim closure", 
   expect(html).toContain('value="مصرف تجريبي"');
   expect(html).toContain('value="SA123"');
   expect(html).toContain('value="حساب المورد"');
+});
+
+it("shows both merge types in the registry and expandable cards in the assignment page", async () => {
+  const { MawasimWorkOrderGroupsPage, MawasimWorkOrderGroupsPanel } = await import("../client/src/features/mawasim/components/MawasimWorkOrderGroupsPage");
+  state.permissions = ["mawasim.view", "mawasim.view_requests"];
+  const first = { requestId: 20, mosqueId: 10, mosqueName: "جامع النور", orderNumber: "WO-20", workOrderId: "wo20", labels: ["غسيل الفرش"] };
+  const second = { requestId: 21, mosqueId: 11, mosqueName: "جامع الهلال", orderNumber: "WO-21", workOrderId: "wo21", labels: ["تعطير المسجد"] };
+  const createdAt = "2026-12-23T10:00:00.000Z";
+  state.data["mawasim.workOrderGroups"] = { page: 1, totalPages: 1, groups: [
+    { id: "assignment", kind: "assignment", createdAt, assigneeName: "موظف تجريبي", orders: [first, second] },
+    { id: "internal", kind: "request", createdAt, assigneeName: null, orders: [first, { ...first, workOrderId: "wo22", orderNumber: "WO-22", labels: ["سقيا الماء"] }] },
+  ] };
+  const html = renderToStaticMarkup(<MawasimWorkOrderGroupsPage />);
+  expect(html).toContain("تكليف مجمّع");
+  expect(html).toContain("دمج داخل الطلب");
+  expect(html).toMatch(/جامع النور<\/h4>[\s\S]*?غسيل الفرش[\s\S]*?جامع الهلال<\/h4>[\s\S]*?تعطير المسجد/);
+  expect(html).toContain("سقيا الماء");
+  const cards = renderToStaticMarkup(<MawasimWorkOrderGroupsPanel collapsible />);
+  expect(cards.match(/<details\b/g)).toHaveLength(2);
+  expect(cards).not.toMatch(/<details\b[^>]*\sopen(?:=""|(?=[\s>]))/);
+  expect(cards).toMatch(/<summary\b[^>]*>[\s\S]*?تكليف مجمّع[\s\S]*?<\/summary>[\s\S]*?WO-20[\s\S]*?WO-21/);
+});
+
+it("opens grouped assignment on its own season page and lists selectable work orders inside each request", async () => {
+  const { MawasimAssignOrdersPage } = await import("../client/src/features/mawasim/components/MawasimAssignOrdersPage");
+  state.permissions = ["mawasim.view", "mawasim.schedule_execution"];
+  expect(renderToStaticMarkup(<MawasimStaff />)).toContain('href="/mawasim/assign-work-orders/10"');
+  state.location = "/mawasim/assign-work-orders/10";
+  const first = {
+    requestId: 20, mosqueId: 10, mosqueName: "جامع النور", orderNumber: "WO-20", workOrderId: "wo20",
+    labels: ["غسيل الفرش"], status: "scheduled", scheduledFor: "2026-12-28", selectable: true, closed: false, grouped: false,
+  };
+  const closed = { ...first, orderNumber: "WO-21", workOrderId: "wo21", labels: ["سقيا الماء"], selectable: false, closed: true };
+  state.data["mawasim.assignmentOptions"] = {
+    seasonTitle: "موسم رمضان 1448", page: 1, totalPages: 1, totalRequests: 1, employees: [],
+    requests: [{ requestId: 20, mosqueName: first.mosqueName, orders: [first, closed] }],
+  };
+  const html = renderToStaticMarkup(<PermissionRouteGuard><MawasimAssignOrdersPage /></PermissionRouteGuard>);
+  expect(html).toContain("تكليف مجمّع بأوامر عمل");
+  expect(html).toContain("أوامر العمل المجمّعة");
+  expect(html).toMatch(/<details\b[^>]*><summary\b[^>]*>[\s\S]*?جامع النور[\s\S]*?<\/summary>[\s\S]*?غسيل الفرش[\s\S]*?سقيا الماء[\s\S]*?<\/details>/);
+  const checkboxes = html.match(/<button\b[^>]*role="checkbox"[^>]*>/g) ?? [];
+  expect(checkboxes).toHaveLength(2);
+  expect(checkboxes[0]).not.toMatch(/\sdisabled(?:=""|(?=\s|>))/);
+  expect(checkboxes[1]).toMatch(/\sdisabled(?:=""|(?=\s|>))/);
+  expect(html).toContain("صدر أمر إغلاق");
+  expect(html).toContain("مراجعة التقرير");
+  expect(html).not.toContain("إرسال التكليف");
+  expect(html).not.toContain("mawasim-classic-paper");
+  state.permissions = ["mawasim.view"];
+  expect(renderToStaticMarkup(<PermissionRouteGuard><MawasimAssignOrdersPage /></PermissionRouteGuard>)).not.toContain("مراجعة التقرير");
+});
+
+it("shows the classic report and a print action in review without assignment controls", async () => {
+  const { MawasimAssignmentReview } = await import("../client/src/features/mawasim/components/MawasimAssignmentReview");
+  const orders = [20, 21].map(requestId => ({ seasonId: 10, requestId, workOrderId: `wo${requestId}` }));
+  state.data["organization.getSettings"] = { officialReportsName: "جمعية عمارة المساجد", logoUrl: "/logo.png" };
+  state.data["mawasim.assignmentPreview"] = orders.map(({ requestId, workOrderId }, index) => ({
+    request: { id: requestId, mosqueName: index ? "جامع الهلال" : "جامع النور", snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام" },
+      contact: { name: "إمام المسجد", phone: "0500000000" }, approved: { water: index ? 30 : 40 }, requested: { water: 99 }, extraServices: [] },
+    orders: [{ id: workOrderId, orderNumber: `WO-${requestId}`, services: ["water"], status: "scheduled", scheduledFor: "2026-12-28" }],
+  }));
+  const html = renderToStaticMarkup(<MawasimAssignmentReview orders={orders} onBack={vi.fn()} />);
+  expect(html.match(/<article\b/g)).toHaveLength(1);
+  expect(html).toContain("تقرير أوامر العمل المدمج");
+  expect(html).toContain('src="/logo.png"');
+  expect(html).toMatch(/جامع النور[\s\S]*?WO-20[\s\S]*?٤٠ كرتون[\s\S]*?جامع الهلال[\s\S]*?WO-21[\s\S]*?٣٠ كرتون/);
+  expect(html).toContain("طباعة التقرير");
+  expect(html).toMatch(/<div data-mawasim-assignment-print[^>]*>/);
+  expect(html).not.toContain("الموظف المكلّف");
+  expect(html).not.toContain("إرسال التكليف");
+  expect(html).not.toContain('role="checkbox"');
 });
 
 it("offers approval revocation, scheduling, and closing independently based on dedicated permissions", () => {

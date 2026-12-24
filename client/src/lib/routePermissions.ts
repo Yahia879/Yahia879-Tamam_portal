@@ -2,8 +2,8 @@ import { custodyAccess, type CustodyUser } from "@shared/custodyPermissions";
 import { REQUEST_REPORT_VIEW_PERMISSIONS } from "@shared/requestReportPermissions";
 import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
-import { canCreateMawasim, canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
-import { MAWASIM_ASSIGNMENT_PATH } from "@shared/mawasimAssignments";
+import { canCreateMawasim, canManageMawasim, canScheduleMawasimExecution, canViewMawasim, canViewMawasimRequests, hasMawasimSeasonViewPermission } from "@shared/mawasim";
+import { MAWASIM_ASSIGNMENT_PATH, MAWASIM_ASSIGN_WORK_ORDERS_PATH, MAWASIM_WORK_ORDER_GROUPS_PATH } from "@shared/mawasimAssignments";
 import { canViewHomeBannerSettings, HOME_BANNER_PERMISSION_IDS } from "@shared/homeBanner";
 import { RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION_IDS, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { isDashboardViewerUser } from "./dashboardViewer";
@@ -702,6 +702,11 @@ export function hasRouteAccess(
   if (pathname.replace(/\/$/, "") === "/mawasim") return canViewMawasim(userRole, userPermissions);
   if (pathname.replace(/\/$/, "") === MAWASIM_ASSIGNMENT_PATH) {
     return Boolean(userRole) && !["service_requester", "imam", "muezzin"].includes(userRole);
+  }
+  if (pathname.replace(/\/$/, "") === MAWASIM_WORK_ORDER_GROUPS_PATH) return canViewMawasimRequests(userRole, userPermissions);
+  const assignmentSeasonId = pathname.replace(/\/$/, "").slice(MAWASIM_ASSIGN_WORK_ORDERS_PATH.length + 1);
+  if (pathname.startsWith(`${MAWASIM_ASSIGN_WORK_ORDERS_PATH}/`) && /^\d+$/.test(assignmentSeasonId)) {
+    return hasMawasimSeasonViewPermission(userPermissions) && canScheduleMawasimExecution(userPermissions);
   }
   if (/^\/mawasim\/requests\/\d+\/\d+(?:\/(?:print|orders))?\/?$/.test(pathname)) {
     return canViewMawasimRequests(userRole, userPermissions);

@@ -23,6 +23,9 @@ import RequesterDashboard from "./pages/RequesterDashboard";
 import MawasimStaff, { MawasimRequestDetailsPage, MawasimSettingsPage } from "./pages/MawasimStaff";
 import MawasimWorkOrderBatch from "./pages/MawasimWorkOrderBatch";
 import { MawasimAssignmentsPage } from "./features/mawasim/components/MawasimAssignmentsPage";
+import { MawasimAssignOrdersPage } from "./features/mawasim/components/MawasimAssignOrdersPage";
+import { MawasimWorkOrderGroupsPage } from "./features/mawasim/components/MawasimWorkOrderGroupsPage";
+import { MAWASIM_ASSIGN_WORK_ORDERS_PATH, MAWASIM_WORK_ORDER_GROUPS_PATH } from "@shared/mawasimAssignments";
 import MawasimWorkOrderPrint from "./pages/MawasimWorkOrderPrint";
 import MawasimPortal from "./pages/MawasimPortal";
 import SeasonalRequestCreate from "./pages/SeasonalRequestCreate";
@@ -306,6 +309,8 @@ function Router() {
       <Route path="/requester/mawasim">{() => <RequesterRoute component={MawasimPortal} />}</Route>
       <Route path="/mawasim/requests/:seasonId/:requestId/print">{() => <ProtectedRoute><MawasimWorkOrderPrint /></ProtectedRoute>}</Route>
       <Route path="/mawasim/assignments">{() => <ProtectedRoute><MawasimAssignmentsPage /></ProtectedRoute>}</Route>
+      <Route path={`${MAWASIM_ASSIGN_WORK_ORDERS_PATH}/:seasonId`}>{() => <ProtectedRoute><MawasimAssignOrdersPage /></ProtectedRoute>}</Route>
+      <Route path={MAWASIM_WORK_ORDER_GROUPS_PATH}>{() => <ProtectedRoute><MawasimWorkOrderGroupsPage /></ProtectedRoute>}</Route>
       <Route path="/mawasim/requests/:seasonId/:requestId/orders">{() => <ProtectedRoute><MawasimWorkOrderBatch /></ProtectedRoute>}</Route>
       <Route path="/mawasim/requests/:seasonId/:requestId">{() => <ProtectedRoute><MawasimRequestDetailsPage /></ProtectedRoute>}</Route>
       <Route path="/mawasim/settings/:seasonId?">{() => <ProtectedRoute><MawasimSettingsPage /></ProtectedRoute>}</Route>

@@ -113,7 +113,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     const settings = defaultSeasonalSettings();
     settings.services.carpet = {
       enabled: true,
-      capacity: 600000,
+      capacity: 800000,
       perMosqueLimit: 600000,
       budgetHalalas: 0,
       unitPriceHalalas: 100,
@@ -125,6 +125,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       budgetHalalas: 0,
       unitPriceHalalas: 100,
     };
+    settings.services.audio = { ...settings.services.water, capacity: 10, perMosqueLimit: 10 };
     for (const [title, managerId] of [
       ["Fixture A", manager],
       ["Fixture B", dispatcher],
@@ -138,7 +139,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     const scheduledFor = "2027-01-12";
     const order = (
       id: string,
-      service: "carpet" | "water"
+      service: "carpet" | "water" | "audio"
     ): SeasonalWorkOrder => ({
       id,
       orderNumber: id,
@@ -154,13 +155,23 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       [
         seasonA,
         "Fixture Mosque A",
-        { carpet: 214400, water: 20 },
-        [order("carpet-a", "carpet"), order("water-a", "water")],
+        { carpet: 214400, water: 20, audio: 1 },
+        [
+          order("carpet-a", "carpet"),
+          order("water-a", "water"),
+          order("audio-a", "audio"),
+        ],
+      ],
+      [
+        seasonA,
+        "Fixture Mosque B",
+        { carpet: 500000 },
+        [],
       ],
       [
         seasonB,
-        "Fixture Mosque B",
-        { carpet: 500000 },
+        "Fixture Mosque C",
+        { carpet: 1000 },
         [],
       ],
     ] as const) {
@@ -183,9 +194,9 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       });
       requestIds.push(Number(row.insertId));
     }
-    const [requestA, requestB] = requestIds;
+    const [requestA, requestB, requestC] = requestIds;
     const prepared = await actor(dispatcher).createWorkOrder({
-      seasonId: seasonB,
+      seasonId: seasonA,
       requestId: requestB,
       services: ["carpet"],
       scheduleLater: true,
@@ -202,26 +213,59 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     };
     const orders = [
       first,
-      { seasonId: seasonB, requestId: requestB, workOrderId: prepared.workOrder.id },
+      { seasonId: seasonA, requestId: requestB, workOrderId: prepared.workOrder.id },
     ];
     const input = { employeeId: employee, orders };
-    await expect(
-      actor(employee).assignmentOptions({ search: "" })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(actor(manager).assignWorkOrders(input)).rejects.toMatchObject({
-      code: "FORBIDDEN",
+    const other = await actor(dispatcher).createWorkOrder({
+      seasonId: seasonB,
+      requestId: requestC,
+      services: ["carpet"],
+      scheduleLater: true,
     });
+    const otherReference = { seasonId: seasonB, requestId: requestC, workOrderId: other.workOrder.id };
+    await expect(actor(employee).assignmentPreview({ orders })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(dispatcher).assignmentPreview({ orders: [first, otherReference] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(actor(dispatcher).assignmentPreview({ orders: [first, { ...otherReference, seasonId: seasonA }] }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    const preview = await actor(dispatcher).assignmentPreview({ orders });
+    expect(preview).toMatchObject([
+      { request: { id: requestA, mosqueName: "Fixture Mosque A", approved: { carpet: 214400 } }, orders: [{ id: "carpet-a" }] },
+      { request: { id: requestB, mosqueName: "Fixture Mosque B", approved: { carpet: 500000 } }, orders: [{ id: prepared.workOrder.id }] },
+    ]);
+    expect(preview[0].orders).toHaveLength(1);
+    await expect(
+      actor(employee).assignmentOptions({ seasonId: seasonA })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(manager).assignmentOptions({ seasonId: seasonB })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(manager).assignWorkOrders({ ...input, orders: [{ ...first, seasonId: seasonB }, otherReference] }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(dispatcher).assignWorkOrders({ ...input, orders: [first, otherReference] }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(actor(dispatcher).assignWorkOrders({ ...input, orders: [first, { ...otherReference, seasonId: seasonA }] }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
       actor(dispatcher).assignWorkOrders({ ...input, orders: [first, first] })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(
-      (
-        await actor(manager).assignmentOptions({
-          search: "carpet",
-          service: "carpet",
-        })
-      ).orders
-    ).toMatchObject([{ requestId: requestA, workOrderId: "carpet-a" }]);
+    const sameRequest = { seasonId: seasonA, requestId: requestA, orderIds: ["water-a", "audio-a"] };
+    await expect(actor(employee).mergeRequestOrders(sameRequest)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const internalMerge = await actor(dispatcher).mergeRequestOrders(sameRequest);
+    await expect(actor(dispatcher).mergeRequestOrders(sameRequest)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(actor(dispatcher).assignWorkOrders({ ...input, orders: [{ ...first, workOrderId: "water-a" }, orders[1]] }))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(actor(dispatcher).assignmentOptions({ seasonId: seasonA, search: "water-a" })).resolves.toMatchObject({
+      requests: [{ requestId: requestA, orders: [{ workOrderId: "water-a", status: "scheduled", selectable: false, grouped: true }] }],
+    });
+    const firstSeasonOptions = await actor(dispatcher).assignmentOptions({ seasonId: seasonA, service: "carpet" });
+    expect(firstSeasonOptions.requests).toMatchObject([
+      { requestId: requestB, orders: [{ workOrderId: prepared.workOrder.id, selectable: true }] },
+      { requestId: requestA, orders: [{ workOrderId: "carpet-a", status: "scheduled", closed: false, selectable: true }] },
+    ]);
+    const otherSeasonOptions = await actor(dispatcher).assignmentOptions({ seasonId: seasonB, service: "carpet" });
+    expect(otherSeasonOptions.requests).toMatchObject([{ requestId: requestC, orders: [{ workOrderId: other.workOrder.id }] }]);
+    await expect(actor(dispatcher).assignmentOptions({ seasonId: seasonA })).resolves.toMatchObject({
+      totalRequests: 2,
+      requests: [{ requestId: requestB, orders: [expect.any(Object)] }, { requestId: requestA, orders: [expect.any(Object), expect.any(Object), expect.any(Object)] }],
+    });
 
     const results = await Promise.allSettled([
       actor(dispatcher).assignWorkOrders(input),
@@ -238,11 +282,26 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     expect(new Set(assigned.map(item => item.order.assignment.id)).size).toBe(
       1
     );
-    expect(
-      assigned.every(item => item.order.status === "awaiting_schedule" && item.order.scheduledFor === null)
-    ).toBe(true);
+    expect(assigned.find(item => item.requestId === requestA)?.order).toMatchObject({ status: "scheduled", scheduledFor });
+    expect(assigned.find(item => item.requestId === requestB)?.order).toMatchObject({ status: "awaiting_schedule", scheduledFor: null });
     expect(assigned[0]).not.toHaveProperty("contact");
     expect(await actor(coworker).myWorkOrderAssignments()).toEqual([]);
+    await expect(actor(coworker).workOrderGroups({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const assignmentId = assigned[0].order.assignment.id;
+    const registry = await actor(dispatcher).workOrderGroups({});
+    expect(registry.groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: internalMerge.id, kind: "request", orders: expect.arrayContaining([
+        expect.objectContaining({ mosqueName: "Fixture Mosque A", workOrderId: "water-a", labels: [seasonalServices.water.label] }),
+        expect.objectContaining({ mosqueName: "Fixture Mosque A", workOrderId: "audio-a", labels: [seasonalServices.audio.label] }),
+      ]) }),
+      expect.objectContaining({ id: assignmentId, kind: "assignment", orders: expect.arrayContaining([
+        expect.objectContaining({ mosqueName: "Fixture Mosque A", labels: [seasonalServices.carpet.label] }),
+        expect.objectContaining({ mosqueName: "Fixture Mosque B", labels: [seasonalServices.carpet.label] }),
+      ]) }),
+    ]));
+    const scoped = await actor(manager).workOrderGroups({});
+    expect(scoped.groups.find(group => group.id === assignmentId)?.orders.map(order => order.requestId).sort((a, b) => a - b))
+      .toEqual([requestA, requestB]);
     const notices = await db
       .select()
       .from(notifications)
@@ -259,7 +318,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     });
 
     const pendingRequest = await actor(dispatcher).workOrder({
-      seasonId: seasonB,
+      seasonId: seasonA,
       requestId: requestB,
     });
     expect(pendingRequest.request).toMatchObject({
@@ -282,7 +341,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       ],
     };
     await expect(
-      actor(dispatcher).closeWorkOrder(closure)
+      actor(dispatcher).closeWorkOrder({ ...closure, ...orders[1] })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const scheduling = {
       ...first,
@@ -314,10 +373,17 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     const closed = await actor(dispatcher).closeWorkOrder(closure);
     expect(closed.status).toBe("scheduled");
     expect(closed.execution.performed).toEqual({ carpet: 125900 });
+    await expect(actor(dispatcher).assignmentPreview({ orders })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(actor(dispatcher).assignmentOptions({ seasonId: seasonA, search: "carpet-a" })).resolves.toMatchObject({
+      requests: [{ requestId: requestA, orders: [{ workOrderId: "carpet-a", closed: true, selectable: false }] }],
+    });
+    await expect(actor(dispatcher).assignWorkOrders(input)).rejects.toMatchObject({
+      code: "CONFLICT", message: expect.stringContaining("صدر أمر إغلاق"),
+    });
     const staffView = await actor(dispatcher).staff({ seasonId: seasonA });
     expect(
       staffView.capacity.find(row => row.service === "carpet")
-    ).toMatchObject({ approved: 214400, reserved: 125900, available: 474100 });
+    ).toMatchObject({ approved: 714400, reserved: 625900, available: 174100 });
     expect(
       staffView.capacity.find(row => row.service === "water")
     ).toMatchObject({ reserved: 20, available: 80 });
@@ -328,9 +394,9 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       ...orders[1],
       items: [{ ...closure.items[0], approvedQuantity: 5000, actualQuantity: 3000 }],
     });
-    const secondSeason = await actor(dispatcher).staff({ seasonId: seasonB });
-    expect(secondSeason.capacity.find(row => row.service === "carpet")).toMatchObject({
-      approved: 500000, performed: 300000, reserved: 300000, available: 300000,
+    const afterBothClosures = await actor(dispatcher).staff({ seasonId: seasonA });
+    expect(afterBothClosures.capacity.find(row => row.service === "carpet")).toMatchObject({
+      approved: 714400, performed: 425900, reserved: 425900, available: 374100,
     });
   });
 });

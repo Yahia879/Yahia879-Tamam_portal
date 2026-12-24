@@ -15,9 +15,8 @@ import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
 import { MawasimExtraServicesCards } from "@/features/mawasim/components/MawasimExtraServicesCards";
 import { MawasimSettlementCard } from "@/features/mawasim/components/MawasimSettlementCard";
 import { MawasimUnitPriceAlert } from "@/features/mawasim/components/MawasimUnitPriceAlert";
-import { MawasimAssignOrdersDialog } from "@/features/mawasim/components/MawasimAssignOrdersDialog";
 import { mawasimRequestTabTheme } from "@/features/mawasim/utils/requestDetailsTheme";
-import { MAWASIM_ASSIGNMENT_PATH } from "@shared/mawasimAssignments";
+import { MAWASIM_ASSIGN_WORK_ORDERS_PATH, MAWASIM_WORK_ORDER_GROUPS_PATH } from "@shared/mawasimAssignments";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -309,7 +308,6 @@ export default function MawasimStaff() {
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
   const hasRevokeApprovalPerm = usePermission("mawasim.revoke_approval");
   const hasScheduleExecutionPerm = usePermission("mawasim.schedule_execution");
-  const [showAssignmentDialog, setShowAssignmentDialog] = useState(false);
   const hasIssueClosingOrderPerm = usePermission("mawasim.issue_closing_order");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
   const canOpenDisbursements = usePermission(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
@@ -938,13 +936,13 @@ export default function MawasimStaff() {
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       {hasScheduleExecutionPerm && (hasViewPerm || hasViewAssignedPerm) && (
-                        <Button type="button" variant="outline" size="sm" onClick={() => setShowAssignmentDialog(true)}>
-                          <ClipboardList className="size-4" /> تكليف مجمّع
+                        <Button asChild className="h-10 gap-2 rounded-xl px-4 font-bold shadow-sm">
+                          <Link href={`${MAWASIM_ASSIGN_WORK_ORDERS_PATH}/${seasonId ?? season.id}`}><ClipboardList className="size-4" /> تكليف مجمّع</Link>
                         </Button>
                       )}
-                      <Button asChild variant="outline" size="sm">
-                        <Link href={MAWASIM_ASSIGNMENT_PATH}>تكليفاتي في مواسم</Link>
-                      </Button>
+                      {!(hasScheduleExecutionPerm && (hasViewPerm || hasViewAssignedPerm)) && <Button asChild variant="outline" className="h-10 gap-2 rounded-xl">
+                        <Link href={MAWASIM_WORK_ORDER_GROUPS_PATH}><ClipboardList className="size-4" /> أوامر العمل المجمّعة</Link>
+                      </Button>}
                     </div>
                   </div>
 
@@ -1270,7 +1268,6 @@ export default function MawasimStaff() {
               )}
               </section>
             )}
-              {showAssignmentDialog && <MawasimAssignOrdersDialog onClose={() => setShowAssignmentDialog(false)} />}
               </TabsContent>
             </Tabs>
           </>
@@ -1328,6 +1325,7 @@ export function MawasimRequestDetailsPage() {
       );
     }
     void utils.mawasim.workOrder.invalidate({ seasonId, requestId });
+    void utils.mawasim.assignmentOptions.invalidate({ seasonId });
     void utils.mawasim.staff.invalidate();
     void utils.mawasim.portal.invalidate();
     void utils.calendar.getUnifiedEvents.invalidate();

@@ -14,10 +14,12 @@ export type WorkOrderSheetRequest = {
   contact: { name: string; phone: string };
   requested: SeasonalQuantities;
   approved?: SeasonalQuantities | null;
-  extraServices?: SeasonalExtraServiceItem[] | null;
+  extraServices?: Pick<SeasonalExtraServiceItem, "id" | "title" | "unit" | "quantity">[] | null;
 };
 
-export function getWorkOrderSheets(request: WorkOrderSheetRequest, order: SeasonalWorkOrder) {
+export type WorkOrderSheetOrder = Pick<SeasonalWorkOrder, "id" | "orderNumber" | "services" | "extraServiceIds" | "closure" | "status" | "scheduledFor">;
+
+export function getWorkOrderSheets(request: WorkOrderSheetRequest, order: WorkOrderSheetOrder) {
   const standard = order.services.map(service => ({
     key: `service-${service}`,
     label: seasonalServices[service].label,
@@ -45,8 +47,9 @@ const executionDate = new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
 const sheetNumber = new Intl.NumberFormat("ar-SA", { maximumFractionDigits: 2 });
 const labelStyle = { margin: "0 0 3px", fontSize: 12, fontWeight: 700, color: "#4c655d" };
 
-export function MawasimWorkOrderMosqueInfo({ request }: {
+export function MawasimWorkOrderMosqueInfo({ request, title = "معلومات المسجد" }: {
   request: Pick<WorkOrderSheetRequest, "mosqueName" | "snapshot" | "imamName" | "imamPhone" | "contact">;
+  title?: string;
 }) {
   const addressParts = [request.snapshot.city, request.snapshot.district, request.snapshot.address];
   const address = Array.from(new Set(addressParts.map(part => part?.trim()).filter(Boolean))).join("، ") || "الموقع غير مسجل";
@@ -54,7 +57,7 @@ export function MawasimWorkOrderMosqueInfo({ request }: {
   const imamPhone = request.imamPhone?.trim() || request.contact?.phone || "—";
 
   return (
-    <MawasimClassicFieldTable title="معلومات المسجد" rows={[
+    <MawasimClassicFieldTable title={title} rows={[
       ["اسم المسجد", request.mosqueName],
       ["الموقع / العنوان", address],
       ["اسم الإمام", imamName],

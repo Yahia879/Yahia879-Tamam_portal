@@ -6,12 +6,13 @@ import {
   seasonalServices,
   type SeasonalWorkOrder,
 } from "../../../shared/mawasim";
-import { mawasimAssignmentOrderKey } from "../../../shared/mawasimAssignments";
+import { getMawasimOrderGroup, mawasimAssignmentOrderKey, type MawasimOrderPreviewEntry } from "../../../shared/mawasimAssignments";
 import {
   lockAssignmentRequests,
   lockAssignmentSeasons,
   notifyMawasimAssignment,
-  readAssignableRequests,
+  readAssignmentOptionRequests,
+  readAssignmentPreviewRequests,
   readAssignedRequests,
   saveAssignmentOrders,
   type MawasimAssignmentDb,
@@ -20,19 +21,28 @@ import {
 import type {
   MawasimAssignmentInput,
   MawasimAssignmentOptions,
+  MawasimAssignmentPreviewInput,
 } from "./assignment.validation";
 
-const optionLimit = 100;
+const requestPageSize = 15;
 
-function canAssignOrder(order: SeasonalWorkOrder) {
-  return (order.status === "scheduled" || order.status === "awaiting_schedule") && !order.closure && !order.assignment;
+function hasWorkOrderClosure(order: SeasonalWorkOrder) {
+  return order.status === "completed" || Boolean(order.closure);
+}
+
+function canAssignOrder(requestStatus: string, order: SeasonalWorkOrder) {
+  return (requestStatus === "approved" || requestStatus === "scheduled") &&
+    (order.status === "awaiting_schedule" || order.status === "scheduled") &&
+    !hasWorkOrderClosure(order) && !getMawasimOrderGroup(order);
 }
 
 type RequestSummary = Awaited<
-  ReturnType<typeof readAssignableRequests>
+  ReturnType<typeof readAssignmentOptionRequests>
 >[number];
 
-function orderSummary(request: RequestSummary, order: SeasonalWorkOrder) {
+export function mawasimOrderSummary(request: RequestSummary, order: SeasonalWorkOrder): MawasimOrderPreviewEntry & {
+  seasonId: number; seasonTitle: string; scheduledFor: string | null; status: SeasonalWorkOrder["status"];
+} {
   const labels = [
     ...order.services.map(service => seasonalServices[service].label),
     ...(request.extraServices ?? [])
@@ -43,25 +53,24 @@ function orderSummary(request: RequestSummary, order: SeasonalWorkOrder) {
     seasonId: request.seasonId,
     seasonTitle: request.seasonTitle,
     requestId: request.id,
+    mosqueId: request.mosqueId,
     mosqueName: request.mosqueName,
     workOrderId: order.id,
     orderNumber: order.orderNumber,
     scheduledFor: order.scheduledFor,
+    status: order.status,
     labels,
   };
 }
 
 export async function listMawasimAssignmentOptions(
   db: MawasimAssignmentDb,
-  seasonIds: number[],
   input: MawasimAssignmentOptions
 ) {
-  if (!seasonIds.length) return { orders: [], hasMore: false };
   const search = normalizeSeasonalSearchText(input.search);
-  const rows = await readAssignableRequests(db, seasonIds);
-  const orders = rows.flatMap(row =>
-    (row.workOrders ?? []).flatMap(order => {
-      if (!canAssignOrder(order)) return [];
+  const rows = await readAssignmentOptionRequests(db, input.seasonId);
+  const requests = rows.flatMap(row => {
+    const orders = (row.workOrders ?? []).flatMap(order => {
       if (input.service === "extra" && !order.extraServiceIds?.length)
         return [];
       if (
@@ -70,7 +79,12 @@ export async function listMawasimAssignmentOptions(
         !order.services.includes(input.service)
       )
         return [];
-      const item = orderSummary(row, order);
+      const item = {
+        ...mawasimOrderSummary(row, order),
+        selectable: canAssignOrder(row.status, order),
+        closed: hasWorkOrderClosure(order),
+        grouped: Boolean(getMawasimOrderGroup(order)),
+      };
       return !search ||
         [
           item.mosqueName,
@@ -81,12 +95,49 @@ export async function listMawasimAssignmentOptions(
         ].some(value => normalizeSeasonalSearchText(value).includes(search))
         ? [item]
         : [];
-    })
-  );
+    });
+    return orders.length ? [{ requestId: row.id, mosqueName: row.mosqueName, orders }] : [];
+  });
+  const totalPages = Math.max(1, Math.ceil(requests.length / requestPageSize));
+  const page = Math.min(input.page, totalPages);
   return {
-    orders: orders.slice(0, optionLimit),
-    hasMore: orders.length > optionLimit,
+    requests: requests.slice((page - 1) * requestPageSize, page * requestPageSize),
+    totalRequests: requests.length,
+    page,
+    totalPages,
   };
+}
+
+export async function previewMawasimAssignment(db: MawasimAssignmentDb, input: MawasimAssignmentPreviewInput) {
+  const seasonId = input.orders[0].seasonId;
+  const requestIds = Array.from(new Set(input.orders.map(order => order.requestId)));
+  const rows = await readAssignmentPreviewRequests(db, seasonId, requestIds);
+  const requests = new Map(rows.map(request => [request.id, request]));
+  return requestIds.map(requestId => {
+    const request = requests.get(requestId);
+    if (!request) throw new TRPCError({ code: "NOT_FOUND", message: "تعذّر العثور على أحد الطلبات المحددة." });
+    const orders = input.orders.filter(reference => reference.requestId === requestId).map(reference => {
+      const order = request.workOrders?.find(item => item.id === reference.workOrderId);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "تعذّر العثور على أحد أوامر العمل المحددة." });
+      if (!canAssignOrder(request.status, order)) {
+        throw new TRPCError({ code: "CONFLICT", message: "أحد أوامر العمل المحددة لم يعد متاحاً للتكليف. راجع اختيارك." });
+      }
+      const { id, orderNumber, services, extraServiceIds, scheduledFor, status } = order;
+      return { id, orderNumber, services, extraServiceIds, scheduledFor, status };
+    });
+    const { city, district, address } = request.snapshot;
+    const { name, phone } = request.contact;
+    const extraIds = new Set(orders.flatMap(order => order.extraServiceIds ?? []));
+    const extraServices = (request.extraServices ?? [])
+      .filter(extra => extraIds.has(extra.id))
+      .map(({ id, title, unit, quantity }) => ({ id, title, unit, quantity }));
+    return {
+      request: { id: requestId, mosqueName: request.mosqueName, snapshot: { city, district, address },
+        contact: { name, phone }, imamName: request.imamName, imamPhone: request.imamPhone,
+        approved: request.approved, requested: request.requested, extraServices },
+      orders,
+    };
+  });
 }
 
 export async function listMyMawasimAssignments(
@@ -108,7 +159,7 @@ export async function listMyMawasimAssignments(
       } = order;
       return [
         {
-          ...orderSummary(row, order),
+          ...mawasimOrderSummary(row, order),
           order: {
             id,
             status,
@@ -159,16 +210,15 @@ export async function assignMawasimWorkOrders(
   }
 ) {
   return db.transaction(async tx => {
-    const seasonIds = Array.from(new Set(input.orders.map(order => order.seasonId)));
+    const { seasonId } = input.orders[0];
     const requestIds = Array.from(new Set(input.orders.map(order => order.requestId)));
-    // Keep the existing season-before-request lock order, including across seasons.
-    const seasons = await lockAssignmentSeasons(tx, seasonIds);
-    if (seasons.length !== seasonIds.length)
+    const [season] = await lockAssignmentSeasons(tx, [seasonId]);
+    if (!season)
       throw new TRPCError({
         code: "NOT_FOUND",
-        message: "تعذّر العثور على أحد المواسم المحددة.",
+        message: "تعذّر العثور على الموسم المحدد.",
       });
-    for (const season of seasons) await access.assertSeason(season);
+    await access.assertSeason(season);
 
     const employee = await access.validateEmployee(tx, input.employeeId);
     const requests = await lockAssignmentRequests(tx, requestIds);
@@ -180,20 +230,18 @@ export async function assignMawasimWorkOrders(
       const order = request?.workOrders?.find(
         item => item.id === reference.workOrderId
       );
-      if (!request || request.seasonId !== reference.seasonId || !order) {
+      if (reference.seasonId !== seasonId || !request || request.seasonId !== seasonId || !order) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "تعذّر العثور على أحد أوامر العمل المحددة.",
         });
       }
-      if (
-        !["approved", "scheduled"].includes(request.status) ||
-        !canAssignOrder(order)
-      ) {
+      if (!canAssignOrder(request.status, order)) {
         throw new TRPCError({
           code: "CONFLICT",
-          message:
-            "تغيّرت حالة أحد أوامر العمل المحددة، حدّث القائمة وحاول مرة أخرى.",
+          message: hasWorkOrderClosure(order)
+            ? "صدر أمر إغلاق لأحد أوامر العمل المحددة. أزله من التكليف وحاول مرة أخرى."
+            : "تغيّرت حالة أحد أوامر العمل المحددة، حدّث القائمة وحاول مرة أخرى.",
         });
       }
     }
@@ -214,10 +262,6 @@ export async function assignMawasimWorkOrders(
           )
             ? {
                 ...order,
-                status: "awaiting_schedule",
-                scheduledFor: null,
-                customTimeFrom: null,
-                customTimeTo: null,
                 assignedTo: input.employeeId,
                 assigneeName: employee.name.slice(0, 160),
                 assignment,
