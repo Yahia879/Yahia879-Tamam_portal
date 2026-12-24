@@ -9,7 +9,7 @@ import { isDashboardViewerUser } from "@/lib/dashboardViewer";
 import { hasRouteAccess } from "@/lib/routePermissions";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
-import { hasMawasimSeasonViewPermission, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
+import { hasMawasimSeasonViewPermission, MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
 import { DIRECT_ORDER_PATH } from "../utils/directOrderRoute";
 
 const options = [
@@ -50,7 +50,7 @@ export function DirectOrderTypeStep({ search }: { search: string }) {
   const [selected, setSelected] = useState<OrderSource | null>(null);
   const role = isDashboardViewerUser(user) ? "dashboard_viewer" : user?.role ?? "";
   const canCreateCustom = !!user && hasRouteAccess(DIRECT_ORDER_PATH, role, permissions, "customRole" in user && Boolean(user.customRole), user);
-  const canCreateMawasim = role !== "dashboard_viewer" && hasMawasimSeasonViewPermission(permissions) && permissions.includes(MAWASIM_CREATE_DISBURSEMENTS_PERMISSION);
+  const canCreateMawasim = role !== "dashboard_viewer" && hasMawasimSeasonViewPermission(permissions) && permissions.includes(MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION);
   const available = { custom: canCreateCustom, "mawasim-selection": canCreateMawasim };
   const active = selected && available[selected] ? selected : options.find(option => available[option.source])?.source;
 

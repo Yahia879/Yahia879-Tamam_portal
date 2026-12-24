@@ -80,7 +80,9 @@ it("lists payment seasons only within the creator's season access", async () => 
     { id: 11, title: "Other", hijriYear: 1447, managerId: 2 },
   ];
   await expect(caller().settlementSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
-  state.selected = ["mawasim.create_disbursements"];
+  state.selected = ["mawasim.view", "mawasim.create_disbursements"];
+  await expect(caller().settlementSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  state.selected = ["mawasim.create_direct_disbursements"];
   await expect(caller().settlementSeasons()).rejects.toMatchObject({ code: "FORBIDDEN" });
   state.selected.push("mawasim.view_assigned");
   expect((await caller().settlementSeasons()).map(season => season.id)).toEqual([10]);

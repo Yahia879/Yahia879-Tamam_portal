@@ -15,10 +15,11 @@ import { trpc } from "@/lib/trpc";
 
 export type MawasimSettlementDraft = inferRouterOutputs<AppRouter>["mawasim"]["settlementDraft"];
 
-export function MawasimSettlementPage({ seasonId, stockOnly, backUrl, renderOrder }: {
+export function MawasimSettlementPage({ seasonId, stockOnly, backUrl, entryPoint, renderOrder }: {
   seasonId: number;
   stockOnly: boolean;
   backUrl?: string;
+  entryPoint?: "direct";
   renderOrder: (selection: SettlementSelection, draft: MawasimSettlementDraft, backUrl: string) => ReactNode;
 }) {
   const { user, loading } = useAuth();
@@ -27,7 +28,7 @@ export function MawasimSettlementPage({ seasonId, stockOnly, backUrl, renderOrde
   const validSeason = Number.isSafeInteger(seasonId) && seasonId > 0;
   const tabUrl = validSeason ? `/mawasim?seasonId=${seasonId}&tab=disbursements` : "/mawasim";
   const selection = validSeason && !stockOnly ? readSettlementSelection(user?.id, seasonId) : undefined;
-  const draft = trpc.mawasim.settlementDraft.useQuery(selection ?? skipToken, { enabled: Boolean(selection), retry: false });
+  const draft = trpc.mawasim.settlementDraft.useQuery(selection ? { ...selection, entryPoint } : skipToken, { enabled: Boolean(selection), retry: false });
 
   if (selection && draft.data && !draft.isError) return renderOrder(selection, draft.data, backUrl ?? tabUrl);
 

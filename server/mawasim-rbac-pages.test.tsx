@@ -175,6 +175,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
     expect(cardText).toContain("إصدار أمر الإغلاق");
     expect(cardText).toContain("إنشاء أوامر صرف");
     expect(row(tree, "mawasim.create_disbursements").props.className).toContain("pointer-events-none");
+    expect(row(tree, "mawasim.create_direct_disbursements").props.className).toContain("pointer-events-none");
 
     // Disabled until mawasim.view and mawasim.view_requests are enabled
     expect(row(tree, "mawasim.revoke_approval").props.className).toContain("pointer-events-none");
@@ -184,6 +185,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
     row(tree, "mawasim.view").props.onClick();
     tree = render(RoleEdit);
     expect(row(tree, "mawasim.create_disbursements").props.className).not.toContain("pointer-events-none");
+    expect(row(tree, "mawasim.create_direct_disbursements").props.className).not.toContain("pointer-events-none");
     row(tree, "mawasim.view_requests").props.onClick();
     tree = render(RoleEdit);
 
@@ -225,7 +227,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(RoleEdit);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(RoleEdit);
-    row(tree, "mawasim.create_disbursements").props.onClick();
+    row(tree, "mawasim.create_direct_disbursements").props.onClick();
     tree = render(RoleEdit);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
@@ -241,7 +243,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
           "mawasim.revoke_approval",
           "mawasim.schedule_execution",
           "mawasim.issue_closing_order",
-          "mawasim.create_disbursements",
+          "mawasim.create_direct_disbursements",
         ]),
       }),
     });
@@ -263,7 +265,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(RolePermissions);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(RolePermissions);
-    row(tree, "mawasim.create_disbursements").props.onClick();
+    row(tree, "mawasim.create_direct_disbursements").props.onClick();
     tree = render(RolePermissions);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
@@ -277,7 +279,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
           "mawasim.view_requests",
           "mawasim.schedule_execution",
           "mawasim.issue_closing_order",
-          "mawasim.create_disbursements",
+          "mawasim.create_direct_disbursements",
         ]),
       },
     });
@@ -300,7 +302,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
     tree = render(UserPermissions);
     row(tree, "mawasim.issue_closing_order").props.onClick();
     tree = render(UserPermissions);
-    row(tree, "mawasim.create_disbursements").props.onClick();
+    row(tree, "mawasim.create_direct_disbursements").props.onClick();
     tree = render(UserPermissions);
 
     const saveBtn = elements(tree).find(el => el.props.onClick && text(el).includes("حفظ التغييرات"));
@@ -314,7 +316,7 @@ describe("Mawasim permissions inside RBAC pages", () => {
           expect.objectContaining({ permissionId: "mawasim.revoke_approval", granted: true }),
           expect.objectContaining({ permissionId: "mawasim.schedule_execution", granted: true }),
           expect.objectContaining({ permissionId: "mawasim.issue_closing_order", granted: true }),
-          expect.objectContaining({ permissionId: "mawasim.create_disbursements", granted: true }),
+          expect.objectContaining({ permissionId: "mawasim.create_direct_disbursements", granted: true }),
         ]),
       },
     });

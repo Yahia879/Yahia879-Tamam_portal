@@ -11,7 +11,7 @@ import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/m
 import { MawasimSettlementSelectionPage } from "@/features/mawasim/components/MawasimSettlementSelectionPage";
 import { completeSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { DirectOrderTypeStep } from "@/features/disbursements/components/DirectOrderTypeStep";
-import { DIRECT_ORDER_PATH, isDirectOrderTypeStep } from "@/features/disbursements/utils/directOrderRoute";
+import { DIRECT_ORDER_PATH, isDirectMawasimSettlement, isDirectOrderTypeStep } from "@/features/disbursements/utils/directOrderRoute";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,7 +77,7 @@ type MawasimOrderSource = inferRouterInputs<AppRouter>["mawasim"]["disbursementD
 type MawasimOrderDraft = inferRouterOutputs<AppRouter>["mawasim"]["disbursementDraft"];
 type MawasimFormContext =
   | { kind: "single"; source: MawasimOrderSource; draft: MawasimOrderDraft; returnUrl: string }
-  | { kind: "batch"; source: SettlementSelection; draft: MawasimSettlementDraft; returnUrl: string };
+  | { kind: "batch"; source: SettlementSelection; draft: MawasimSettlementDraft; returnUrl: string; entryPoint?: "direct" };
 
 export default function NewDirectDisbursementOrder() {
   const search = useSearch();
@@ -88,10 +88,11 @@ export default function NewDirectDisbursementOrder() {
     return <MawasimSettlementSelectionPage key={search} initialSeasonId={seasonId} backUrl={DIRECT_ORDER_PATH} />;
   }
   if (source === "mawasim-settlement" || source === "mawasim-stock") {
-    const backUrl = source === "mawasim-settlement" && params.get("from") === "direct"
+    const entryPoint = isDirectMawasimSettlement(params) ? "direct" : undefined;
+    const backUrl = entryPoint
       ? `${DIRECT_ORDER_PATH}?source=mawasim-selection&seasonId=${seasonId}` : undefined;
-    return <MawasimSettlementPage key={search} seasonId={seasonId} stockOnly={source === "mawasim-stock"} backUrl={backUrl}
-      renderOrder={(selection, draft, returnUrl) => <DirectOrderForm stepOffset={backUrl ? 1 : 0} mawasim={{ kind: "batch", source: selection, draft, returnUrl }} />} />;
+    return <MawasimSettlementPage key={search} seasonId={seasonId} stockOnly={source === "mawasim-stock"} backUrl={backUrl} entryPoint={entryPoint}
+      renderOrder={(selection, draft, returnUrl) => <DirectOrderForm stepOffset={backUrl ? 1 : 0} mawasim={{ kind: "batch", source: selection, draft, returnUrl, entryPoint }} />} />;
   }
   if (source === "mawasim") {
     return <MawasimDirectOrder key={search} source={{
@@ -513,6 +514,7 @@ function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: Mawas
       if (isSaving) return;
       createMawasimSettlement.mutate({
         ...batch.source,
+        entryPoint: batch.entryPoint,
         expectedTotalHalalas: batch.draft.totalHalalas,
         expectedQuantities: batch.draft.quantities,
         beneficiary: { name: formData.beneficiaryName, bank: formData.beneficiaryBank, iban: formData.beneficiaryIban, accountName: formData.bankAccountName },

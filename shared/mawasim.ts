@@ -140,6 +140,10 @@ export const seasonalSettingsSchema = z.object({
   }
 });
 export type SeasonalSettings = z.infer<typeof seasonalSettingsSchema>;
+export function unpricedSeasonalServices(settings: SeasonalSettings) {
+  return seasonalServiceIds.filter(service => !(settings.services[service]?.unitPriceHalalas > 0));
+}
+
 export function defaultSeasonalSettings(): SeasonalSettings {
   return {
     services: Object.fromEntries(seasonalServiceIds.map(key => [key, {

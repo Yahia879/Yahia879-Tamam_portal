@@ -59,7 +59,7 @@ beforeEach(() => {
   state.closeOrder.mockClear();
 });
 
-it("keeps extra service prices blank until entered and prevents saving with a blank price", async () => {
+it("blocks unpriced closures and calculates from season settings without a price input", async () => {
   const { MawasimWorkOrdersSection } = await import("../client/src/components/MawasimWorkflowModals");
   const props: Parameters<typeof MawasimWorkOrdersSection>[0] = {
     request: {
@@ -76,25 +76,27 @@ it("keeps extra service prices blank until entered and prevents saving with a bl
     state.cursor = 0;
     return elements(MawasimWorkOrdersSection(props));
   };
-  render().find(element => element.props.onClick && text(element) === "رفع تقرير الإغلاق")!.props.onClick();
-  const price = () => render().find(element => element.props.inputMode === "decimal")!;
+  const open = () => render().find(element => element.props.onClick && text(element) === "رفع تقرير الإغلاق")!.props.onClick();
   const save = () => render().find(element => element.props.onClick && text(element) === "حفظ تقرير الإغلاق الفعلي")!;
-  expect(price().props).toMatchObject({ required: true, value: "" });
+  open();
+  expect(render().some(element => element.props.inputMode === "decimal")).toBe(false);
+  expect(render().some(element => element.props.role === "alert" && text(element).includes("صيانة إضافية"))).toBe(true);
   expect(save().props.disabled).toBe(true);
   save().props.onClick();
   expect(state.closeOrder).not.toHaveBeenCalled();
 
-  price().props.onChange({ currentTarget: { valueAsNumber: 0 } });
+  props.season.settings.services.maintenance.unitPriceHalalas = 12525;
+  state.values = [];
+  open();
   expect(save().props.disabled).toBe(false);
-  price().props.onChange({ currentTarget: { valueAsNumber: NaN } });
-  expect(price().props.value).toBe("");
-  expect(save().props.disabled).toBe(true);
-
-  price().props.onChange({ currentTarget: { valueAsNumber: 125.25 } });
+  expect(render().some(element => text(element).includes((250.5).toLocaleString("ar-SA")))).toBe(true);
   save().props.onClick();
   expect(state.closeOrder).toHaveBeenCalledWith(expect.objectContaining({
-    items: [expect.objectContaining({ unitPriceSar: 125.25, actualAmountSar: 250.5 })],
+    items: [expect.objectContaining({ actualQuantity: 2 })],
   }));
+  const [submitted] = state.closeOrder.mock.calls[0][0].items;
+  expect(submitted).not.toHaveProperty("unitPriceSar");
+  expect(submitted).not.toHaveProperty("actualAmountSar");
 });
 
 it("waits for confirmation before approving and shows a receipt only after success", async () => {

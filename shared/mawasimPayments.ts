@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalWorkOrderClosure } from "./mawasim";
+import { defaultUnitPriceSarForService, seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalSettings, type SeasonalWorkOrderClosure } from "./mawasim";
 
 export const mawasimBatchServiceSchema = z.enum(["water", "carpet"]);
 export type MawasimBatchService = z.infer<typeof mawasimBatchServiceSchema>;
@@ -13,7 +13,8 @@ export const settlementServicesSchema = z.array(settlementServiceSchema).min(1).
 export const settlementSelectionSchema = z.object({
   seasonId: settlementId, services: settlementServicesSchema, entries: settlementEntriesSchema,
 });
-export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId.optional() });
+export const settlementEntryPointSchema = z.literal("direct").optional();
+export const settlementDraftSchema = settlementSelectionSchema.extend({ supplierId: settlementId.optional(), entryPoint: settlementEntryPointSchema });
 export const settlementQuantitiesSchema = z.partialRecord(settlementServiceSchema, z.number().int().nonnegative());
 
 export function defaultMawasimExtraUnitPriceSar(extra: Pick<SeasonalExtraServiceItem, "costHalalas" | "quantity">) {
@@ -31,6 +32,12 @@ export function mawasimSettlementService(item: ClosureServiceItem, extras?: read
   if (item.kind === "standard") return item.service;
   const service = extras?.find(extra => extra.id === item.extraServiceId)?.category;
   return service && service !== "other" && item.unit === seasonalServices[service].unit ? service : undefined;
+}
+
+export function mawasimClosureUnitPriceSar(settings: SeasonalSettings, item: ClosureServiceItem, extra?: SeasonalExtraServiceItem) {
+  const service = mawasimSettlementService(item, extra ? [extra] : undefined);
+  if (service) return defaultUnitPriceSarForService(settings, service) || null;
+  return extra ? defaultMawasimExtraUnitPriceSar(extra) : null;
 }
 
 export function mawasimBatchService(item: ClosureServiceItem, extras?: readonly SeasonalExtraServiceItem[] | null) {

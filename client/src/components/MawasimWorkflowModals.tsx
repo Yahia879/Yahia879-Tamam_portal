@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
 import { MawasimSupplierSelect } from "@/features/mawasim/components/MawasimSupplierSelect";
-import { calculateMawasimClosureAmountSar, defaultMawasimExtraUnitPriceSar, directMawasimItems, mawasimBatchService, unsettledMawasimItems } from "@shared/mawasimPayments";
+import { calculateMawasimClosureAmountSar, directMawasimItems, mawasimBatchService, mawasimClosureUnitPriceSar, unsettledMawasimItems } from "@shared/mawasimPayments";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,12 +14,10 @@ import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
-  defaultUnitPriceSarForService,
   formatSeasonalTimeSlot,
   getApprovedServicesSummary,
   getSeasonalWorkOrderHours,
   hasLegacySeasonalAppointment,
-  seasonalClosureUnitPriceSchema,
   seasonalServices,
   seasonalWorkOrderStatusLabels,
   type SeasonalClosureItem,
@@ -100,7 +98,7 @@ function todayIsoDate(): string {
   }).format(new Date());
 }
 
-type ClosureItemDraft = Omit<SeasonalClosureItem, "unitPriceSar"> & { unitPriceSar?: number };
+type ClosureItemDraft = Omit<SeasonalClosureItem, "unitPriceSar" | "defaultUnitPriceSar"> & { unitPriceSar: number | null };
 
 function buildDefaultClosureItems(
   request: MawasimWorkflowRequest,
@@ -114,8 +112,7 @@ function buildDefaultClosureItems(
     const meta = seasonalServices[service];
     const approvedScaled = request.approved?.[service] ?? request.requested[service] ?? 0;
     const approvedDisplay = Number((approvedScaled / meta.scale).toFixed(2));
-    const defaultUnitPrice = defaultUnitPriceSarForService(season.settings, service);
-    const actualAmountSar = calculateMawasimClosureAmountSar(approvedDisplay, defaultUnitPrice);
+    const unitPriceSar = mawasimClosureUnitPriceSar(season.settings, { kind: "standard", service, unit: meta.unit });
     items.push({
       id: `std_${service}`,
       kind: "standard",
@@ -125,16 +122,15 @@ function buildDefaultClosureItems(
       approvedQuantity: approvedDisplay,
       actualQuantity: approvedDisplay,
       delivered: true,
-      defaultUnitPriceSar: defaultUnitPrice,
-      unitPriceSar: defaultUnitPrice,
-      actualAmountSar,
+      unitPriceSar,
+      actualAmountSar: calculateMawasimClosureAmountSar(approvedDisplay, unitPriceSar ?? 0),
       notes: "",
     });
   }
 
   for (const extra of request.extraServices ?? []) {
     if (!targetExtraIds.has(extra.id)) continue;
-    const unitPrice = defaultMawasimExtraUnitPriceSar(extra);
+    const unitPriceSar = mawasimClosureUnitPriceSar(season.settings, { kind: "extra", extraServiceId: extra.id, unit: extra.unit }, extra);
     items.push({
       id: `ext_${extra.id}`,
       kind: "extra",
@@ -144,9 +140,8 @@ function buildDefaultClosureItems(
       approvedQuantity: extra.quantity,
       actualQuantity: extra.quantity,
       delivered: true,
-      defaultUnitPriceSar: unitPrice,
-      unitPriceSar: unitPrice > 0 ? unitPrice : undefined,
-      actualAmountSar: calculateMawasimClosureAmountSar(extra.quantity, unitPrice),
+      unitPriceSar,
+      actualAmountSar: calculateMawasimClosureAmountSar(extra.quantity, unitPriceSar ?? 0),
       notes: extra.notes ?? "",
     });
   }
@@ -933,7 +928,7 @@ function CloseWorkOrderModal({
   const [supplierId, setSupplierId] = useState<number | null>(workOrder.supplierId ?? null);
   const [notes, setNotes] = useState("");
   const canAssignSupplier = !workOrder.supplierId && items.some(item => mawasimBatchService(item, request.extraServices));
-  const invalidExtraUnitPrice = items.some(item => item.kind === "extra" && !seasonalClosureUnitPriceSchema.safeParse(item.unitPriceSar).success);
+  const unpricedItems = items.filter(item => item.delivered && item.actualQuantity > 0 && item.unitPriceSar === null);
 
   const updateItem = (idx: number, patch: Partial<ClosureItemDraft>, recalcTotal = false) => {
     setItems(prev =>
@@ -941,8 +936,7 @@ function CloseWorkOrderModal({
         if (i !== idx) return it;
         const next = { ...it, ...patch };
         if (recalcTotal) {
-          next.actualAmountSar = next.kind === "extra" && !next.delivered
-            ? 0 : calculateMawasimClosureAmountSar(next.actualQuantity, Math.max(0, next.unitPriceSar ?? 0));
+          next.actualAmountSar = next.delivered ? calculateMawasimClosureAmountSar(next.actualQuantity, next.unitPriceSar ?? 0) : 0;
         }
         return next;
       }),
@@ -980,7 +974,7 @@ function CloseWorkOrderModal({
       toast.error("لا توجد بنود لإغلاقها.");
       return;
     }
-    if (invalidExtraUnitPrice) return;
+    if (unpricedItems.length) return;
 
     closeMutation.mutate({
       seasonId: request.seasonId,
@@ -988,7 +982,7 @@ function CloseWorkOrderModal({
       workOrderId: workOrder.id,
       supplierId: canAssignSupplier ? supplierId ?? undefined : undefined,
       closedAt,
-      items,
+      items: items.map(({ unitPriceSar, actualAmountSar, ...item }) => item),
       notes,
     });
   };
@@ -1073,7 +1067,7 @@ function CloseWorkOrderModal({
                     </div>
                   </div>
 
-                  <div className={cn("grid gap-3", item.kind === "extra" && "sm:grid-cols-2")}>
+                  <div>
                     <MawasimField label={`الكمية المنفّذة / العدد (${item.unit})`}>
                       <Input
                         type="number"
@@ -1087,23 +1081,6 @@ function CloseWorkOrderModal({
                         )}
                       />
                     </MawasimField>
-                    {item.kind === "extra" && (
-                      <MawasimField label="سعر الوحدة (ريال) *">
-                        <Input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="0.01"
-                          required
-                          value={item.unitPriceSar ?? ""}
-                          onChange={e => {
-                            const price = e.currentTarget.valueAsNumber;
-                            updateItem(idx, { unitPriceSar: Number.isFinite(price) ? price : undefined }, true);
-                          }}
-                          className="h-9 rounded-lg bg-background tabular-nums"
-                        />
-                      </MawasimField>
-                    )}
                   </div>
 
                   {isOverrun && (
@@ -1151,11 +1128,11 @@ function CloseWorkOrderModal({
 
         </div>
 
-        {invalidExtraUnitPrice && <p role="status" className="text-xs text-muted-foreground">أدخل سعر وحدة صالحاً لكل خدمة إضافية.</p>}
+        {unpricedItems.length > 0 && <p role="alert" className="text-xs font-semibold text-destructive">استكمل سعر الوحدة في إعدادات الموسم قبل إغلاق {unpricedItems.map(item => item.label).join("، ")}.</p>}
         <DialogFooter className="gap-2 sm:justify-start">
           <Button
             type="button"
-            disabled={closeMutation.isPending || items.length === 0 || invalidExtraUnitPrice}
+            disabled={closeMutation.isPending || items.length === 0 || unpricedItems.length > 0}
             onClick={handleSubmit}
             className="gap-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
           >

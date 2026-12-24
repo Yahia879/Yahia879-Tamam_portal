@@ -42,9 +42,9 @@ function text(node: React.ReactNode): string {
     ? text((child as Element).props.children) : String(child)).join("");
 }
 
-function render(draftUrl?: string) {
+function render(entryPoint?: "direct") {
   state.index = 0;
-  return elements(MawasimSettlementCard({ seasonId: 1, draftUrl }));
+  return elements(MawasimSettlementCard({ seasonId: 1, entryPoint }));
 }
 
 function checkbox(orderNumber: string) {
@@ -99,7 +99,7 @@ it.each([
 it("opens the same draft from the direct-order flow and keeps its selection", () => {
   checkbox("WO-10").props.onCheckedChange(true);
   const draftUrl = "/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=1&from=direct";
-  const createOrder = render(draftUrl).find(element => text(element).trim() === "إنشاء أمر صرف" && element.props.onClick)!;
+  const createOrder = render("direct").find(element => text(element).trim() === "إنشاء أمر صرف" && element.props.onClick)!;
   createOrder.props.onClick();
 
   expect(state.navigate).toHaveBeenCalledWith(draftUrl);

@@ -6,23 +6,23 @@ import { recordHandledException } from "../_core/runtime-log";
 import { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "../../drizzle/mawasim";
 import { disbursementOrders, disbursementRequests, employees, mosques, roles, suppliers, userRoleAssignments, users } from "../../drizzle/schema";
 import {
-  areAllApprovedItemsClosed, getSeasonalPerformedQuantities, canRevokeSeasonalApproval, carpetArea, defaultUnitPriceSarForService, evaluateMawasimExceptionState,
+  areAllApprovedItemsClosed, getSeasonalPerformedQuantities, canRevokeSeasonalApproval, carpetArea, evaluateMawasimExceptionState,
   filterAndSortSeasonalRequests, formatSeasonalTimeSlot, getAvailableSeasonalExtraCategories, getExtraServiceApprovalStatus, getSeasonalWorkOrderHours, hasLegacySeasonalAppointment,
   getPendingApprovalSummary, getSeasonalCity, getSeasonalGovernorate, getSeasonalMosqueProfileUpdates,
   isActiveSeasonalRequestStatus, isSeasonalCapacityExhausted,
   MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TEMPLATE, MAWASIM_APPROVAL_REVOKED_TRIGGER, MAWASIM_APPROVAL_TRIGGER,
   MAWASIM_NOTIFICATION_RELATED_TYPE,
   MAWASIM_RESCHEDULE_TEMPLATE, MAWASIM_RESCHEDULE_TRIGGER, MAWASIM_SCHEDULE_TRIGGER,
-  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema, seasonalClosureUnitPriceSchema,
+  MAWASIM_PERMISSION_IDS, MAWASIM_REQUEST_ACTION_PERMISSIONS, mayApplyForSeason, mergeSeasonalExtraServices, prayerMeasurementsSchema, seasonalClosureItemSchema,
   seasonalExtraServiceItemSchema, seasonalExtraServicesSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema, seasonalWorkOrderClosureSchema,
   seasonalQuantitiesSchema, seasonalServiceIds, seasonalServices,
   seasonalSettingsSchema, seasonalTimeSlotIds, summarizeSeasonalByGovernorateCity,
-  summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses,
+  summarizeSeasonalCapacity, summarizeSeasonalExtraExpenses, unpricedSeasonalServices,
   type SeasonalExtraServiceItem, type SeasonalQuantities, type SeasonalRequestLimits, type SeasonalService,
   type SeasonalServiceApprovals, type SeasonalWorkOrder,
 } from "../../shared/mawasim";
-import { calculateMawasimClosureAmountSar, defaultMawasimExtraUnitPriceSar, directMawasimItems, mawasimBatchService, settlementDraftSchema } from "../../shared/mawasimPayments";
-import { MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "../../shared/mawasimPermissions";
+import { calculateMawasimClosureAmountSar, directMawasimItems, mawasimBatchService, mawasimClosureUnitPriceSar, settlementDraftSchema } from "../../shared/mawasimPayments";
+import { MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION } from "../../shared/mawasimPermissions";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { checkPermission } from "../permissions";
@@ -118,9 +118,12 @@ async function userCanIssueClosingOrder(user: NonNullable<TrpcContext["user"]>):
   return checkPermission(user.id, "mawasim.issue_closing_order").catch(() => false);
 }
 
-async function assertDisbursementPermissions(user: NonNullable<TrpcContext["user"]>) {
-  if (!(await checkPermission(user.id, MAWASIM_CREATE_DISBURSEMENTS_PERMISSION))) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "يلزم تفعيل صلاحية إنشاء أوامر صرف في برنامج مواسم." });
+async function assertDisbursementPermissions(user: NonNullable<TrpcContext["user"]>, entryPoint?: "direct") {
+  const permission = entryPoint === "direct" ? MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION : MAWASIM_CREATE_DISBURSEMENTS_PERMISSION;
+  if (!(await checkPermission(user.id, permission))) {
+    throw new TRPCError({ code: "FORBIDDEN", message: entryPoint === "direct"
+      ? "يلزم تفعيل صلاحية إنشاء أمر صرف لمواسم من صفحة أوامر الصرف."
+      : "يلزم تفعيل صلاحية إنشاء أوامر صرف في برنامج مواسم." });
   }
 }
 
@@ -1003,6 +1006,8 @@ export const mawasimRouter = router({
     if (input.isOpen && !seasonalServiceIds.some(service => input.settings.services[service].enabled)) {
       invalid("فعّل خدمة واحدة على الأقل قبل فتح التسجيل.");
     }
+    const unpriced = unpricedSeasonalServices(input.settings);
+    if (unpriced.length) invalid(`استكمل سعر الوحدة لهذه الخدمات قبل حفظ الموسم (${unpriced.map(service => seasonalServices[service].label).join("، ")}).`);
     const db = await database();
     if (input.managerId != null) {
       const [manager] = await db.select({
@@ -1357,7 +1362,6 @@ export const mawasimRouter = router({
       }
 
       const prevApproved: SeasonalQuantities = { ...(request.approved ?? {}) };
-      const officeCanAdjust = ctx.user.role === "projects_office";
       const prevServiceApprovals: SeasonalServiceApprovals = {
         services: { ...(request.serviceApprovals?.services ?? {}) },
         extraServices: { ...(request.serviceApprovals?.extraServices ?? {}) },
@@ -1382,9 +1386,6 @@ export const mawasimRouter = router({
         }
         if (delta > 0 && delta > row.available) {
           invalid("السعة المتاحة لا تكفي لاعتماد " + seasonalServices[row.service].label + ".");
-        }
-        if (!officeCanAdjust && inputAmount > requested && (!request.specialRequest || !input.note)) {
-          invalid(`الزيادة تحتاج إلى طلب خاص وملاحظة توضح سبب اعتماد كمية ${seasonalServices[row.service].label}.`);
         }
         nextApproved[row.service] = inputAmount;
         prevServiceApprovals.services = prevServiceApprovals.services ?? {};
@@ -1936,11 +1937,8 @@ export const mawasimRouter = router({
     closedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "أدخل تاريخ إغلاق صالحاً.").optional(),
     men: prayerMeasurementsSchema.nullable().optional(),
     women: prayerMeasurementsSchema.nullable().optional(),
-    items: z.array(seasonalClosureItemSchema.extend({
-      unitPriceSar: seasonalClosureUnitPriceSchema.optional(),
-    }).refine(item => item.kind !== "extra" || item.unitPriceSar !== undefined, {
-      path: ["unitPriceSar"], message: "أدخل سعر الوحدة لكل خدمة إضافية.",
-    })).min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
+    items: z.array(seasonalClosureItemSchema.omit({ unitPriceSar: true, defaultUnitPriceSar: true, actualAmountSar: true }))
+      .min(1, "أدخل بنداً واحداً على الأقل في تقرير الإغلاق.").max(30),
     notes: z.string().trim().max(2000).default(""),
     attachmentUrl: z.string().trim().max(1000).nullable().optional(),
   })).mutation(async ({ input, ctx }) => {
@@ -1997,21 +1995,18 @@ export const mawasimRouter = router({
           unit: seasonalServices[standardService].unit,
           approvedQuantity: (request.approved?.[standardService] ?? 0) / seasonalServices[standardService].scale,
         } : extra ? { ...inputItem, label: extra.title, unit: extra.unit, approvedQuantity: extra.quantity } : inputItem;
-        const defaultUnitPriceSar = extra ? defaultMawasimExtraUnitPriceSar(extra) : item.defaultUnitPriceSar;
-        const pricedItem = { ...item, defaultUnitPriceSar, unitPriceSar: item.unitPriceSar ?? 0 };
-        const service = mawasimBatchService(pricedItem, request.extraServices);
-        const recalculateAmount = Boolean(service || extra);
+        const service = mawasimBatchService(item, request.extraServices);
         const actualQuantity = item.delivered ? item.actualQuantity : 0;
         if (service === "water" && !Number.isInteger(actualQuantity)) invalid("أدخل عدد الكراتين المسلّمة كعدد صحيح.");
+        const seasonPrice = mawasimClosureUnitPriceSar(season.settings, item, extra);
+        if (actualQuantity > 0 && seasonPrice === null) invalid(`أدخل سعر وحدة ${item.label} في إعدادات الموسم قبل الإغلاق.`);
+        const unitPriceSar = seasonPrice ?? 0;
         const excess = Number(Math.max(0, actualQuantity - item.approvedQuantity).toFixed(2));
-        const unitPriceSar = service && item.kind === "standard" ? defaultUnitPriceSarForService(season.settings, service)
-          : pricedItem.unitPriceSar;
         return {
-          ...pricedItem,
-          ...(service ? { unit: seasonalServices[service].unit } : {}),
+          ...item,
           actualQuantity, unitPriceSar,
-          actualAmountSar: recalculateAmount ? calculateMawasimClosureAmountSar(actualQuantity, unitPriceSar)
-            : item.delivered ? item.actualAmountSar : 0,
+          defaultUnitPriceSar: unitPriceSar,
+          actualAmountSar: calculateMawasimClosureAmountSar(actualQuantity, unitPriceSar),
           exceededApproved: excess > 0,
           excessQuantity: excess,
         };
@@ -2149,7 +2144,7 @@ export const mawasimRouter = router({
   }),
 
   settlementSeasons: mawasimProcedure.query(async ({ ctx }) => {
-    await assertDisbursementPermissions(ctx.user);
+    await assertDisbursementPermissions(ctx.user, "direct");
     const canViewAll = await userCanViewAllSeasons(ctx.user);
     if (!canViewAll && !(await userCanViewAssignedSeasons(ctx.user))) denied();
     const db = await database();
@@ -2160,14 +2155,14 @@ export const mawasimRouter = router({
   }),
 
   settlementCandidates: mawasimProcedure.input(mawasimBatchFilterSchema).query(async ({ input, ctx }) => {
-    await assertDisbursementPermissions(ctx.user);
+    await assertDisbursementPermissions(ctx.user, input.entryPoint);
     const db = await database();
     await paymentSeason(db, input.seasonId, ctx.user);
     return listMawasimSettlementCandidates(db, input);
   }),
 
   settlementDraft: mawasimProcedure.input(settlementDraftSchema).query(async ({ input, ctx }) => {
-    await assertDisbursementPermissions(ctx.user);
+    await assertDisbursementPermissions(ctx.user, input.entryPoint);
     const db = await database();
     const season = await paymentSeason(db, input.seasonId, ctx.user);
     const prepared = await prepareMawasimSettlement(db, input);
@@ -2202,7 +2197,7 @@ export const mawasimRouter = router({
   }),
 
   createSettlement: mawasimProcedure.input(mawasimBatchInputSchema).mutation(async ({ input, ctx }) => {
-    await assertDisbursementPermissions(ctx.user);
+    await assertDisbursementPermissions(ctx.user, input.entryPoint);
     const db = await database();
     const issue = () => db.transaction(async tx => {
       const season = await lockedSeason(tx, input.seasonId);

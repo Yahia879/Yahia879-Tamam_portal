@@ -41,7 +41,7 @@ export function MawasimSettlementSelectionPage({ initialSeasonId, backUrl }: {
           <MawasimSettlementCard
             key={season.id}
             seasonId={season.id}
-            draftUrl={`/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=${season.id}&from=direct`}
+            entryPoint="direct"
           />
         )}
       </div>

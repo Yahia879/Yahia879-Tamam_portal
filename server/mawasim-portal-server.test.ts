@@ -187,6 +187,9 @@ function buildSettings() {
       ...settings.services,
       carpet: { enabled: true, budgetHalalas: 500_000, unitPriceHalalas: 500, perMosqueLimit: 20_000, capacity: 100_000 },
       water: { enabled: true, budgetHalalas: 500_000, unitPriceHalalas: 1000, perMosqueLimit: 100, capacity: 500 },
+      maintenance: { ...settings.services.maintenance, unitPriceHalalas: 17525 },
+      audio: { ...settings.services.audio, unitPriceHalalas: 2250 },
+      fragrance: { ...settings.services.fragrance, unitPriceHalalas: 1000 },
     },
   };
 }
@@ -713,6 +716,10 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     state.candidateUsers = [
       { id: 25, name: "أحمد المالكي", email: "ahmad@example.com", role: "project_manager" },
     ];
+    const unpriced = buildSettings();
+    unpriced.services.audio.unitPriceHalalas = 0;
+    await expect(adminApi.saveSeason({ hijriYear: 1449, title: "موسم 1449", isOpen: false, settings: unpriced }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("ضبط الصوتيات") });
     const created = await adminApi.saveSeason({
       hijriYear: 1449,
       title: "موسم 1449",
@@ -1140,9 +1147,10 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("requires an explicit price for each extra service and uses the resulting totals for disbursement", async () => {
+  it("uses season prices for extra services and rejects delivery of an unpriced service", async () => {
     state.grantedPermissions = ["mawasim.view", "mawasim.issue_closing_order", "mawasim.create_disbursements"];
-    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings: buildSettings() }];
+    const settings = buildSettings();
+    state.seasons = [{ id: 10, title: "رمضان", managerId: 1, settings }];
     const extraServices = [
       { id: "extra_maintenance", title: "صيانة إضافية", category: "maintenance", unit: "مسجد", quantity: 6, costHalalas: 0 },
       { id: "extra_carpet", title: "غسيل إضافي", category: "carpet", unit: "م²", quantity: 2, costHalalas: 80_000 },
@@ -1153,35 +1161,31 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       workOrders: [{ id: "extra-closure", orderNumber: "WO-116-01", status: "scheduled", services: [], extraServiceIds: extraServices.map(extra => extra.id) }],
     };
     const api = callerFor({ id: 1, role: "super_admin", requesterType: null });
-    const prices = [175.25, 120.25, 22.5, 0];
-    const items = extraServices.map((extra, index) => ({
+    const items = extraServices.map(extra => ({
       id: extra.id, kind: "extra" as const, extraServiceId: extra.id, label: extra.title, unit: extra.unit,
       approvedQuantity: extra.quantity, actualQuantity: extra.quantity, delivered: extra.category !== "other",
-      unitPriceSar: prices[index], actualAmountSar: 1,
+      unitPriceSar: 999, actualAmountSar: 1,
     }));
     const input = { seasonId: 10, requestId: 116, workOrderId: "extra-closure", items };
     try {
-      for (const missingIndex of [2, 3]) {
-        const missingPrice = items.map((item, index) => index === missingIndex ? { ...item, unitPriceSar: undefined } : item);
-        await expect(api.closeWorkOrder({ ...input, items: missingPrice }))
-          .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("أدخل سعر الوحدة لكل خدمة إضافية") });
-      }
-      await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: -1 }, ...items.slice(1)] }))
-        .rejects.toMatchObject({ code: "BAD_REQUEST" });
-      await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], unitPriceSar: 100_000_000 }, ...items.slice(1)] }))
+      settings.services.audio.unitPriceHalalas = 0;
+      await expect(api.closeWorkOrder(input))
+        .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("في إعدادات الموسم قبل الإغلاق") });
+      settings.services.audio.unitPriceHalalas = 2250;
+      await expect(api.closeWorkOrder({ ...input, items: [{ ...items[0], actualQuantity: 100_000_000 }, ...items.slice(1)] }))
         .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("يتجاوز الحد المسموح") });
       expect(state.updatedMosques).toHaveLength(0);
 
       const result = await api.closeWorkOrder(input);
-      expect(result.workOrder.closure).toMatchObject({ totalAmountSar: 1337, items: [
-        { defaultUnitPriceSar: 0, unitPriceSar: 175.25, actualAmountSar: 1051.5 },
-        { defaultUnitPriceSar: 400, unitPriceSar: 120.25, actualAmountSar: 240.5 },
+      expect(result.workOrder.closure).toMatchObject({ totalAmountSar: 1106.5, items: [
+        { defaultUnitPriceSar: 175.25, unitPriceSar: 175.25, actualAmountSar: 1051.5 },
+        { defaultUnitPriceSar: 5, unitPriceSar: 5, actualAmountSar: 10 },
         { defaultUnitPriceSar: 22.5, unitPriceSar: 22.5, actualAmountSar: 45 },
         { unitPriceSar: 0, actualQuantity: 0, actualAmountSar: 0 },
       ] });
       state.paymentRequests = [{ ...state.lockedRequestRow, workOrders: result.workOrders }];
       await expect(api.settlementCandidates({ seasonId: 10, services: ["maintenance", "carpet", "audio"] }))
-        .resolves.toMatchObject([{ workOrderId: input.workOrderId, selectable: true, amountHalalas: 133700 }]);
+        .resolves.toMatchObject([{ workOrderId: input.workOrderId, selectable: true, amountHalalas: 110650 }]);
     } finally {
       state.grantedPermissions = null;
       state.lockedRequestRow = null;
@@ -1248,6 +1252,9 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       const beneficiary = { name: "المقاول", bank: "المصرف", iban: "SA4420000001234567890123", accountName: "المقاول" };
       const issue = { ...input, expectedQuantities: preview.quantities, expectedTotalHalalas: preview.totalHalalas, beneficiary,
         formDetails: { title: "دفعة مواسم", description: "غسيل الفرش والصوتيات", customProjectName: "رمضان", fundingSupport: "", date: "2026-04-20" } };
+      await expect(admin.settlementCandidates({ seasonId: 10, services: input.services, entryPoint: "direct" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(admin.settlementDraft({ ...input, entryPoint: "direct" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(admin.createSettlement({ ...issue, entryPoint: "direct" })).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(admin.createSettlement({ ...issue, expectedQuantities: { carpet: 15_100 } }))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
       state.paymentRequests[1].workOrders[0] = { ...audio, supplierId: 8 };
@@ -1266,10 +1273,14 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       state.paymentSuppliers = [];
       state.paymentRequests.push({ id: 113, mosqueName: "مسجد الرحمة", extraServices: null, workOrders: [unassigned] });
       const manualBeneficiary = { ...beneficiary, name: "منفذ الغسيل", accountName: "منفذ الغسيل" };
-      const manualOrder = await admin.createSettlement({
-        ...issue, services: ["carpet"], entries: [{ requestId: 113, workOrderId: unassigned.id }],
+      state.grantedPermissions = ["mawasim.view", "mawasim.create_direct_disbursements"];
+      const manualIssue = {
+        ...issue, services: ["carpet"] as ["carpet"], entries: [{ requestId: 113, workOrderId: unassigned.id }],
         expectedQuantities: { carpet: 15_000 }, expectedTotalHalalas: 75_000, beneficiary: manualBeneficiary,
-      });
+      };
+      await expect(admin.createSettlement(manualIssue)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(admin.settlementDraft({ ...manualIssue, entryPoint: "direct" })).resolves.toMatchObject({ totalHalalas: 75_000 });
+      const manualOrder = await admin.createSettlement({ ...manualIssue, entryPoint: "direct" });
       expect(manualOrder.amount).toBe(750);
       expect(state.updatedMosques.at(-1)?.vals.workOrders[0]).toMatchObject({
         supplierId: null, contractorName: manualBeneficiary.name,
@@ -1460,7 +1471,7 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     }
   });
 
-  it("keeps existing requests editable in a closed season and allows the projects office to increase approved quantities", async () => {
+  it("lets authorized reviewers exceed requested quantities within capacity in a closed season", async () => {
     const api = callerFor({ id: 25, role: "projects_office" });
     const other = callerFor({ id: 25, role: "project_manager" });
     const source = { seasonId: 10, requestId: 93 };
@@ -1476,8 +1487,8 @@ describe("Mawasim requester portal & submit server enforcement", () => {
       snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 100, men: { lengthCm: 1000, widthCm: 1200 } },
     };
     state.lockedRequestRow = request;
-    await expect(other.review({ ...source, approved: { water: 14 }, note: "" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("الزيادة تحتاج") });
-    await expect(api.review({ ...source, approved: { water: 14, carpet: 12_000 }, note: "" })).resolves.toMatchObject({
+    await expect(other.review({ ...source, approved: { water: 600 }, note: "" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("السعة المتاحة لا تكفي") });
+    await expect(other.review({ ...source, approved: { water: 14, carpet: 12_000 }, note: "" })).resolves.toMatchObject({
       status: "approved", approved: { water: 14, carpet: 12_000 },
       serviceApprovals: { services: { water: { status: "approved" }, carpet: { status: "approved" } } },
     });

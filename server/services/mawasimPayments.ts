@@ -3,15 +3,15 @@ import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm
 import { z } from "zod";
 import { mawasimRequests, mawasimWaterPurchases } from "../../drizzle/mawasim";
 import { disbursementOrders, disbursementRequests, suppliers, users } from "../../drizzle/schema";
-import { mawasimBatchServiceSchema, mawasimSettlementService, settlementDraftSchema, settlementEntriesSchema, settlementQuantitiesSchema, settlementSelectionSchema, settlementServicesSchema, unsettledMawasimItems } from "../../shared/mawasimPayments";
+import { mawasimBatchServiceSchema, mawasimSettlementService, settlementDraftSchema, settlementEntriesSchema, settlementEntryPointSchema, settlementQuantitiesSchema, settlementSelectionSchema, settlementServicesSchema, unsettledMawasimItems } from "../../shared/mawasimPayments";
 import { seasonalServiceIds, seasonalServices, type SeasonalClosureItem, type SeasonalExtraServiceItem, type SeasonalService, type SeasonalWorkOrder, type SeasonalWorkOrderClosure } from "../../shared/mawasim";
 import type { getDb } from "../db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const id = z.number().int().positive();
-const legacyBatchFilter = z.object({ seasonId: id, supplierId: id, service: mawasimBatchServiceSchema });
-export const mawasimBatchFilterSchema = z.union([legacyBatchFilter, z.object({ seasonId: id, supplierId: id.optional(), services: settlementServicesSchema })]);
+const legacyBatchFilter = z.object({ seasonId: id, supplierId: id, service: mawasimBatchServiceSchema, entryPoint: settlementEntryPointSchema });
+export const mawasimBatchFilterSchema = z.union([legacyBatchFilter, z.object({ seasonId: id, supplierId: id.optional(), services: settlementServicesSchema, entryPoint: settlementEntryPointSchema })]);
 const beneficiarySchema = z.object({
   name: z.string().trim().min(2).max(255),
   bank: z.string().trim().min(2).max(255),
@@ -24,7 +24,7 @@ const formDetailsSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   attachment: z.object({ name: z.string().trim().max(255), url: z.string().trim().url().regex(/^https?:\/\//i).max(4000) }).optional(),
 });
-const expectedSettlement = { expectedTotalHalalas: z.number().int().positive(), expectedQuantities: settlementQuantitiesSchema };
+const expectedSettlement = { expectedTotalHalalas: z.number().int().positive(), expectedQuantities: settlementQuantitiesSchema, entryPoint: settlementEntryPointSchema };
 export const mawasimBatchInputSchema = z.union([legacyBatchFilter.extend({
   entries: settlementEntriesSchema,
   expectedTotalHalalas: z.number().int().positive(),

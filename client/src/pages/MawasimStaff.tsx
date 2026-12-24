@@ -14,6 +14,7 @@ import {
 import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
 import { MawasimExtraServicesCards } from "@/features/mawasim/components/MawasimExtraServicesCards";
 import { MawasimSettlementCard } from "@/features/mawasim/components/MawasimSettlementCard";
+import { MawasimUnitPriceAlert } from "@/features/mawasim/components/MawasimUnitPriceAlert";
 import { MawasimAssignOrdersDialog } from "@/features/mawasim/components/MawasimAssignOrdersDialog";
 import { mawasimRequestTabTheme } from "@/features/mawasim/utils/requestDetailsTheme";
 import { MAWASIM_ASSIGNMENT_PATH } from "@shared/mawasimAssignments";
@@ -40,6 +41,7 @@ import type { AppRouter } from "../../../server/routers";
 import {
   getSeasonalPerformedQuantities,
   getSeasonalPerformedExtras,
+  unpricedSeasonalServices,
   canRevokeSeasonalApproval,
   carpetArea,
   defaultSeasonalSettings,
@@ -702,6 +704,8 @@ export default function MawasimStaff() {
                 )}
               </CardContent>
             </Card>
+
+            {canManage && <MawasimUnitPriceAlert services={unpricedSeasonalServices(season.settings)} settingsUrl={`/mawasim/settings/${season.id}`} />}
 
             <Tabs dir="rtl" value={activeSeasonTab} onValueChange={tab => navigate(`/mawasim?seasonId=${season.id}${tab === "disbursements" ? "&tab=disbursements" : ""}`)} className="gap-4">
               {canOpenDisbursements && (
@@ -1687,6 +1691,7 @@ export function SeasonEditor({
     }));
 
   const enabledCount = seasonalServiceIds.filter(service => settings.services[service].enabled).length;
+  const unpriced = unpricedSeasonalServices(settings);
 
   return (
     <Card className="overflow-hidden border-primary/25 shadow-md">
@@ -1723,10 +1728,12 @@ export function SeasonEditor({
       <form
         onSubmit={event => {
           event.preventDefault();
+          if (unpriced.length) return;
           save.mutate({ id: season?.id, title, hijriYear: year, managerId, isOpen: open, settings });
         }}
       >
         <CardContent className="space-y-6 p-5 sm:p-6">
+          <MawasimUnitPriceAlert services={unpriced} />
           {/* Step 1: Basic Info & Registration Toggle */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-bold text-foreground">
@@ -1903,26 +1910,29 @@ export function SeasonEditor({
                       </div>
                     </div>
 
-                    {limits.enabled && (() => {
+                    {(() => {
                       const limitLabel = seasonalServiceLimitLabel(service);
                       const fields = [
                         ["capacity", `السعة (${meta.unit})`, meta.scale, "الحد الأقصى للخدمة"],
                         ...(limitLabel ? [["perMosqueLimit", `${limitLabel} (${meta.unit})`, meta.scale, "0 = بدون حد"] as const] : []),
                         ["budgetHalalas", "الميزانية (ريال)", 100, "اختياري"],
-                        ["unitPriceHalalas", "تكلفة الوحدة (ريال)", 100, "مطلوب مع الميزانية"],
+                        ["unitPriceHalalas", "سعر الوحدة (ريال)", 100, "مطلوب لكل خدمة"],
                       ] as const;
                       return (
                       <div className="border-t border-border/50 bg-background/70 px-4 pb-4 pt-3.5 rounded-b-2xl">
                         <div className={cn("grid gap-3 sm:grid-cols-2", limitLabel ? "xl:grid-cols-4" : "xl:grid-cols-3")}>
-                          {fields.map(([key, label, scale, hint]) => (
+                          {fields.filter(([key]) => limits.enabled || key === "unitPriceHalalas").map(([key, label, scale, hint]) => (
                             <MawasimField key={key} label={label}>
                               <Input
                                 type="number"
-                                min="0"
+                                min={key === "unitPriceHalalas" ? 0.01 : 0}
+                                required={key === "unitPriceHalalas"}
+                                aria-label={key === "unitPriceHalalas" ? `سعر وحدة ${meta.label} (ريال)` : undefined}
+                                aria-invalid={key === "unitPriceHalalas" && !limits.unitPriceHalalas ? true : undefined}
                                 step={1 / scale}
                                 placeholder={hint}
                                 className="h-9 rounded-lg bg-background tabular-nums"
-                                value={limits[key] / scale}
+                                value={key === "unitPriceHalalas" && !limits[key] ? "" : limits[key] / scale}
                                 onChange={event =>
                                   configure(service, { [key]: Math.round(Number(event.target.value) * scale) })
                                 }
@@ -1930,7 +1940,7 @@ export function SeasonEditor({
                             </MawasimField>
                           ))}
                         </div>
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        {limits.enabled && <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="text-muted-foreground">
                             السعة المحسوبة تلقائياً وفق السعة المباشرة والميزانية:{" "}
                             <strong className="text-foreground tabular-nums">
@@ -1943,7 +1953,7 @@ export function SeasonEditor({
                               أدخل سعة موجبة أو ميزانية وتكلفة وحدة لتفعيل الخدمة
                             </span>
                           )}
-                        </div>
+                        </div>}
                       </div>
                       );
                     })()}
@@ -1956,7 +1966,7 @@ export function SeasonEditor({
           {/* Footer Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <p className="text-xs text-muted-foreground">
-              {enabledCount === 0
+              {unpriced.length ? "أكمل أسعار الوحدات لحفظ الموسم." : enabledCount === 0
                 ? "فعّل خدمة واحدة على الأقل قبل فتح التسجيل."
                 : `جاهز للحفظ مع ${enabledCount} ${enabledCount === 1 ? "خدمة مفعّلة" : "خدمات مفعّلة"}.`}
             </p>
@@ -1971,7 +1981,7 @@ export function SeasonEditor({
               </Button>
               <Button
                 type="submit"
-                disabled={save.isPending}
+                disabled={save.isPending || unpriced.length > 0}
                 className="h-10 gap-2 rounded-xl px-6 font-bold shadow-xs cursor-pointer"
               >
                 {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
@@ -2379,7 +2389,7 @@ export function RequestDetails({
       <div
         role="tablist"
         aria-label="أقسام تفاصيل الطلب"
-        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border/60 bg-muted/60 p-1.5 shadow-2xs"
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border/60 bg-muted/35 p-1.5 shadow-2xs"
       >
         <button
           type="button"
@@ -2417,7 +2427,7 @@ export function RequestDetails({
             className={cn(
               "rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums",
               effectiveTab === "services"
-                ? "bg-sky-500/20"
+                ? "bg-sky-500/10"
                 : "bg-background/70",
             )}
           >
@@ -2444,7 +2454,7 @@ export function RequestDetails({
             className={cn(
               "rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums",
               activeOrdersCount > 0
-                ? "bg-indigo-500/20"
+                ? "bg-indigo-500/10"
                 : "bg-background/70",
             )}
           >

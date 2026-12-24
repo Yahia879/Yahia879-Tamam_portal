@@ -137,20 +137,40 @@ it("authorizes the Mawasim direct form with the season and Mawasim disbursement 
 
 it("allows Mawasim-only payment creators into the chooser and the closure step", () => {
   state.location = "/disbursement-orders/new-direct";
-  state.permissions = ["mawasim.view_assigned", "mawasim.create_disbursements"];
+  state.permissions = ["mawasim.view_assigned", "mawasim.create_direct_disbursements"];
   state.sessionPermissions = state.permissions;
   const renderRoute = () => renderToStaticMarkup(<PermissionRouteGuard><span>صفحة أمر الصرف</span></PermissionRouteGuard>);
 
   expect(renderRoute()).toContain("صفحة أمر الصرف");
   state.search = "source=mawasim-selection";
   expect(renderRoute()).toContain("صفحة أمر الصرف");
+  state.search = "source=mawasim-settlement&seasonId=10&from=direct";
+  expect(renderRoute()).toContain("صفحة أمر الصرف");
+  state.search = "source=mawasim-settlement&seasonId=10";
+  expect(renderRoute()).not.toContain("صفحة أمر الصرف");
   state.search = "source=custom";
   expect(renderRoute()).not.toContain("صفحة أمر الصرف");
+  state.permissions = ["mawasim.view_assigned", "mawasim.create_disbursements"];
+  state.search = "source=mawasim-selection";
+  expect(renderRoute()).not.toContain("صفحة أمر الصرف");
+});
+
+it("warns managers about missing prices and shows price inputs for disabled services", () => {
+  const base = sampleStaffData(true);
+  expect(renderToStaticMarkup(<MawasimStaff />)).not.toContain("أسعار وحدات الخدمات غير مكتملة");
+  state.permissions = ["mawasim.view", "mawasim.manage"];
+  const dashboard = renderToStaticMarkup(<MawasimStaff />);
+  expect(dashboard).toContain("أسعار وحدات الخدمات غير مكتملة");
+  expect(dashboard).toContain("استكمال أسعار الوحدات");
+
+  const settings = renderToStaticMarkup(<SeasonEditor season={base.season} employees={[]} onCancel={vi.fn()} onSave={vi.fn()} />);
+  expect(settings).toContain('aria-label="سعر وحدة ضبط الصوتيات (ريال)"');
+  expect(settings).toContain("أكمل أسعار الوحدات لحفظ الموسم.");
 });
 
 it("shows both direct-order types and opens the existing Mawasim closure picker", () => {
   state.location = "/disbursement-orders/new-direct";
-  state.permissions = ["disbursement_orders.create_direct", "mawasim.view", "mawasim.create_disbursements"];
+  state.permissions = ["disbursement_orders.create_direct", "mawasim.view", "mawasim.create_direct_disbursements"];
   const chooser = renderToStaticMarkup(<NewDirectDisbursementOrder />);
   expect(chooser).toContain("إنشاء أمر صرف مخصص");
   expect(chooser).toContain("إنشاء أمر صرف لبرنامج مواسم");
@@ -1239,9 +1259,10 @@ describe.each(["super_admin", "system_admin", "projects_office", "custom_role_te
       expect(adminHtml).toContain('id="mawasim-tab-settings"');
       expect(adminHtml).toContain("جامع السلام بحي السلام");
       for (const color of ["teal", "sky", "indigo", "violet"]) {
-        expect(adminHtml).toMatch(new RegExp(`bg-${color}-500/(?:10|20)`));
-        expect(adminHtml).toContain(`var(--color-${color}-500)`);
+        expect(adminHtml).toContain(`bg-${color}-500/${color === "teal" ? 12 : 5} `);
+        expect(adminHtml).toContain(`var(--background)_97%,var(--color-${color}-500)`);
       }
+      expect(adminHtml).toContain("aria-[selected=false]:[&amp;&gt;span]:text-muted-foreground");
 
       const settingsPanel = adminHtml.slice(adminHtml.indexOf('id="mawasim-panel-settings"'));
       expect(settingsPanel).toContain("إلغاء الاعتماد");

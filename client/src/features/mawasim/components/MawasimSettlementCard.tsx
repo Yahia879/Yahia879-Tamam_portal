@@ -21,13 +21,13 @@ const settlementStatusLabels: Record<string, string> = {
   unavailable: "حالة الصرف غير متاحة",
 };
 
-export function MawasimSettlementCard({ seasonId, draftUrl }: { seasonId: number; draftUrl?: string }) {
+export function MawasimSettlementCard({ seasonId, entryPoint }: { seasonId: number; entryPoint?: "direct" }) {
   const [, navigate] = useLocation();
   const { user } = useAuth();
   const [saved] = useState(() => readSettlementSelection(user?.id, seasonId, { includeRemaining: true }));
   const [services, setServices] = useState<SeasonalService[]>(saved?.services ?? seasonalServiceIds);
   const [selected, setSelected] = useState(() => new Set(saved?.entries.map(entryKey) ?? []));
-  const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services }, {
+  const query = trpc.mawasim.settlementCandidates.useQuery({ seasonId, services, entryPoint }, {
     staleTime: 0,
     refetchInterval: query => query.state.data?.some(row => row.pending) ? 10_000 : false,
   });
@@ -48,7 +48,7 @@ export function MawasimSettlementCard({ seasonId, draftUrl }: { seasonId: number
       toast.error("تعذّر حفظ أوامر الإغلاق المحددة في هذه الجلسة.");
       return;
     }
-    navigate(draftUrl ?? `/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=${seasonId}`);
+    navigate(`/disbursement-orders/new-direct?source=mawasim-settlement&seasonId=${seasonId}${entryPoint === "direct" ? "&from=direct" : ""}`);
   }
 
   return (

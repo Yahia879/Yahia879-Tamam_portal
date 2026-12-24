@@ -26,6 +26,7 @@ INSERT INTO `permissions` (`id`, `module_id`, `action`, `name_ar`, `name_en`, `d
 ('mawasim.schedule_execution', 'mawasim', 'schedule_execution', 'جدولة التنفيذ', 'Schedule Mawasim Execution', 'جدولة تنفيذ الطلبات المعتمدة وإصدار وتعديل وإلغاء أوامر العمل'),
 ('mawasim.issue_closing_order', 'mawasim', 'issue_closing_order', 'إصدار أمر الإغلاق', 'Issue Mawasim Closing Order', 'رفع وتعديل تقارير الإغلاق الفعلي لأوامر العمل والطلبات'),
 ('mawasim.create_disbursements', 'mawasim', 'create_disbursements', 'إنشاء أوامر صرف', 'Create Mawasim Disbursements', 'عرض تبويب أوامر الصرف وإصدار أوامر الصرف من تقارير إغلاق الموسم'),
+('mawasim.create_direct_disbursements', 'mawasim', 'create_direct_disbursements', 'إنشاء أمر صرف لمواسم من صفحة أوامر الصرف', 'Create Mawasim Disbursements from Direct Orders', 'اختيار الإغلاقات وإصدار أمر صرف لمواسم من صفحة إنشاء أمر صرف مباشر'),
 ('mawasim.delete_requests', 'mawasim', 'delete_requests', 'حذف طلبات برنامج مواسم', 'Delete Mawasim Requests', 'حذف طلبات الموسم نهائياً من السجل'),
 ('requests.create_seasonal_request', 'requests', 'create_seasonal_request', 'إنشاء طلب لبرنامج مواسم', 'Create Seasonal Request', 'إنشاء وتقديم طلبات برنامج مواسم من صفحة الطلبات')
 ON DUPLICATE KEY UPDATE 
@@ -39,7 +40,7 @@ SELECT r.id, p.id
 FROM `roles` r
 CROSS JOIN `permissions` p
 WHERE r.name_en IN ('System Admin', 'Super Admin')
-  AND p.id IN ('mawasim.view', 'mawasim.view_assigned', 'mawasim.create', 'mawasim.manage', 'mawasim.view_requests', 'mawasim.approve_requests', 'mawasim.revoke_approval', 'mawasim.schedule_execution', 'mawasim.issue_closing_order', 'mawasim.create_disbursements', 'mawasim.delete_requests', 'requests.create_seasonal_request')
+  AND p.id IN ('mawasim.view', 'mawasim.view_assigned', 'mawasim.create', 'mawasim.manage', 'mawasim.view_requests', 'mawasim.approve_requests', 'mawasim.revoke_approval', 'mawasim.schedule_execution', 'mawasim.issue_closing_order', 'mawasim.create_disbursements', 'mawasim.create_direct_disbursements', 'mawasim.delete_requests', 'requests.create_seasonal_request')
 ON DUPLICATE KEY UPDATE `permission_id` = VALUES(`permission_id`);
 
 SET FOREIGN_KEY_CHECKS = 1;

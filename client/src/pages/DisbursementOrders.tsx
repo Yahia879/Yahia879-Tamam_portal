@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
+import { MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
 import DashboardLayout from "@/components/DashboardLayout";
 import { BoqOrderSettlement } from "@/components/BoqOrderSettlement";
 import { Button } from "@/components/ui/button";
@@ -346,6 +347,7 @@ export function DisbursementOrdersView({ requestId, isEmbedded = false }: Disbur
   const permDisbursementsSign = usePermission("disbursements.sign");
   const permOrdersViewDetails = usePermission("disbursement_orders.view_details");
   const permOrdersCreateDirect = usePermission("disbursement_orders.create_direct");
+  const permMawasimCreateDirect = usePermission(MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION);
   const permOrdersCreateDirectOL = usePermission("orders_and_letters.disbursement_orders_create_direct");
   const permOrdersExceptionApprove = usePermission("disbursement_orders.exception_approve");
   const permOrdersExceptionApproveOL = usePermission("orders_and_letters.disbursement_orders_exception_approve");
@@ -531,14 +533,14 @@ export function DisbursementOrdersView({ requestId, isEmbedded = false }: Disbur
             <h1 className="text-xl sm:text-2xl font-bold">أوامر الصرف</h1>
             <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">إدارة واعتماد وتنفيذ أوامر الصرف المالية</p>
           </div>
-          {canCreateDirectOrder && (
+          {(canCreateDirectOrder || permMawasimCreateDirect) && (
             <div className="w-full sm:w-auto flex justify-end shrink-0">
               <Button 
                 onClick={() => navigate("/disbursement-orders/new-direct")} 
                 className="w-full sm:w-auto min-h-10 max-lg:min-h-11 gradient-primary text-white font-bold"
               >
                 <Plus className="ml-2 h-4 w-4" />
-                إنشاء أمر صرف مخصص
+                إنشاء أمر صرف
               </Button>
             </div>
           )}
