@@ -1,13 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ArrowRight, Printer } from "lucide-react";
-import type { inferRouterInputs } from "@trpc/server";
-import type { AppRouter } from "../../../../../server/routers";
 import { MawasimMergedWorkOrderReport } from "@/components/MawasimMergedWorkOrderReport";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
-
-type ReportOrders =
-  inferRouterInputs<AppRouter>["mawasim"]["assignmentPreview"]["orders"];
 
 const printStyles = `
   @media print {
@@ -37,25 +32,26 @@ const printStyles = `
 `;
 
 export function MawasimAssignmentReview({
-  orders,
+  seasonId,
+  reportId,
   onBack,
 }: {
-  orders: ReportOrders;
+  seasonId: number;
+  reportId: string;
   onBack: () => void;
 }) {
-  const [mergedAt] = useState(() => new Date());
   const review = useRef<HTMLElement>(null);
   useEffect(() => {
     review.current?.focus();
   }, []);
-  const report = trpc.mawasim.assignmentPreview.useQuery(
-    { orders },
+  const report = trpc.mawasim.savedAssignmentReport.useQuery(
+    { seasonId, reportId },
     { retry: false }
   );
   const { data: branding, isLoading: brandingLoading } =
     trpc.organization.getSettings.useQuery();
   const ready =
-    Boolean(report.data?.length) && !report.error && !brandingLoading;
+    Boolean(report.data?.requests.length) && !report.error && !brandingLoading;
 
   return (
     <section
@@ -66,7 +62,7 @@ export function MawasimAssignmentReview({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button type="button" variant="outline" size="sm" onClick={onBack}>
-          <ArrowRight aria-hidden="true" /> رجوع إلى اختيار الأوامر
+          <ArrowRight aria-hidden="true" /> رجوع إلى أوامر العمل
         </Button>
         <Button
           type="button"
@@ -89,8 +85,8 @@ export function MawasimAssignmentReview({
         <div data-mawasim-assignment-print>
           <style>{printStyles}</style>
           <MawasimMergedWorkOrderReport
-            requests={report.data}
-            mergedAt={mergedAt}
+            requests={report.data.requests}
+            mergedAt={new Date(report.data.mergedAt)}
             branding={branding}
           />
         </div>

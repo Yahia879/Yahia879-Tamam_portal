@@ -24,6 +24,6 @@ export type MawasimOrderPreviewEntry = {
 
 export function getMawasimOrderGroup(order: Pick<SeasonalWorkOrder, "assignment" | "mergedBatch">) {
   if (order.assignment) return { id: order.assignment.id, createdAt: order.assignment.assignedAt, kind: "assignment" as const };
-  if (order.mergedBatch) return { id: order.mergedBatch.id, createdAt: order.mergedBatch.mergedAt, kind: "request" as const };
+  if (order.mergedBatch) return { id: order.mergedBatch.id, createdAt: order.mergedBatch.mergedAt, kind: order.mergedBatch.source === "assignment-report" ? "report" as const : "request" as const };
   return undefined;
 }

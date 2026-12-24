@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trpc } from "@/lib/trpc";
 import { MawasimSettlementCard } from "./MawasimSettlementCard";
+import { DirectOrderProgress, mawasimDirectOrderSteps } from "@/features/disbursements/components/DirectOrderProgress";
 
 export function MawasimSettlementSelectionPage({ initialSeasonId, backUrl }: {
   initialSeasonId: number;
@@ -22,6 +23,7 @@ export function MawasimSettlementSelectionPage({ initialSeasonId, backUrl }: {
         <Button asChild variant="outline" size="sm">
           <Link href={backUrl}><ArrowRight className="size-4" /> العودة إلى نوع أمر الصرف</Link>
         </Button>
+        <DirectOrderProgress labels={mawasimDirectOrderSteps} firstStep={2} current={2} />
         <Card className="border-border/60 shadow-xs">
           <CardHeader><CardTitle className="text-base">إنشاء أمر صرف لبرنامج مواسم</CardTitle></CardHeader>
           <CardContent>

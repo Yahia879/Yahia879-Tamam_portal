@@ -19,23 +19,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { BoqUnitPicker, getBoqUnitOptions } from "@/components/BoqUnitPicker";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
-import { Check, ChevronsUpDown, Loader2, Building2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Loader2, Building2 } from "lucide-react";
 
 interface BoqFormDialogProps {
   permissionScope?: "boq" | "quotations";
@@ -73,8 +60,6 @@ export default function BoqFormDialog({
   onSaveItem,
 }: BoqFormDialogProps) {
   const isEditMode = !!item;
-  const [unitPopoverOpen, setUnitPopoverOpen] = useState(false);
-  const [unitSearch, setUnitSearch] = useState("");
 
   const [selectedMosqueId, setSelectedMosqueId] = useState<number | undefined>(
     item?.mosqueId || defaultMosqueId || propMosqueId || (mosquesList && mosquesList.length === 1 ? mosquesList[0].id : undefined)
@@ -98,12 +83,7 @@ export default function BoqFormDialog({
       label: cat.nameAr || cat.name,
     }));
 
-  const boqUnitOptions = allCategories
-    .filter((cat: any) => cat.type === "boq_unit")
-    .map((cat: any) => ({
-      value: cat.name,
-      label: cat.nameAr || cat.name,
-    }));
+  const boqUnitOptions = getBoqUnitOptions(allCategories);
 
   // تعبئة البيانات في حالة التعديل
   useEffect(() => {
@@ -122,12 +102,6 @@ export default function BoqFormDialog({
       setSelectedMosqueId(defaultMosqueId || propMosqueId || (mosquesList && mosquesList.length === 1 ? mosquesList[0].id : undefined));
     }
   }, [item, open, defaultMosqueId, propMosqueId, mosquesList]);
-
-  // فلترة الوحدات بناءً على البحث
-  const filteredUnits = boqUnitOptions.filter((u: any) =>
-    u.label.toLowerCase().includes(unitSearch.toLowerCase()) ||
-    u.value.toLowerCase().includes(unitSearch.toLowerCase())
-  );
 
   // إضافة بند
   const addItemMutation = trpc.projects.addBOQItem.useMutation({
@@ -308,72 +282,11 @@ export default function BoqFormDialog({
           <div className="grid grid-cols-2 gap-4">
             {/* الوحدة - Combobox مع إمكانية الكتابة اليدوية */}
             <div className="grid gap-2">
-              <Label>
+              <Label htmlFor="boq-item-unit">
                 الوحدة <span className="text-red-500">*</span>
               </Label>
-              <Popover open={unitPopoverOpen} onOpenChange={setUnitPopoverOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    role="combobox"
-                    aria-expanded={unitPopoverOpen}
-                    className="justify-between font-normal bg-background"
-                  >
-                    {formData.unit || "اختر أو اكتب الوحدة"}
-                    <ChevronsUpDown className="mr-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[200px] p-0" align="start">
-                  <Command>
-                    <CommandInput
-                      placeholder="بحث أو كتابة وحدة..."
-                      value={unitSearch}
-                      onValueChange={setUnitSearch}
-                    />
-                    <CommandList>
-                      <CommandEmpty>
-                        <div className="p-2">
-                          <p className="text-sm text-muted-foreground mb-2">لا توجد وحدة بهذا الاسم</p>
-                          {unitSearch && (
-                            <Button
-                              size="sm"
-                              className="w-full"
-                              onClick={() => {
-                                setFormData({ ...formData, unit: unitSearch });
-                                setUnitSearch("");
-                                setUnitPopoverOpen(false);
-                              }}
-                            >
-                              استخدام "{unitSearch}"
-                            </Button>
-                          )}
-                        </div>
-                      </CommandEmpty>
-                      <CommandGroup>
-                        {filteredUnits.map((u: any) => (
-                          <CommandItem
-                            key={u.value}
-                            value={u.label}
-                            onSelect={(currentValue) => {
-                              setFormData({ ...formData, unit: currentValue });
-                              setUnitSearch("");
-                              setUnitPopoverOpen(false);
-                            }}
-                          >
-                            <Check
-                              className={cn(
-                                "ml-2 h-4 w-4",
-                                formData.unit === u.label ? "opacity-100" : "opacity-0"
-                              )}
-                            />
-                            {u.label}
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
+              <BoqUnitPicker id="boq-item-unit" value={formData.unit} options={boqUnitOptions}
+                onChange={unit => setFormData(previous => ({ ...previous, unit }))} />
             </div>
 
             <div className="grid gap-2">

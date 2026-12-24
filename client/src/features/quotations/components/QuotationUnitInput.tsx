@@ -1,19 +1,27 @@
-import { Input } from "@/components/ui/input";
+import { BoqUnitPicker, type BoqUnitOption } from "@/components/BoqUnitPicker";
 import { QUOTATION_UNIT_MAX_LENGTH } from "@shared/quotationUnits";
 
-export function QuotationUnitInput({ itemName, unit, onChange }: {
+export function QuotationUnitInput({
+  itemName,
+  unit,
+  options,
+  disabled,
+  onChange,
+}: {
   itemName: string;
   unit: string;
+  options: readonly BoqUnitOption[];
+  disabled?: boolean;
   onChange: (unit: string) => void;
 }) {
   return (
-    <Input
-      aria-label={`وحدة ${itemName}`}
+    <BoqUnitPicker
+      label={`وحدة ${itemName}`}
       value={unit}
-      onChange={event => onChange(event.target.value)}
+      options={options}
+      disabled={disabled}
+      onChange={onChange}
       maxLength={QUOTATION_UNIT_MAX_LENGTH}
-      placeholder="الوحدة"
-      className="h-10 text-center font-medium max-md:text-base"
     />
   );
 }

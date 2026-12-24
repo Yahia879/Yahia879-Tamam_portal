@@ -1,5 +1,6 @@
 import { ChevronDown, ClipboardList } from "lucide-react";
 import { Link } from "wouter";
+import { MAWASIM_ASSIGN_WORK_ORDERS_PATH } from "@shared/mawasimAssignments";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../../server/routers";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +34,10 @@ export function MawasimWorkOrderGroupCards({
           new Set(group.orders.map(order => order.seasonTitle).filter(Boolean))
         );
         const seasonLabel = seasons.length > 1 ? "عدة مواسم" : seasons[0];
-        const printPath = requestGroupPrintPath(group);
+        const printPath =
+          group.kind === "report" && group.orders[0]
+            ? `${MAWASIM_ASSIGN_WORK_ORDERS_PATH}/${group.orders[0].seasonId}?reportId=${group.id}`
+            : requestGroupPrintPath(group);
         return (
           <li key={group.id}>
             <details className="group overflow-hidden rounded-xl border bg-card shadow-xs open:border-primary/30">
@@ -45,7 +49,9 @@ export function MawasimWorkOrderGroupCards({
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold">
                     {group.kind === "assignment"
                       ? "تكليف مجمّع"
-                      : "تقرير دمج داخل الطلب"}
+                      : group.kind === "report"
+                        ? "تقرير أوامر العمل المدمج"
+                        : "تقرير دمج داخل الطلب"}
                     <Badge variant="secondary" className="px-1.5">
                       {group.orders.length.toLocaleString("ar-SA")} أمر عمل
                     </Badge>

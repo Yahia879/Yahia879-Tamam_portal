@@ -11,6 +11,7 @@ import { MawasimSettlementPage, type MawasimSettlementDraft } from "@/features/m
 import { MawasimSettlementSelectionPage } from "@/features/mawasim/components/MawasimSettlementSelectionPage";
 import { completeSettlementSelection, type SettlementSelection } from "@/features/mawasim/utils/settlementSelection";
 import { DirectOrderTypeStep } from "@/features/disbursements/components/DirectOrderTypeStep";
+import { customDirectOrderSteps, DirectOrderProgress, mawasimDirectOrderSteps } from "@/features/disbursements/components/DirectOrderProgress";
 import { DIRECT_ORDER_PATH, isDirectMawasimSettlement, isDirectOrderTypeStep } from "@/features/disbursements/utils/directOrderRoute";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
@@ -138,6 +139,9 @@ function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: Mawas
   const canViewDisbursements = usePermission("disbursement_orders.view");
   const singleDraft = mawasim?.kind === "single" ? mawasim.draft : undefined;
   const batch = mawasim?.kind === "batch" ? mawasim : undefined;
+  const directMawasim = batch?.entryPoint === "direct";
+  const detailsLabel = mawasim ? "تعبئة البيانات" : customDirectOrderSteps[1];
+  const financialLabel = mawasim ? "المطابقة والبيانات المالية" : customDirectOrderSteps[2];
 
   // الحالات والخطوات
   const [step, setStep] = useState<number>(1);
@@ -651,21 +655,21 @@ function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: Mawas
         </div>
 
         {/* مؤشر الخطوات */}
-        <div className="w-full bg-white dark:bg-slate-900 border border-border/40 p-3 sm:p-4 rounded-xl flex items-center justify-between gap-2 text-right">
+        {directMawasim ? <DirectOrderProgress labels={mawasimDirectOrderSteps} firstStep={2} current={step + 2} /> : <div className="w-full bg-white dark:bg-slate-900 border border-border/40 p-3 sm:p-4 rounded-xl flex items-center justify-between gap-2 text-right">
           <div className="flex items-center gap-2 min-w-0">
             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${step === 1 ? 'bg-primary text-white' : 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-400'}`}>
               {step === 1 ? 1 + stepOffset : <Check className="w-4 h-4" />}
             </div>
-            <span className="text-xs sm:text-sm font-bold leading-tight">تعبئة البيانات</span>
+            <span className="text-xs sm:text-sm font-bold leading-tight">{detailsLabel}</span>
           </div>
           <div className="flex-1 border-t border-dashed border-slate-200 dark:border-slate-800 mx-1 sm:mx-4 min-w-[20px]"></div>
           <div className="flex items-center gap-2 min-w-0">
             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${step === 2 ? 'bg-primary text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
               {2 + stepOffset}
             </div>
-            <span className={`text-xs sm:text-sm font-bold leading-tight ${step === 2 ? 'text-primary' : 'text-muted-foreground'}`}>المطابقة والبيانات المالية</span>
+            <span className={`text-xs sm:text-sm font-bold leading-tight ${step === 2 ? 'text-primary' : 'text-muted-foreground'}`}>{financialLabel}</span>
           </div>
-        </div>
+        </div>}
 
         {step === 1 ? (
           /* الخطوة الأولى: تعبئة البيانات */
@@ -1200,7 +1204,7 @@ function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: Mawas
                 disabled={isNextDisabled()}
                 className="bg-primary hover:bg-primary/95 text-white font-bold h-11 px-8 rounded-xl gap-2 shadow-sm transition-all cursor-pointer"
               >
-                <span>الخطوة التالية</span>
+                <span>{directMawasim ? "التالي · المراجعة" : "الخطوة التالية"}</span>
                 <ArrowLeft className="w-4 h-4" />
               </Button>
             </div>
@@ -1212,7 +1216,7 @@ function DirectOrderForm({ mawasim, backUrl, stepOffset = 0 }: { mawasim?: Mawas
               <CardHeader className="bg-muted/30 border-b border-border/40 p-4 sm:px-6 sm:py-4 text-right">
                 <CardTitle className="flex items-center gap-2 text-foreground text-base font-bold">
                   <CheckCircle className="h-4.5 w-4.5 text-primary shrink-0" />
-                  الخطوة 2: المطابقة والبيانات المالية
+                  {directMawasim ? mawasimDirectOrderSteps[2] : mawasim ? `الخطوة 2: ${financialLabel}` : financialLabel}
                 </CardTitle>
                 <CardDescription className="text-right text-xs">تأكد من صحة كافة تفاصيل البنود والتحويل المالي المعبأة قبل الإرسال</CardDescription>
               </CardHeader>

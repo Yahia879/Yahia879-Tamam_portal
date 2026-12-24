@@ -11,6 +11,7 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { hasMawasimSeasonViewPermission, MAWASIM_CREATE_DIRECT_DISBURSEMENTS_PERMISSION } from "@shared/mawasimPermissions";
 import { DIRECT_ORDER_PATH } from "../utils/directOrderRoute";
+import { customDirectOrderSteps, DirectOrderProgress, mawasimDirectOrderSteps } from "./DirectOrderProgress";
 
 const options = [
   {
@@ -76,16 +77,7 @@ export function DirectOrderTypeStep({ search }: { search: string }) {
           <h1 className="text-lg font-bold text-foreground sm:text-2xl">إنشاء أمر صرف مباشر</h1>
         </header>
 
-        <ol aria-label="خطوات إنشاء أمر الصرف" className="relative mx-auto flex max-w-xl items-start justify-between gap-2 px-1 py-1 before:absolute before:inset-x-14 before:top-5 before:h-0.5 before:rounded-full before:bg-border sm:px-4 sm:py-2 sm:before:top-6">
-          {["نوع أمر الصرف", "تفاصيل الأمر", "البيانات المالية"].map((label, index) => (
-            <li key={label} aria-current={index === 0 ? "step" : undefined} className="z-10 flex w-1/3 flex-col items-center gap-1.5 text-center">
-              <span className={cn("flex size-8 items-center justify-center rounded-full border text-xs font-bold sm:size-9", index === 0 ? "border-primary bg-primary text-primary-foreground shadow-sm" : "border-border bg-background text-muted-foreground")}>
-                {["١", "٢", "٣"][index]}
-              </span>
-              <span className={cn("text-[10px] font-semibold leading-tight sm:text-xs", index === 0 ? "text-primary" : "text-muted-foreground")}>{label}</span>
-            </li>
-          ))}
-        </ol>
+        <DirectOrderProgress labels={active === "mawasim-selection" ? ["نوع أمر الصرف", ...mawasimDirectOrderSteps] : customDirectOrderSteps} current={1} />
 
         <Card className="gap-0 overflow-hidden rounded-xl border-border/60 bg-white py-0 shadow-sm dark:bg-slate-900">
           <CardHeader className="border-b border-border/40 bg-muted/30 p-4 text-right sm:px-6 sm:py-4">
@@ -96,7 +88,7 @@ export function DirectOrderTypeStep({ search }: { search: string }) {
           </CardHeader>
           <CardContent className="p-4 sm:p-6">
             <div role="group" aria-label="نوع أمر الصرف" className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-              {options.map(option => {
+              {options.filter(option => option.source !== "mawasim-selection" || canCreateMawasim).map(option => {
                 const isActive = active === option.source;
                 return (
                   <button key={option.source} type="button" disabled={!available[option.source]} aria-pressed={isActive}

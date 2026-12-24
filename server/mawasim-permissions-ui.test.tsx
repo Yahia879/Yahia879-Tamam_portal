@@ -170,6 +170,8 @@ it("warns managers about missing prices and shows price inputs for disabled serv
 
 it("shows both direct-order types and opens the existing Mawasim closure picker", () => {
   state.location = "/disbursement-orders/new-direct";
+  state.permissions = ["disbursement_orders.create_direct", "mawasim.view"];
+  expect(renderToStaticMarkup(<NewDirectDisbursementOrder />)).not.toContain("إنشاء أمر صرف لبرنامج مواسم");
   state.permissions = ["disbursement_orders.create_direct", "mawasim.view", "mawasim.create_direct_disbursements"];
   const chooser = renderToStaticMarkup(<NewDirectDisbursementOrder />);
   expect(chooser).toContain("إنشاء أمر صرف مخصص");
@@ -185,6 +187,10 @@ it("shows both direct-order types and opens the existing Mawasim closure picker"
   const picker = renderToStaticMarkup(<NewDirectDisbursementOrder />);
   expect(picker).toContain("تحديد أمر الإغلاق WO-12-01");
   expect(picker).toContain("العودة إلى نوع أمر الصرف");
+  expect(picker).toContain("الموسم وأوامر الإغلاق");
+  expect(picker).toContain("تعبئة البيانات");
+  expect(picker).toContain("المراجعة");
+  expect(picker).toMatch(/start="2"[\s\S]*?aria-current="step"[\s\S]*?>٢<\/span>[\s\S]*?الموسم وأوامر الإغلاق[\s\S]*?>٣<\/span>[\s\S]*?تعبئة البيانات[\s\S]*?>٤<\/span>[\s\S]*?المراجعة/);
   expect(state.queries).toContainEqual({ path: "mawasim.settlementSeasons", enabled: true });
   expect(state.queries).toContainEqual({ path: "mawasim.settlementCandidates", enabled: true });
 });
@@ -502,12 +508,12 @@ it("shows the classic report and a print action in review without assignment con
   const { MawasimAssignmentReview } = await import("../client/src/features/mawasim/components/MawasimAssignmentReview");
   const orders = [20, 21].map(requestId => ({ seasonId: 10, requestId, workOrderId: `wo${requestId}` }));
   state.data["organization.getSettings"] = { officialReportsName: "جمعية عمارة المساجد", logoUrl: "/logo.png" };
-  state.data["mawasim.assignmentPreview"] = orders.map(({ requestId, workOrderId }, index) => ({
+  state.data["mawasim.savedAssignmentReport"] = { mergedAt: "2026-12-24T12:00:00.000Z", requests: orders.map(({ requestId, workOrderId }, index) => ({
     request: { id: requestId, mosqueName: index ? "جامع الهلال" : "جامع النور", snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام" },
       contact: { name: "إمام المسجد", phone: "0500000000" }, approved: { water: index ? 30 : 40 }, requested: { water: 99 }, extraServices: [] },
     orders: [{ id: workOrderId, orderNumber: `WO-${requestId}`, services: ["water"], status: "scheduled", scheduledFor: "2026-12-28" }],
-  }));
-  const html = renderToStaticMarkup(<MawasimAssignmentReview orders={orders} onBack={vi.fn()} />);
+  })) };
+  const html = renderToStaticMarkup(<MawasimAssignmentReview seasonId={10} reportId="f5404bde-d9d4-4a3b-a578-8a01f24984a9" onBack={vi.fn()} />);
   expect(html.match(/<article\b/g)).toHaveLength(1);
   expect(html).toContain("تقرير أوامر العمل المدمج");
   expect(html).toContain('src="/logo.png"');

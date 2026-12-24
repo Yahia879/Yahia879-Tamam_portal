@@ -2,6 +2,7 @@ import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
 import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimRequestActionPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS, MAWASIM_SUB_PERMISSION_IDS } from "@shared/mawasimPermissions";
+import { mawasimDirectOrderCardPermission, mawasimPermissionCardActions } from "@/features/disbursements/utils/directOrderPermissionCard";
 import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
 import { BENEFICIARY_PERMISSIONS } from "@shared/beneficiaryPermissions";
 import { useLinkedPermissionConfirmation } from "@/components/permissions/useLinkedPermissionConfirmation";
@@ -5806,7 +5807,7 @@ export default function UserPermissions() {
 
       modules: [
 
-        { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: MAWASIM_PERMISSIONS.map(p => p.action) },
+        { id: "mawasim", nameAr: "مواسم", icon: Clock, perms: mawasimPermissionCardActions },
 
         { id: "mosques", nameAr: "المساجد", icon: Building2, perms: MOSQUE_PERMISSIONS.map(p => p.action) },
 
@@ -6005,7 +6006,7 @@ export default function UserPermissions() {
 
 
 
-        { id: "disbursement_orders", nameAr: "أوامر الصرف", icon: Banknote, perms: ["view", "create_direct", "exception_approve", "remind", "cancel_executed", "export"] },
+        { id: "disbursement_orders", nameAr: "أوامر الصرف", icon: Banknote, perms: ["view", "create_direct", mawasimDirectOrderCardPermission.id, "exception_approve", "remind", "cancel_executed", "export"] },
 
 
 
@@ -7612,6 +7613,7 @@ export default function UserPermissions() {
 
 
                   const modulePerms = module.perms.map(p => {
+                    if (p === mawasimDirectOrderCardPermission.id) return mawasimDirectOrderCardPermission;
 
 
 

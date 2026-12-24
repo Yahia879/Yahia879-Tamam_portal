@@ -108,7 +108,7 @@ export async function listMawasimAssignmentOptions(
   };
 }
 
-export async function previewMawasimAssignment(db: MawasimAssignmentDb, input: MawasimAssignmentPreviewInput) {
+export async function previewMawasimAssignment(db: MawasimAssignmentDb | MawasimAssignmentTransaction, input: MawasimAssignmentPreviewInput) {
   const seasonId = input.orders[0].seasonId;
   const requestIds = Array.from(new Set(input.orders.map(order => order.requestId)));
   const rows = await readAssignmentPreviewRequests(db, seasonId, requestIds);
@@ -122,22 +122,27 @@ export async function previewMawasimAssignment(db: MawasimAssignmentDb, input: M
       if (!canAssignOrder(request.status, order)) {
         throw new TRPCError({ code: "CONFLICT", message: "أحد أوامر العمل المحددة لم يعد متاحاً للتكليف. راجع اختيارك." });
       }
-      const { id, orderNumber, services, extraServiceIds, scheduledFor, status } = order;
-      return { id, orderNumber, services, extraServiceIds, scheduledFor, status };
+      return order;
     });
-    const { city, district, address } = request.snapshot;
-    const { name, phone } = request.contact;
-    const extraIds = new Set(orders.flatMap(order => order.extraServiceIds ?? []));
-    const extraServices = (request.extraServices ?? [])
-      .filter(extra => extraIds.has(extra.id))
-      .map(({ id, title, unit, quantity }) => ({ id, title, unit, quantity }));
-    return {
-      request: { id: requestId, mosqueName: request.mosqueName, snapshot: { city, district, address },
-        contact: { name, phone }, imamName: request.imamName, imamPhone: request.imamPhone,
-        approved: request.approved, requested: request.requested, extraServices },
-      orders,
-    };
+    return mawasimAssignmentReportRequest(request, orders);
   });
+}
+
+export function mawasimAssignmentReportRequest(request: Awaited<ReturnType<typeof readAssignmentPreviewRequests>>[number], workOrders: SeasonalWorkOrder[]) {
+  const orders = workOrders.map(({ id, orderNumber, services, extraServiceIds, scheduledFor, status }) =>
+    ({ id, orderNumber, services, extraServiceIds, scheduledFor, status }));
+  const { city, district, address } = request.snapshot;
+  const { name, phone } = request.contact;
+  const extraIds = new Set(orders.flatMap(order => order.extraServiceIds ?? []));
+  const extraServices = (request.extraServices ?? [])
+    .filter(extra => extraIds.has(extra.id))
+    .map(({ id, title, unit, quantity }) => ({ id, title, unit, quantity }));
+  return {
+    request: { id: request.id, mosqueName: request.mosqueName, snapshot: { city, district, address },
+      contact: { name, phone }, imamName: request.imamName, imamPhone: request.imamPhone,
+      approved: request.approved, requested: request.requested, extraServices },
+    orders,
+  };
 }
 
 export async function listMyMawasimAssignments(

@@ -121,7 +121,7 @@ export function MawasimSettlementCard({ seasonId, entryPoint }: { seasonId: numb
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-700/15 bg-teal-700/5 p-3">
               <p className="text-sm font-semibold">المحدد {formatNumber(chosen.length)} · إجمالي المحدد {formatNumber(selectedAmount / 100)} ريال</p>
               <Button type="button" disabled={!chosen.length || query.isFetching} onClick={openDraft}>
-                <Banknote className="size-4" /> إنشاء أمر صرف
+                <Banknote className="size-4" /> {entryPoint === "direct" ? "التالي · تعبئة البيانات" : "إنشاء أمر صرف"}
               </Button>
             </div>
           </section>

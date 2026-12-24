@@ -2447,11 +2447,12 @@ export const projectsRouter = router({
     .input(
       z.object({
         permissionScope: z.enum(["boq", "quotations"]).default("boq"),
-        id: z.number(),
+        id: z.number().int().positive(),
+        requestId: z.number().int().positive().optional(),
         mosqueId: z.number().optional().nullable(),
         itemName: z.string().optional(),
         itemDescription: z.string().optional(),
-        unit: z.string().optional(),
+        unit: z.string().trim().min(1).max(QUOTATION_UNIT_MAX_LENGTH).optional(),
         quantity: z.number().positive().optional(),
         unitPrice: z.number().optional(),
         category: z.string().optional(),
@@ -2465,7 +2466,8 @@ export const projectsRouter = router({
           message: "قاعدة البيانات غير متاحة",
         });
 
-      const { id, ...updateData } = input;
+      const { id, requestId, permissionScope, ...updateData } = input;
+      const itemScope = and(eq(quantitySchedules.id, id), requestId === undefined ? undefined : eq(quantitySchedules.requestId, requestId));
 
       // جلب البند الحالي لحساب السعر الإجمالي
       const [currentItem] = await db
@@ -2473,7 +2475,7 @@ export const projectsRouter = router({
         .from(quantitySchedules)
         .where(eq(quantitySchedules.id, id));
 
-      if (!currentItem) {
+      if (!currentItem || (requestId !== undefined && currentItem.requestId !== requestId)) {
         throw new TRPCError({ code: "NOT_FOUND", message: "البند غير موجود" });
       }
 
@@ -2487,7 +2489,7 @@ export const projectsRouter = router({
         });
       }
 
-      if (input.permissionScope === "quotations") {
+      if (permissionScope === "quotations") {
         await requireQuotationAccess(
           db,
           ctx.user.id,
@@ -2603,19 +2605,20 @@ export const projectsRouter = router({
         updateValues.quantity = updateData.quantity.toString();
       if (updateData.unitPrice !== undefined)
         updateValues.unitPrice = updateData.unitPrice?.toString();
-      if (totalPrice !== null) updateValues.totalPrice = totalPrice.toString();
+      const changesOnlyUnit = updateData.unit !== undefined && Object.keys(updateData).length === 1;
+      if (!changesOnlyUnit && totalPrice !== null) updateValues.totalPrice = totalPrice.toString();
       if (updateData.category) updateValues.category = updateData.category;
 
       if (updateData.quantity !== undefined || (updateData.unit && updateData.unit !== currentItem.unit)) {
         await db.transaction(async tx => {
-          const [item] = await tx.select().from(quantitySchedules).where(eq(quantitySchedules.id, id)).for("update");
+          const [item] = await tx.select().from(quantitySchedules).where(itemScope).for("update");
           if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "البند غير موجود" });
           const quantity = updateData.unit && updateData.unit !== item.unit ? "0" : updateValues.quantity ?? item.quantity;
           await validateBoqAllocationTotals(tx, [{ ...item, quantity }], item);
-          await tx.update(quantitySchedules).set(updateValues).where(eq(quantitySchedules.id, id));
+          await tx.update(quantitySchedules).set(updateValues).where(itemScope);
         });
       } else {
-        await db.update(quantitySchedules).set(updateValues).where(eq(quantitySchedules.id, id));
+        await db.update(quantitySchedules).set(updateValues).where(itemScope);
       }
 
       // إذا كان البند مرتبطاً بأمر تغيير، تتم مزامنة قيمة أمر التغيير واعتماده تلقائياً عند تسعير البند

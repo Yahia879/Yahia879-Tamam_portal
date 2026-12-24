@@ -1,5 +1,6 @@
 import { useDeferredValue, useState } from "react";
-import { Link, useParams } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
+import { toast } from "sonner";
 import {
   ArrowRight,
   ArrowLeft,
@@ -15,6 +16,7 @@ import {
 } from "@shared/mawasim";
 import {
   MAWASIM_ASSIGNMENT_MAX_ORDERS,
+  MAWASIM_ASSIGN_WORK_ORDERS_PATH,
   mawasimAssignmentOrderKey,
 } from "@shared/mawasimAssignments";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -59,14 +61,15 @@ export function MawasimAssignOrdersPage() {
 
 function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
   const backHref = `/mawasim?seasonId=${seasonId}`;
+  const workspaceHref = `${MAWASIM_ASSIGN_WORK_ORDERS_PATH}/${seasonId}`;
+  const [, navigate] = useLocation();
+  const reportId = new URLSearchParams(useSearch()).get("reportId");
   const [search, setSearch] = useState("");
   const [service, setService] = useState<SeasonalService | "all" | "extra">(
     "all"
   );
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<"selection" | "review" | "groups">(
-    "selection"
-  );
+  const [view, setView] = useState<"selection" | "groups">("selection");
   const [selected, setSelected] = useState(
     new Map<string, AssignmentCandidate>()
   );
@@ -81,8 +84,24 @@ function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
   const selectedOrders = Array.from(selected.values());
   const requestCount = new Set(selectedOrders.map(order => order.requestId))
     .size;
+  const utils = trpc.useUtils();
+  const createReport = trpc.mawasim.createAssignmentReport.useMutation({
+    onSuccess: ({ reportId: id }) => {
+      setSelected(new Map());
+      void utils.mawasim.assignmentOptions.invalidate({ seasonId });
+      void utils.mawasim.workOrderGroups.invalidate();
+      void utils.mawasim.workOrder.invalidate({ seasonId });
+      void utils.mawasim.staff.invalidate();
+      navigate(`${workspaceHref}?reportId=${id}`);
+    },
+    onError: error => {
+      toast.error(error.message);
+      void options.refetch();
+    },
+  });
 
   function selectOrder(order: AssignmentCandidate, checked: boolean) {
+    if (createReport.isPending) return;
     setSelected(previous => {
       if (
         checked &&
@@ -97,15 +116,23 @@ function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
     });
   }
 
-  if (view === "review") {
+  function openReport() {
+    if (selectedOrders.length < 2 || createReport.isPending) return;
+    createReport.mutate({
+      orders: selectedOrders.map(({ requestId, workOrderId }) => ({
+        seasonId,
+        requestId,
+        workOrderId,
+      })),
+    });
+  }
+
+  if (reportId) {
     return (
       <MawasimAssignmentReview
-        orders={selectedOrders.map(({ requestId, workOrderId }) => ({
-          seasonId,
-          requestId,
-          workOrderId,
-        }))}
-        onBack={() => setView("selection")}
+        seasonId={seasonId}
+        reportId={reportId}
+        onBack={() => navigate(workspaceHref)}
       />
     );
   }
@@ -148,7 +175,7 @@ function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
               </h1>
               {view === "selection" && (
                 <p className="text-xs text-muted-foreground">
-                  اختر أوامر عمل من طلبين مختلفين لمراجعة التقرير.
+                  اختر أمرَي عمل على الأقل لإنشاء التقرير المدمج.
                 </p>
               )}
             </div>
@@ -314,6 +341,7 @@ function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
                   type="button"
                   size="sm"
                   variant="ghost"
+                  disabled={createReport.isPending}
                   onClick={() => setSelected(new Map())}
                 >
                   مسح التحديد
@@ -322,10 +350,13 @@ function AssignmentWorkspace({ seasonId }: { seasonId: number }) {
               <Button
                 type="button"
                 size="sm"
-                disabled={requestCount < 2}
-                onClick={() => setView("review")}
+                disabled={selected.size < 2 || createReport.isPending}
+                onClick={openReport}
               >
-                التالي · مراجعة التقرير <ArrowLeft aria-hidden="true" />
+                {createReport.isPending
+                  ? "جارٍ إنشاء التقرير…"
+                  : "التالي · مراجعة التقرير"}{" "}
+                <ArrowLeft aria-hidden="true" />
               </Button>
             </div>
           </div>

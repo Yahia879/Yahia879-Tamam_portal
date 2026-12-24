@@ -1,5 +1,7 @@
 import { canViewQuotationRequest, isSedanaQuotationRequest } from "@shared/quotationPermissions";
 import { QuotationUnitInput } from "@/features/quotations/components/QuotationUnitInput";
+import { useSaveQuotationBoqUnit } from "@/features/quotations/hooks/useSaveQuotationBoqUnit";
+import { getBoqUnitOptions } from "@/components/BoqUnitPicker";
 import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import { jsPDF } from "jspdf";
@@ -361,6 +363,12 @@ export function QuotationsView({
     Boolean(currentSelectedRequest?.parsedProgramData?.isSedana) ||
     (typeof window !== "undefined" && window.location.pathname.includes("sedana-quotations"));
 
+  const canAddSelectedQuotation = isSedanaProgram ? canAddSedanaQuotation : canAddQuotation;
+  const { data: quotationCategories = [] } = trpc.categories.getAllCategories.useQuery(undefined, {
+    enabled: showAddDialog && canAddSelectedQuotation,
+  });
+  const quotationUnitOptions = getBoqUnitOptions(quotationCategories);
+
   const canAddLink = isSedanaProgram ? canAddSedanaQuotation : canViewGeneralQuotations && perms.includes("quotations.link_add");
   const canDownloadTemplate = isSedanaProgram ? canAddSedanaQuotation : canViewGeneralQuotations && perms.includes("quotations.template_download");
   const canUploadTemplate = isSedanaProgram ? canAddSedanaQuotation : canViewGeneralQuotations && perms.includes("quotations.template_upload");
@@ -385,6 +393,8 @@ export function QuotationsView({
       Boolean((singleRequestData as any)?.hasAcceptedQuotation || (singleRequestData as any)?.request?.hasAcceptedQuotation);
   }, [allQuotations, singleRequestData, isSedanaProgram]);
   const showBoqActions = !hasAcceptedQuotation && !(isSedanaProgram && isSuppliersReadOnly) && (canEditBoq || canDeleteBoq);
+  const canSaveQuotationUnit = canAddSelectedQuotation && canEditBoq && !hasAcceptedQuotation && !isSuppliersReadOnly;
+  const saveQuotationUnit = useSaveQuotationBoqUnit();
 
   // جلب جدول الكميات للطلب المحدد
   const { data: boqData, isLoading: boqLoading, refetch: refetchBOQ } = trpc.projects.getBOQ.useQuery(
@@ -839,20 +849,25 @@ export function QuotationsView({
     }
   };
 
-  // تهيئة بنود التسعير عند فتح نافذة الإضافة
+  // مزامنة بنود التسعير مع جدول الكميات مع الاحتفاظ بالأسعار المدخلة في العرض الحالي.
   useEffect(() => {
-    if (showAddDialog && boqData?.items) {
-      setQuotationItems(
-        boqData.items.map((item: any) => ({
-          boqItemId: item.id,
-          itemName: item.itemName,
-          quantity: parseFloat(item.quantity),
-          unit: item.unit ?? "",
-          unitPrice: "",
-          totalPrice: 0,
-        }))
-      );
+    if (!showAddDialog || !boqData?.items) {
+      setQuotationItems(previous => previous.length ? [] : previous);
+      return;
     }
+    setQuotationItems(previous => {
+      const pricedById = new Map(previous.map(item => [item.boqItemId, item]));
+      return boqData.items.map(item => {
+        const quantity = parseFloat(item.quantity);
+        const priced = pricedById.get(item.id);
+        const unitPrice = priced?.unitPrice ?? "";
+        let totalPrice = priced?.totalPrice ?? 0;
+        if (priced && priced.quantity !== quantity) totalPrice = (parseFloat(unitPrice) || 0) * quantity;
+        return {
+          boqItemId: item.id, itemName: item.itemName, quantity, unit: item.unit ?? "", unitPrice, totalPrice,
+        };
+      });
+    });
   }, [showAddDialog, boqData]);
 
   // إضافة عرض سعر
@@ -1544,7 +1559,10 @@ export function QuotationsView({
   };
 
   const updateItemUnit = (boqItemId: number, unit: string) => {
-    setQuotationItems(items => items.map(item => item.boqItemId === boqItemId ? { ...item, unit } : item));
+    const requestId = Number(selectedRequestId);
+    if (!canSaveQuotationUnit || saveQuotationUnit.isPending || addQuotationMutation.isPending || !Number.isSafeInteger(requestId) || requestId < 1 ||
+        !quotationItems.some(item => item.boqItemId === boqItemId && item.unit !== unit)) return;
+    saveQuotationUnit.mutate({ id: boqItemId, requestId, unit, permissionScope: isSedanaProgram ? "boq" : "quotations" });
   };
 
   // حساب الإجمالي
@@ -1593,7 +1611,7 @@ export function QuotationsView({
   };
 
   const handleAddQuotation = () => {
-    if (!(isSedanaProgram ? canAddSedanaQuotation : canAddQuotation)) return;
+    if (!canAddSelectedQuotation || saveQuotationUnit.isPending) return;
     if (!selectedRequestId) {
       toast.error("يرجى اختيار الطلب أولاً");
       return;
@@ -3457,7 +3475,7 @@ export function QuotationsView({
 
 
         {/* Dialog إضافة عرض سعر مع تسعير البنود */}
-        <Dialog open={showAddDialog && (isSedanaProgram ? canAddSedanaQuotation : canAddQuotation)} onOpenChange={setShowAddDialog}>
+        <Dialog open={showAddDialog && canAddSelectedQuotation} onOpenChange={setShowAddDialog}>
           <DialogContent className="w-[calc(100vw-1rem)] sm:w-[96vw] !max-w-[96vw] xl:!max-w-6xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-3.5 sm:p-6" dir="rtl">
             <DialogHeader className="pb-3 sm:pb-4 border-b text-right sm:text-right">
               <DialogTitle className="text-lg sm:text-2xl flex items-center gap-2.5 sm:gap-3 justify-start">
@@ -3589,6 +3607,9 @@ export function QuotationsView({
                     </div>
                   </div>
 
+                  {canSaveQuotationUnit && <p aria-live="polite" className="mb-2 text-xs text-muted-foreground">
+                    {saveQuotationUnit.isPending ? "جارٍ حفظ الوحدة في جدول الكميات…" : "يتحدّث جدول الكميات فور اختيار وحدة جديدة."}
+                  </p>}
                   {/* تسعير البنود كبطاقات للموبايل */}
                   <div className="md:hidden space-y-2.5">
                     {quotationItems.map((item, index) => {
@@ -3607,7 +3628,7 @@ export function QuotationsView({
                           <div className="grid grid-cols-2 gap-2.5 items-end pt-1">
                             <div>
                               <Label className="mb-1 block text-[11px] text-muted-foreground">الوحدة</Label>
-                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
+                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} options={quotationUnitOptions} disabled={!canSaveQuotationUnit || saveQuotationUnit.isPending || addQuotationMutation.isPending} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
                             </div>
                             <div>
                               <Label className="text-[11px] text-muted-foreground mb-1 flex items-center gap-1">
@@ -3663,7 +3684,7 @@ export function QuotationsView({
                               </div>
                             </TableCell>
                             <TableCell className="text-center align-middle">
-                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
+                              <QuotationUnitInput itemName={item.itemName} unit={item.unit} options={quotationUnitOptions} disabled={!canSaveQuotationUnit || saveQuotationUnit.isPending || addQuotationMutation.isPending} onChange={unit => updateItemUnit(item.boqItemId, unit)} />
                             </TableCell>
                             <TableCell className="text-center font-medium align-middle">{item.quantity.toLocaleString("ar-SA")}</TableCell>
                             <TableCell className="align-middle">
@@ -3867,7 +3888,7 @@ export function QuotationsView({
               </Button>
               <Button 
                 onClick={handleAddQuotation} 
-                disabled={addQuotationMutation.isPending || quotationItems.length === 0}
+                disabled={addQuotationMutation.isPending || saveQuotationUnit.isPending || quotationItems.length === 0}
                 className="w-full sm:w-auto min-h-10 max-lg:min-h-11"
               >
                 {addQuotationMutation.isPending && <Loader2 className="h-4 w-4 ml-2 animate-spin" />}

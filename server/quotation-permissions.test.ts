@@ -7,6 +7,7 @@ import { hasRouteAccess } from "../client/src/lib/routePermissions";
 const state = vi.hoisted(() => ({
   role: "super_admin", selected: [] as string[], direct: [] as { permissionId: string; granted: boolean }[],
   program: "enaya", writes: [] as { table: string; values: any }[],
+  boqUnit: "مقطوعية", acceptedQuotation: false,
   staleRolePermissions: [] as string[],
 }));
 
@@ -22,10 +23,10 @@ vi.mock("./db", () => ({ getDb: async () => {
     if (name === "user_permissions") return state.direct;
     if (name === "permissions") return [...GENERAL_QUOTATION_PERMISSION_IDS, ...SEDANA_QUOTATION_ACTIONS.map(p => `sedana_quotations.${p}`)].map(id => ({ id }));
     if (name === "mosque_requests") return [{ id: 17, programType: state.program, requestNumber: "REQ-17", currentStage: "financial_eval_and_approval", selectedQuotationId: null }];
-    if (name === "quantity_schedules") return [{ id: 1, requestId: 17, quantity: "1", unitPrice: "10" }];
+    if (name === "quantity_schedules") return [{ id: 1, requestId: 17, unit: state.boqUnit, quantity: "1", unitPrice: "10", totalPrice: "10" }];
     if (name === "quotations") {
       // BOQ mutations check for an accepted quote; our fixture is still pending.
-      if (fields && Object.keys(fields).length === 1 && fields.id) return [];
+      if (fields && Object.keys(fields).length === 1 && fields.id) return state.acceptedQuotation ? [{ id: 1 }] : [];
       return [{ id: 1, requestId: 17, projectId: null, quotationNumber: "Q-1", status: "pending", supplierId: 1, totalAmount: "100", finalAmount: "100" }];
     }
     return [];
@@ -38,6 +39,7 @@ vi.mock("./db", () => ({ getDb: async () => {
   }
   const write = (table: any) => (values: any) => {
     state.writes.push({ table: getTableName(table), values });
+    if (getTableName(table) === "quantity_schedules" && typeof values.unit === "string") state.boqUnit = values.unit;
     const result = Promise.resolve([{ insertId: 99 }]);
     return Object.assign(result, { where: () => result });
   };
@@ -56,6 +58,8 @@ beforeEach(() => {
   state.selected = ["quotations.view"];
   state.direct = [];
   state.program = "enaya";
+  state.boqUnit = "مقطوعية";
+  state.acceptedQuotation = false;
   state.writes = [];
   state.staleRolePermissions = [];
 });
@@ -163,6 +167,27 @@ describe("quotation entry methods", () => {
 });
 
 describe("quotation approval and BOQ boundaries", () => {
+  it.each(["enaya", "sedana"])("persists a changed unit for new %s offers and preserves the BOQ quantity", async program => {
+    state.program = program;
+    const sedana = program === "sedana";
+    state.selected = sedana ? ["sedana_quotations.view", "sedana_quotations.add", "boq.edit"] : ["quotations.view", "quotations.add", "quotations.boq_edit"];
+    const change = { id: 1, requestId: 17, permissionScope: sedana ? "boq" as const : "quotations" as const, unit: " كرتون " };
+    await expect(caller().updateBOQItem({ ...change, requestId: 19 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller().updateBOQItem(change)).resolves.toEqual({ success: true });
+    expect(state.writes).toEqual([{ table: "quantity_schedules", values: { unit: "كرتون" } }]);
+    await expect(caller().getBOQ({ requestId: 17 })).resolves.toMatchObject({ items: [{ unit: "كرتون", quantity: "1", totalPrice: "10" }] });
+  });
+
+  it("requires BOQ editing access and protects items with an accepted quotation", async () => {
+    const change = { id: 1, requestId: 17, permissionScope: "quotations" as const, unit: "كرتون" };
+    state.selected.push("quotations.add");
+    await expect(caller().updateBOQItem(change)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    state.selected.push("quotations.boq_edit");
+    state.acceptedQuotation = true;
+    await expect(caller().updateBOQItem(change)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.writes).toEqual([]);
+  });
+
   it("blocks approval, rejection, and restoring review without approval permission, even for super_admin", async () => {
     state.selected.push("*");
     for (const status of ["accepted", "rejected", "pending"] as const) await expect(caller().updateQuotationStatus({ id: 1, status })).rejects.toMatchObject({ code: "FORBIDDEN" });

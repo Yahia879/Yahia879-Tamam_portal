@@ -83,7 +83,7 @@ export function MawasimWorkOrderGroupsPanel({
                   <Badge variant="secondary">
                     {group.kind === "assignment"
                       ? "تكليف مجمّع"
-                      : "دمج داخل الطلب"}
+                        : group.kind === "report" ? "تقرير أوامر العمل المدمج" : "دمج داخل الطلب"}
                   </Badge>
                   <time
                     dateTime={group.createdAt}

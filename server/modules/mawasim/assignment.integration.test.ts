@@ -171,7 +171,7 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
       [
         seasonB,
         "Fixture Mosque C",
-        { carpet: 1000 },
+        { carpet: 1000, water: 10, audio: 1 },
         [],
       ],
     ] as const) {
@@ -397,6 +397,41 @@ describe.skipIf(!fixtureUrl)("Mawasim grouped assignments in MariaDB", () => {
     const afterBothClosures = await actor(dispatcher).staff({ seasonId: seasonA });
     expect(afterBothClosures.capacity.find(row => row.service === "carpet")).toMatchObject({
       approved: 714400, performed: 425900, reserved: 425900, available: 374100,
+    });
+
+    const waterReportOrder = await actor(dispatcher).createWorkOrder({ seasonId: seasonB, requestId: requestC, services: ["water"], scheduleLater: true });
+    const reportOrders = [otherReference, { ...otherReference, workOrderId: waterReportOrder.workOrder.id }];
+    await expect(actor(employee).createAssignmentReport({ orders: reportOrders })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(manager).createAssignmentReport({ orders: reportOrders })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(actor(dispatcher).createAssignmentReport({ orders: [first, ...reportOrders] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const report = await actor(dispatcher).createAssignmentReport({ orders: reportOrders });
+    await expect(actor(dispatcher).createAssignmentReport({ orders: [...reportOrders].reverse() })).resolves.toEqual(report);
+    await expect(actor(dispatcher).savedAssignmentReport({ seasonId: seasonB, ...report })).resolves.toMatchObject({
+      requests: [{ request: { id: requestC }, orders: [{ id: otherReference.workOrderId }, { id: waterReportOrder.workOrder.id }] }],
+    });
+    await expect(actor(dispatcher).assignmentOptions({ seasonId: seasonB })).resolves.toMatchObject({
+      requests: [{ requestId: requestC, orders: [{ grouped: true, selectable: false }, { grouped: true, selectable: false }] }],
+    });
+    expect((await actor(dispatcher).workOrderGroups({})).groups.find(group => group.id === report.reportId)?.kind).toBe("report");
+
+    const [extraRequest] = await db.insert(mawasimRequests).values({
+      seasonId: seasonB,
+      mosqueName: "Fixture Mosque D",
+      status: "scheduled",
+      requested: { water: 1 },
+      approved: { water: 1 },
+      contact: { name: "Fixture", phone: "0500000000" },
+      snapshot: { city: "Fixture", district: "Fixture", address: "Fixture", worshippers: 100 },
+      workOrders: [order("water-d", "water")],
+    });
+    const requestD = Number(extraRequest.insertId);
+    requestIds.push(requestD);
+    const audioReportOrder = await actor(dispatcher).createWorkOrder({ seasonId: seasonB, requestId: requestC, services: ["audio"], scheduleLater: true });
+    const differentRequests = [{ ...otherReference, workOrderId: audioReportOrder.workOrder.id }, { seasonId: seasonB, requestId: requestD, workOrderId: "water-d" }];
+    await expect(actor(dispatcher).createAssignmentReport({ orders: [otherReference, differentRequests[1]] })).rejects.toMatchObject({ code: "CONFLICT" });
+    const crossReport = await actor(dispatcher).createAssignmentReport({ orders: differentRequests });
+    await expect(actor(dispatcher).savedAssignmentReport({ seasonId: seasonB, ...crossReport })).resolves.toMatchObject({
+      requests: [{ request: { id: requestC }, orders: [{ id: audioReportOrder.workOrder.id }] }, { request: { id: requestD }, orders: [{ id: "water-d" }] }],
     });
   });
 });

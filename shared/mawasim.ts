@@ -822,6 +822,7 @@ export const seasonalWorkOrderSchema = z.object({
   mergedBatch: z.object({
     id: z.uuid(),
     mergedAt: z.iso.datetime(),
+    source: z.literal("assignment-report").optional(),
   }).optional(),
 }).refine(order => order.scheduledFor !== null || order.status === "awaiting_schedule" || order.status === "cancelled", {
   path: ["scheduledFor"],

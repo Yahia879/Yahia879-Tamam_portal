@@ -34,12 +34,6 @@ const selectedAssignmentOrders = z
         message: "اختر أوامر عمل من الموسم نفسه.",
       });
     }
-    if (new Set(orders.map(order => order.requestId)).size < 2) {
-      context.addIssue({
-        code: "custom",
-        message: "اختر أوامر عمل من طلبين مختلفين على الأقل.",
-      });
-    }
     if (new Set(orders.map(mawasimAssignmentOrderKey)).size !== orders.length) {
       context.addIssue({
         code: "custom",
@@ -51,9 +45,17 @@ const selectedAssignmentOrders = z
 export const assignmentPreviewSchema = z
   .object({ orders: selectedAssignmentOrders })
   .strict();
-export const createAssignmentSchema = assignmentPreviewSchema.extend({
-  employeeId: id,
-});
+export const createAssignmentSchema = assignmentPreviewSchema
+  .extend({
+    employeeId: id,
+  })
+  .refine(
+    input => new Set(input.orders.map(order => order.requestId)).size >= 2,
+    { path: ["orders"], message: "اختر أوامر عمل من طلبين مختلفين على الأقل." }
+  );
+export const savedAssignmentReportSchema = z
+  .object({ seasonId: id, reportId: z.uuid() })
+  .strict();
 
 export type MawasimAssignmentPreviewInput = z.infer<
   typeof assignmentPreviewSchema

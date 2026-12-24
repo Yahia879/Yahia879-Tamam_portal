@@ -160,6 +160,9 @@ function mawasimCardText(tree: React.ReactNode) {
     el => el.key === "mawasim" && text(el).includes("عرض كافة المواسم"),
   );
   expect(cards).toHaveLength(1);
+  expect(text(cards[0])).not.toContain("إنشاء أمر صرف لبرنامج مواسم");
+  const disbursementCard = elements(tree).find(el => el.key === "disbursement_orders" && text(el).includes("إنشاء أمر صرف لبرنامج مواسم"));
+  expect(disbursementCard).toBeDefined();
   return text(cards[0]);
 }
 

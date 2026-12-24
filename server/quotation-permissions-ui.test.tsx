@@ -44,6 +44,7 @@ vi.mock("@/lib/trpc", () => {
 });
 
 import Quotations from "../client/src/pages/Quotations";
+import { QuotationUnitInput } from "../client/src/features/quotations/components/QuotationUnitInput";
 
 function visibleControls(html: string): string[] {
   return Array.from(html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g))
@@ -63,6 +64,12 @@ beforeEach(() => {
 });
 
 describe("quotation page permissions", () => {
+  it("shows the searchable BOQ unit trigger for a quotation item", () => {
+    const html = renderToStaticMarkup(<QuotationUnitInput itemName="بند تجريبي" unit="مقطوعية" options={[{ value: "unit", label: "مقطوعية" }]} onChange={vi.fn()} />);
+    expect(html).toMatch(/<button\b[^>]*role="combobox"[^>]*aria-label="وحدة بند تجريبي"/);
+    expect(html).toContain("مقطوعية");
+    expect(html).not.toContain("<input");
+  });
   it("keeps general view-only access read-only, including for super_admin", () => {
     const html = renderToStaticMarkup(<Quotations />);
     expect(html).toContain("Q-1");

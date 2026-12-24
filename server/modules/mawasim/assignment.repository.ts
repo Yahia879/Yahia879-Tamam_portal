@@ -43,7 +43,7 @@ export function readAssignmentOptionRequests(
     .orderBy(desc(mawasimRequests.id));
 }
 
-export function readAssignmentPreviewRequests(db: MawasimAssignmentDb, seasonId: number, requestIds: number[]) {
+function assignmentReportRequests(db: MawasimAssignmentDb | MawasimAssignmentTransaction) {
   return db.select({
     ...requestFields,
     approved: mawasimRequests.approved,
@@ -53,8 +53,17 @@ export function readAssignmentPreviewRequests(db: MawasimAssignmentDb, seasonId:
     imamName: mosques.imamName,
     imamPhone: mosques.imamPhone,
   }).from(mawasimRequests)
-    .leftJoin(mosques, eq(mawasimRequests.mosqueId, mosques.id))
-    .where(and(eq(mawasimRequests.seasonId, seasonId), inArray(mawasimRequests.id, requestIds), eq(mawasimRequests.paymentPreview, false)));
+    .leftJoin(mosques, eq(mawasimRequests.mosqueId, mosques.id));
+}
+
+export function readAssignmentPreviewRequests(db: MawasimAssignmentDb | MawasimAssignmentTransaction, seasonId: number, requestIds: number[]) {
+  return assignmentReportRequests(db).where(and(eq(mawasimRequests.seasonId, seasonId), inArray(mawasimRequests.id, requestIds), eq(mawasimRequests.paymentPreview, false)));
+}
+
+export function readSavedAssignmentReportRequests(db: MawasimAssignmentDb | MawasimAssignmentTransaction, seasonId: number, reportId: string) {
+  const groupMatch = JSON.stringify({ mergedBatch: { id: reportId, source: "assignment-report" } });
+  return assignmentReportRequests(db).where(and(eq(mawasimRequests.seasonId, seasonId), eq(mawasimRequests.paymentPreview, false),
+    sql`JSON_CONTAINS(${mawasimRequests.workOrders}, ${groupMatch}) = 1`)).orderBy(asc(mawasimRequests.id));
 }
 
 export function readGroupedRequests(db: MawasimAssignmentDb, seasonIds: number[]) {

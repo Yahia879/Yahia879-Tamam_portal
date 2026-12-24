@@ -29,7 +29,8 @@ import { checkPermission } from "../permissions";
 import { createNotification, notifyDisbursementOrderCreation, sendEmailNotification } from "./notifications";
 import type { TrpcContext } from "../_core/context";
 import { assignMawasimWorkOrders, listMawasimAssignmentOptions, listMyMawasimAssignments, mawasimWorkOrderSchedule, previewMawasimAssignment } from "../modules/mawasim/assignment.service";
-import { assignmentOptionsSchema, assignmentPreviewSchema, createAssignmentSchema, mergeRequestOrdersSchema, workOrderGroupsSchema } from "../modules/mawasim/assignment.validation";
+import { assignmentOptionsSchema, assignmentPreviewSchema, createAssignmentSchema, mergeRequestOrdersSchema, savedAssignmentReportSchema, workOrderGroupsSchema } from "../modules/mawasim/assignment.validation";
+import { createMawasimAssignmentReport, readMawasimAssignmentReport } from "../modules/mawasim/assignment-report.service";
 import { listMawasimWorkOrderGroups, mergeMawasimRequestOrders } from "../modules/mawasim/grouped-orders.service";
 import {
   allocateMawasimWater, assertMawasimSettlementTotals, hasMawasimWaterPurchases, insertMawasimPayment, listMawasimPaymentSuppliers, listMawasimSettlementCandidates, listMawasimWaterPurchases,
@@ -1683,6 +1684,21 @@ export const mawasimRouter = router({
     if (!season) notFound();
     await assertSeasonAccess(ctx.user, season);
     return previewMawasimAssignment(db, input);
+  }),
+
+  createAssignmentReport: mawasimProcedure.input(assignmentPreviewSchema).mutation(async ({ input, ctx }) => {
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
+    return createMawasimAssignmentReport(await database(), input, season => assertSeasonAccess(ctx.user, season));
+  }),
+
+  savedAssignmentReport: mawasimProcedure.input(savedAssignmentReportSchema).query(async ({ input, ctx }) => {
+    if (!(await userCanScheduleExecution(ctx.user))) denied();
+    const db = await database();
+    const [season] = await db.select({ managerId: mawasimSeasons.managerId })
+      .from(mawasimSeasons).where(eq(mawasimSeasons.id, input.seasonId));
+    if (!season) notFound();
+    await assertSeasonAccess(ctx.user, season);
+    return readMawasimAssignmentReport(db, input.seasonId, input.reportId);
   }),
 
   myWorkOrderAssignments: protectedProcedure.query(async ({ ctx }) => {
