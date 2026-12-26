@@ -10,6 +10,8 @@ import L from "leaflet";
 
 interface LocationPickerProps {
   value?: { lat: number; lng: number };
+  center?: { lat: number; lng: number };
+  selectionOnly?: boolean;
   onChange?: (location: { lat: number; lng: number; address?: string; region?: string; city?: string; district?: string }) => void;
   className?: string;
 }
@@ -24,7 +26,7 @@ function MapClickHandler({ onClick }: { onClick: (lat: number, lng: number) => v
   return null;
 }
 
-export function LocationPicker({ value, onChange, className }: LocationPickerProps) {
+export function LocationPicker({ value, center, selectionOnly = false, onChange, className }: LocationPickerProps) {
   const mapRef = useRef<L.Map | null>(null);
   const [searchAddress, setSearchAddress] = useState("");
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number } | null>(
@@ -35,12 +37,17 @@ export function LocationPicker({ value, onChange, className }: LocationPickerPro
 
   // Sync currentLocation with value prop
   useEffect(() => {
+    if (selectionOnly) {
+      setCurrentLocation(value ?? null);
+      if (value) mapRef.current?.panTo([value.lat, value.lng]);
+      return;
+    }
     if (value && (!currentLocation || value.lat !== currentLocation.lat || value.lng !== currentLocation.lng)) {
       setCurrentLocation({ lat: value.lat, lng: value.lng });
       // Reverse geocode if value changes from outside
       reverseGeocode(value.lat, value.lng);
     }
-  }, [value?.lat, value?.lng]);
+  }, [value?.lat, value?.lng, selectionOnly]);
 
   const reverseGeocode = async (lat: number, lng: number) => {
     try {
@@ -66,6 +73,12 @@ export function LocationPicker({ value, onChange, className }: LocationPickerPro
   const handleLocationChange = async (lat: number, lng: number) => {
     const validPosition = { lat, lng };
     setCurrentLocation(validPosition);
+
+    if (selectionOnly) {
+      onChange?.(validPosition);
+      mapRef.current?.panTo([lat, lng]);
+      return;
+    }
 
     const { fullAddress, region, city, district } = await reverseGeocode(lat, lng);
     onChange?.({ ...validPosition, address: fullAddress, region, city, district });
@@ -168,8 +181,8 @@ export function LocationPicker({ value, onChange, className }: LocationPickerPro
           <div className="relative rounded-lg overflow-hidden border">
             <MapView
               className="h-[280px] sm:h-[350px] md:h-[400px]"
-              initialCenter={value || { lat: 18.2164, lng: 42.5053 }}
-              initialZoom={value ? 15 : 6}
+              initialCenter={value || center || { lat: 18.2164, lng: 42.5053 }}
+              initialZoom={value ? 15 : center ? 12 : 6}
               onMapReady={handleMapReady}
             >
               <MapClickHandler onClick={handleLocationChange} />
@@ -191,7 +204,8 @@ export function LocationPicker({ value, onChange, className }: LocationPickerPro
           </div>
 
           {/* عرض الإحداثيات والعنوان */}
-          {currentLocation && (
+          {currentLocation && selectionOnly && <p className="text-sm font-medium text-emerald-700" role="status">تم تحديد الموقع على الخريطة.</p>}
+          {currentLocation && !selectionOnly && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 p-3 sm:p-4 bg-muted/50 rounded-lg" dir="rtl">
               <div className="text-right">
                 <Label className="text-xs text-muted-foreground">خط العرض</Label>

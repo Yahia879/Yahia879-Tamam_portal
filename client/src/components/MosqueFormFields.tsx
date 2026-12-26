@@ -8,12 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Building2, MapPin, Save, Sparkles, Check, Users, Ruler } from "lucide-react";
 import { Link } from "wouter";
 import { LocationPicker } from "@/components/LocationPicker";
-
-export const MOSQUE_TYPES = [
-  { value: "jami", label: "جامع" },
-  { value: "masjid", label: "مسجد" },
-  { value: "musalla", label: "مصلى" },
-];
+import { MOSQUE_TYPES } from "../../../shared/mosqueRegistration";
+export { MOSQUE_TYPES } from "../../../shared/mosqueRegistration";
 
 export const CITY_COORDINATES: Record<string, { lat: number; lng: number; region: string }> = {
   "أبها": { lat: 18.2164, lng: 42.5053, region: "عسير" },

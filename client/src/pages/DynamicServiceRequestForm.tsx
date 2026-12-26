@@ -175,7 +175,10 @@ export const DynamicServiceRequestForm: React.FC<{ showLayout?: boolean }> = ({ 
       setCurrentStep('service-selection');
     }
   }, [searchString]);
-  const [formData, setFormData] = useState<Record<string, any>>({});
+  const [formData, setFormData] = useState<Record<string, any>>(() => {
+    const mosqueId = Number(new URLSearchParams(searchString).get("mosqueId"));
+    return Number.isSafeInteger(mosqueId) && mosqueId > 0 ? { mosqueId } : {};
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);

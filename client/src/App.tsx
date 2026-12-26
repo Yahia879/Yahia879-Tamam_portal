@@ -7,6 +7,7 @@ import { RUNTIME_LOG_PATH } from "@shared/runtimeLogPermission";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DocumentTitleProvider } from "./contexts/DocumentTitleContext";
+import { RequesterRex } from "./features/rex/RexAssistant";
 
 // الصفحات العامة
 import Home from "./pages/Home";
@@ -602,6 +603,7 @@ function App() {
           <Toaster />
           <DocumentTitleProvider>
             <Router />
+            <RequesterRex />
           </DocumentTitleProvider>
         </TooltipProvider>
       </ThemeProvider>
