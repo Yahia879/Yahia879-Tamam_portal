@@ -180,7 +180,7 @@ function RexAssistant({ userId, animateLaunch }: { userId: number; animateLaunch
       await audio.play();
     } catch (error) {
       if (speechGeneration.current === generation) {
-        setFailure((error as Error).message || "تعذّر تشغيل صوت الوكيل سراج.");
+        setFailure((error as Error).message || "تعذّر تشغيل صوت الوكيل سِراج.");
         setSpeaker("");
       }
     }
@@ -240,30 +240,30 @@ function RexAssistant({ userId, animateLaunch }: { userId: number; animateLaunch
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button className="fixed bottom-5 end-5 z-40 h-12 gap-2 rounded-full bg-emerald-900 px-5 text-white shadow-lg hover:bg-emerald-800 print:hidden" aria-label="افتح الوكيل سراج">
+        <Button className="fixed bottom-5 end-5 z-40 h-12 gap-2 rounded-full bg-emerald-900 px-5 text-white shadow-lg hover:bg-emerald-800 print:hidden" aria-label="افتح الوكيل سِراج">
           {animateLaunch && !open && <span aria-hidden="true" className="pointer-events-none absolute -inset-0.5 rounded-full border-2 border-emerald-500 motion-safe:animate-ping motion-reduce:hidden" />}
-          <Bot aria-hidden="true" /> الوكيل سراج
+          <Bot aria-hidden="true" /> الوكيل سِراج
         </Button>
       </DialogTrigger>
       <DialogContent dir="rtl" showCloseButton={false} className="flex max-h-[min(90dvh,44rem)] w-[calc(100%-1.5rem)] max-w-xl flex-col gap-3 overflow-hidden p-4 sm:p-6">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <DialogTitle className="flex items-center gap-2"><Bot size={22} /> الوكيل سراج</DialogTitle>
+          <DialogTitle className="flex items-center gap-2"><Bot size={22} /> الوكيل سِراج</DialogTitle>
           <div className="flex items-center gap-1">
             <Button type="button" aria-label={showHistory ? "العودة للمحادثة" : "سجل المحادثات"} aria-expanded={showHistory} size="icon-sm" variant="ghost" disabled={busy} onClick={() => setShowHistory(value => !value)}>{showHistory ? <ArrowRight /> : <History />}</Button>
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => switchConversation()}><Plus /> محادثة جديدة</Button>
             <Button type="button" size="icon-sm" variant="ghost" aria-label="إغلاق" onClick={() => changeOpen(false)}><X /></Button>
           </div>
         </header>
-        <DialogDescription className="sr-only">محادثة الوكيل سراج لخدمات المساجد وبرامج جمعية منارة.</DialogDescription>
+        <DialogDescription className="sr-only">محادثة الوكيل سِراج لخدمات المساجد وبرامج جمعية منارة.</DialogDescription>
         {showHistory ? <RexHistory history={history} active={conversation.current}
           onOpen={switchConversation} onNew={() => switchConversation()} onDelete={deleteConversation}
           onRename={(id, title) => setHistory(items => renameConversation(items, id, title))} />
-          : <div ref={log} role="log" aria-label="محادثة الوكيل سراج" className="min-h-28 flex-1 overflow-y-auto overscroll-contain pe-1">
+          : <div ref={log} role="log" aria-label="محادثة الوكيل سِراج" className="min-h-28 flex-1 overflow-y-auto overscroll-contain pe-1">
           <div dir="ltr" className="flex flex-col gap-3">
           {!entries.length && !pending && (
             <div dir="rtl" className="grid min-h-[min(48dvh,24rem)] place-content-center gap-5 px-1 py-5 text-center">
               <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-emerald-900 text-white shadow-sm"><Bot className="size-7" /></div>
-              <p className="text-xl font-bold">أنا الوكيل سراج، كيف أقدر أساعدك؟</p>
+              <p className="text-xl font-bold">أنا الوكيل سِراج، كيف أقدر أساعدك؟</p>
               <div className="grid grid-cols-2 gap-2.5">
                 {shortcuts.map(({ label, icon: Icon }) => <button key={label} type="button" disabled={busy}
                   className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border bg-background px-3 py-2 text-sm font-semibold shadow-sm transition hover:border-emerald-600 hover:bg-emerald-50 dark:hover:bg-muted"
@@ -304,7 +304,7 @@ function RexAssistant({ userId, animateLaunch }: { userId: number; animateLaunch
           </div>
           )}
           {pending?.label && <div dir="rtl" className="max-w-[95%] self-end rounded-xl bg-emerald-900 p-3 text-sm text-white"><MessageText text={pending.label} /></div>}
-          {(pending || transcribe.isPending || attaching) && <SirajActivity text={pending?.status ?? (transcribe.isPending ? "الوكيل سراج يفرّغ التسجيل…" : "الوكيل سراج يجهّز المرفق…")} />}
+          {(pending || transcribe.isPending || attaching) && <SirajActivity text={pending?.status ?? (transcribe.isPending ? "الوكيل سِراج يفرّغ التسجيل…" : "الوكيل سِراج يجهّز المرفق…")} />}
           </div>
         </div>}
         {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
@@ -314,7 +314,7 @@ function RexAssistant({ userId, animateLaunch }: { userId: number; animateLaunch
           if (file) void attach(file);
         }} />
         {!showHistory && <form className="flex items-end gap-2 border-t pt-3" onSubmit={event => { event.preventDefault(); if (!busy && text.trim()) void send({ text: text.trim() }, text.trim()); }}>
-          <textarea className="min-h-10 min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-base" rows={2} maxLength={900} aria-label="رسالتك إلى الوكيل سراج" placeholder="اكتب رسالتك" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
+          <textarea className="min-h-10 min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-base" rows={2} maxLength={900} aria-label="رسالتك إلى الوكيل سِراج" placeholder="اكتب رسالتك" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
             if (!busy && text.trim()) void send({ text: text.trim() }, text.trim());

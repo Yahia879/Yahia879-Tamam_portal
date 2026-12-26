@@ -17,10 +17,10 @@ export function RexHistory<T>({ history, active, onOpen, onNew, onRename, onDele
   const [remove, setRemove] = useState<string>();
   const groups = groupHistory(history, query);
   return (
-    <section dir="rtl" aria-label="سجل محادثات الوكيل سراج" className="flex min-h-0 flex-1 flex-col gap-3 motion-safe:animate-in motion-safe:fade-in-0">
+    <section dir="rtl" aria-label="سجل محادثات الوكيل سِراج" className="flex min-h-0 flex-1 flex-col gap-3 motion-safe:animate-in motion-safe:fade-in-0">
       <div className="flex items-center gap-3 rounded-2xl bg-emerald-950 px-4 py-3.5 text-white">
         <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-amber-200"><History size={21} /></div>
-        <h3 className="text-base font-bold">سجل محادثات الوكيل سراج</h3>
+        <h3 className="text-base font-bold">سجل محادثات الوكيل سِراج</h3>
       </div>
       {history.length > 0 && <label className="flex min-h-11 items-center gap-2 rounded-xl border bg-background px-3 focus-within:ring-2 focus-within:ring-emerald-600">
         <Search size={17} className="shrink-0 text-muted-foreground" />
@@ -44,7 +44,7 @@ export function RexHistory<T>({ history, active, onOpen, onNew, onRename, onDele
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"><MessageCircle size={17} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">{item.title}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.entries.at(-1)?.text || 'محادثة مع الوكيل سراج'}</span>
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.entries.at(-1)?.text || 'محادثة مع الوكيل سِراج'}</span>
                 </span>
                 {item.updatedAt > 0 && <time className="shrink-0 text-xs text-muted-foreground" dateTime={new Date(item.updatedAt).toISOString()}>{timeFormat.format(item.updatedAt)}</time>}
                 <ChevronLeft size={14} className="hidden shrink-0 text-muted-foreground sm:block" />

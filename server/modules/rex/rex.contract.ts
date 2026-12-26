@@ -29,7 +29,7 @@ export const intents = {
 } as const;
 
 export type Intent = keyof typeof intents;
-export const sirajName = "الوكيل سراج";
+export const sirajName = "الوكيل سِراج";
 export const sirajIdentity = `أنا ${sirajName}، مساعدك الذكي في جمعية منارة.`;
 export const conversationTitles: Partial<Record<Intent, string>> = {
   newRequest: "تقديم طلب خدمة", newMosque: "تسجيل مسجد", requests: "متابعة الطلبات", requestComment: "التعليق على طلب",

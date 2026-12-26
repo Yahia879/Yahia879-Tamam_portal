@@ -4,7 +4,7 @@ import type { TrpcContext } from "../../_core/context";
 import { recognizeLocalAction } from "./rex.actions";
 import { rexRouter } from "./rex.routes";
 import { replyForSpeech, runRexTurn } from "./rex.service";
-import { synthesizeRexSpeech, transcribeRexAudio } from "./rex.provider";
+import { pcmToWav, synthesizeRexSpeech, transcribeRexAudio } from "./rex.provider";
 import { sirajIdentity } from "./rex.contract";
 
 const api = vi.hoisted(() => ({
@@ -61,7 +61,10 @@ function conversation(id: number) {
 
 describe("Rex requester workflows", () => {
   beforeEach(() => vi.stubEnv("REX_GEMINI_API_KEY", ""));
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
 
   it("gives numbered instructions for the current app surface without starting an action", async () => {
     const chat = conversation(1011);
@@ -70,7 +73,7 @@ describe("Rex requester workflows", () => {
     expect(mobile.text).toContain("6. راجع ملخص البيانات ثم اضغط «إرسال الطلب الآن»");
     expect(mobile.target).toEqual({ name: "newRequest" });
     expect(mobile.drafting).toBe(false);
-    expect(mobile.choices).toEqual([{ id: "start-offer", label: "إنشاء الطلب مع الوكيل سراج" }]);
+    expect(mobile.choices).toEqual([{ id: "start-offer", label: "إنشاء الطلب مع الوكيل سِراج" }]);
     expect(replyForSpeech(1011, mobile.sessionId, mobile.messageId)).toBe(mobile.text);
 
     const web = await chat({ text: "كيف بقدر ضيف مسجد؟", surface: "web" });
@@ -388,7 +391,7 @@ describe("Rex requester workflows", () => {
 
   it("uses Fenrir with Saudi delivery metadata and submits the exact visible text", async () => {
     vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
-    const visibleText = "الشروط والأحكام\n" + "يُرجى مراجعة شروط برنامج الخدمة. ".repeat(35) + "\nآخر بند.";
+    const visibleText = "أنا الوكيل سِراج. الشروط والأحكام\n" + "يُرجى مراجعة شروط برنامج الخدمة. ".repeat(35) + "\nآخر بند.";
     const mockFetch = vi.fn(async (url: string, init: RequestInit) => {
       const payload = JSON.parse(String(init.body));
       if (url.endsWith("/interactions")) {
@@ -397,8 +400,9 @@ describe("Rex requester workflows", () => {
           { type: "speech_metadata", style: expect.stringContaining("Saudi Arabian Arabic (ar-SA)") },
         ] });
         expect(payload.store).toBe(false);
+        expect(payload.input[0].content[0].annotations[0].style).toContain("Pronounce سِراج as Sirāj");
         return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [
-          { type: "audio", data: Buffer.from([0, 0, 1, 0]).toString("base64"), sample_rate: 24000 },
+          { type: "audio", data: Buffer.alloc(2_880_000, 1).toString("base64"), sample_rate: 24000 },
         ] }] }));
       }
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [
@@ -408,7 +412,10 @@ describe("Rex requester workflows", () => {
     vi.stubGlobal("fetch", mockFetch);
     try {
       const speech = await synthesizeRexSpeech(visibleText);
-      expect(Buffer.from(speech.audio, "base64").toString("ascii", 0, 4)).toBe("RIFF");
+      const result = Buffer.from(speech.audio, "base64");
+      expect(result.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(result.readUInt32LE(24)).toBe(24000);
+      expect(result.readUInt32LE(40)).toBe(2_880_000);
       await expect(transcribeRexAudio("audio/wav", Buffer.alloc(24).toString("base64"))).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(mockFetch).toHaveBeenCalledTimes(1);
       const wav = Buffer.alloc(44);
@@ -419,5 +426,97 @@ describe("Rex requester workflows", () => {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
+  });
+
+  it("recovers transient transcription and playback failures over consecutive microphone turns", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const attempts = { transcription: 0, speech: 0 };
+    const mockFetch = vi.fn(async (url: string, init: RequestInit) => {
+      const operation = url.endsWith("/interactions") ? "speech" : "transcription";
+      const count = ++attempts[operation];
+      if (count === 1) {
+        return operation === "speech" ? new Response(null, { status: 503 })
+          : Response.json({ error: { details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "0.35s" }] } }, { status: 429 });
+      }
+      if (operation === "speech" && count === 2) throw new DOMException("Test timeout", "TimeoutError");
+      if (operation === "speech") {
+        const input = JSON.parse(String(init.body));
+        expect(input.input[0].content[0].text).toContain("الوكيل سِراج");
+        return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "AAABAA==" }] }] });
+      }
+      const input = JSON.parse(String(init.body));
+      expect(input.contents[0].parts[0].inlineData.mimeType).toBe("audio/wav");
+      return Response.json({ candidates: [{ content: { parts: [{ text: "من أنت؟" }] } }] });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    const caller = rexRouter.createCaller(context(1016) as TrpcContext);
+    const recording = pcmToWav(Buffer.alloc(24_000, 1)).toString("base64");
+    let last: { sessionId: string; messageId: string } | undefined;
+    let first: typeof last;
+    for (let index = 0; index < 4; index++) {
+      const { text } = await caller.transcribe({ audio: recording, mimeType: "audio/wav" });
+      const reply = await caller.turn({ ...last, text });
+      last = { sessionId: reply.sessionId, messageId: reply.messageId };
+      first ??= last;
+      const [audio, replay] = await Promise.all([caller.speech(last), caller.speech(last)]);
+      expect(audio).toEqual(replay);
+      expect(Buffer.from(audio.audio, "base64").toString("ascii", 8, 12)).toBe("WAVE");
+    }
+    for (let index = 0; index < 18; index++) {
+      const reply = await caller.turn({ ...last, text: "شكرًا" });
+      last = { sessionId: reply.sessionId, messageId: reply.messageId };
+    }
+    await expect(caller.speech(first!)).resolves.toMatchObject({ mimeType: "audio/wav" });
+    expect(attempts).toEqual({ transcription: 5, speech: 6 });
+  });
+
+  it("keeps text usable and distinguishes quota, credentials and network errors by operation", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const mockFetch = vi.fn(async () => Response.json({ error: { details: [{
+      "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+      violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel", quotaValue: "0" }],
+    }] } }, { status: 429 }));
+    vi.stubGlobal("fetch", mockFetch);
+    const caller = rexRouter.createCaller(context(1017) as TrpcContext);
+    const reply = await caller.turn({ text: "من أنت؟" });
+    const speech = { sessionId: reply.sessionId, messageId: reply.messageId };
+    await expect(caller.speech(speech)).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/تشغيل صوت الوكيل سِراج.*حدّ الاستخدام/),
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    mockFetch.mockImplementationOnce(async () => Response.json({ error: { details: [{
+      "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID",
+    }] } }, { status: 400 }));
+    await expect(caller.transcribe({ audio: pcmToWav(Buffer.alloc(100, 1)).toString("base64"), mimeType: "audio/wav" }))
+      .rejects.toMatchObject({ message: expect.stringMatching(/تفريغ التسجيل الصوتي.*مصادقة/) });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    mockFetch.mockImplementationOnce(async () => { throw new TypeError("fetch failed", { cause: { code: "EACCES" } }); });
+    const unclear = await caller.turn({ ...speech, text: "ودي أعرف هالموضوع بالتحديد" });
+    expect(unclear.text).toMatch(/النموذج الذكي.*الوصول إلى مزوّد الخدمة/);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    mockFetch.mockImplementationOnce(async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } }));
+    await expect(caller.speech(speech)).rejects.toMatchObject({ message: expect.stringContaining("حدّ الطلبات") });
+    expect(mockFetch).toHaveBeenCalledTimes(4);
+    const guide = await caller.turn({ sessionId: unclear.sessionId, messageId: unclear.messageId, text: "كيف أضيف مسجد؟", surface: "mobile" });
+    expect(guide.text).toContain("تسجيل مسجد جديد");
+    expect(guide.drafting).toBe(false);
+    expect(mockFetch).toHaveBeenCalledTimes(5);
+  });
+
+  it("retains the same Fenrir voice and pronunciation when the compatibility API is needed", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const mockFetch = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/interactions")) return new Response(null, { status: 405 });
+      const payload = JSON.parse(String(init.body));
+      expect(payload.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Fenrir");
+      expect(payload.contents[0].parts[0]).toMatchObject({
+        text: "أنا الوكيل سِراج.",
+        speechMetadata: { style: expect.stringContaining("Saudi Arabian Arabic (ar-SA)") },
+      });
+      return Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: "AAABAA==", mimeType: "audio/L16;rate=24000" } }] } }] });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    await expect(synthesizeRexSpeech("أنا الوكيل سراج.")).resolves.toMatchObject({ mimeType: "audio/wav" });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 });

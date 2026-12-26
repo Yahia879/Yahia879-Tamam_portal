@@ -69,7 +69,7 @@ function publish(session: Session, reply: RexReply): RexTurn {
   session.last = turn;
   session.expires = Date.now() + lifetime;
   session.speech.set(turn.messageId, reply.text);
-  if (session.speech.size > 12) session.speech.delete(session.speech.keys().next().value!);
+  if (session.speech.size > 64) session.speech.delete(session.speech.keys().next().value!);
   return turn;
 }
 
@@ -250,7 +250,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
   }
   try {
     if (input.sessionId && input.sessionId !== session.id && (!input.text || isConfirmation(input.text))) {
-      return publish(session, { text: "انتهت صلاحية الخطوة السابقة. اكتب ما تبي تسويه عشان تتابع مع الوكيل سراج في نفس المحادثة." });
+      return publish(session, { text: "انتهت صلاحية الخطوة السابقة. اكتب ما تبي تسويه عشان تتابع مع الوكيل سِراج في نفس المحادثة." });
     }
     if (session.last && input.messageId !== session.last.messageId) return session.last;
     const api = rexApis(ctx);
@@ -295,7 +295,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       return publish(session, { text: "على راحتك. إذا احتجت أي مساعدة ثانية، اسألني عن خدمات منارة." });
     }
     if (decision?.mode === "clarify") return aside(session, {
-      text: "تقصد تبي أشرح لك الخطوات داخل التطبيق، أو تبي أساعدك أبدأ الإجراء؟ قل لي وش تبي تسوي.",
+      text: decision.modelFailure ?? "تقصد تبي أشرح لك الخطوات داخل التطبيق، أو تبي أساعدك أبدأ الإجراء؟ قل لي وش تبي تسوي.",
       choices: session.offer && session.last?.choices,
     }, false);
     if (decision?.mode === "unsupported") return aside(session, {
@@ -443,7 +443,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       session.offer = undefined;
       const accept = offer && (input.choice === "start-offer" || decision?.mode === "accept");
       const recognized = accept ? { intent: offer.intent, hint: undefined } : decision?.mode === "action" ? decision : undefined;
-      if (!recognized) return publish(session, { text: "حدّد الإجراء اللي تبي تبدأه مع الوكيل سراج." });
+      if (!recognized) return publish(session, { text: "حدّد الإجراء اللي تبي تبدأه مع الوكيل سِراج." });
       const context = offer?.intent === recognized.intent ? [offer.context, input.text].filter(Boolean).join("\n") : input.text!;
       session.topic = conversationTitles[recognized.intent];
       session.draft = {

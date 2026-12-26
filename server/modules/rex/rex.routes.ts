@@ -3,11 +3,12 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../../_core/trpc";
 import { rexVoiceAvailable, synthesizeRexSpeech, transcribeRexAudio } from "./rex.provider";
 import { limitRex, replyForSpeech, runRexTurn } from "./rex.service";
+import { cachedRexSpeech } from "./rex.speech-cache";
 import { transcriptionInput, turnInput } from "./rex.validation";
 
 const requester = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.role !== "service_requester" || ctx.user.status !== "active" || ctx.user.deletedAt) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "الوكيل سراج متاح لحسابات المستفيدين النشطة." });
+    throw new TRPCError({ code: "FORBIDDEN", message: "الوكيل سِراج متاح لحسابات المستفيدين النشطة." });
   }
   ctx.res.setHeader("Cache-Control", "no-store");
   return next({ ctx });
@@ -21,7 +22,11 @@ export const rexRouter = router({
     return transcribeRexAudio(input.mimeType, input.audio);
   }),
   speech: requester.input(z.object({ sessionId: z.uuid(), messageId: z.uuid() }).strict()).mutation(({ ctx, input }) => {
-    limitRex(ctx.user.id, "speech");
-    return synthesizeRexSpeech(replyForSpeech(ctx.user.id, input.sessionId, input.messageId));
+    const userId = ctx.user.id;
+    const text = replyForSpeech(userId, input.sessionId, input.messageId);
+    return cachedRexSpeech(`${userId}/${input.sessionId}/${input.messageId}`, () => {
+      limitRex(userId, "speech");
+      return synthesizeRexSpeech(text);
+    });
   }),
 });

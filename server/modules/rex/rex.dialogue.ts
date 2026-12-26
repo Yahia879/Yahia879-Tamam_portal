@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { isIdentityQuestion, recognizeLocalAction } from "./rex.actions";
 import { sirajIdentity, type Intent } from "./rex.contract";
 import { findGuideTopic, type GuideFocus } from "./rex.guide";
@@ -9,7 +10,8 @@ type Decision =
   | { mode: "guide"; topic?: string; focus: GuideFocus }
   | { mode: "action"; intent: Intent; hint?: string }
   | { mode: "social"; social: Social }
-  | { mode: "identity" | "accept" | "decline" | "answer" | "clarify" | "unsupported" };
+  | { mode: "identity" | "accept" | "decline" | "answer" | "unsupported" }
+  | { mode: "clarify"; modelFailure?: string };
 
 const guidance = /(?:^| )(?:كيف|كيفيه|شلون|ازاي|وين|منوين|اين|فين|الخطوات|خطوات|الطريقه|طريقه|ارشاد|ترشدني|ارشدني|ارشادي|دلني|تدلني|علمني|اتعلم|فهمني|اشرح|اشرحلي|تشرحلي|شرح|وريني|توريني|وضحلي|توضحلي|ما اعرف استخدم|ما بعرف استخدم|لا اعرف كيف|استطيع)(?: |$)/;
 const next = /^(?:طيب )?(?:وبعدها|وبعدين|وبعد ذلك|وبعد|الخطوه التاليه|وش اسوي بعدها|اكمل من وين|ما الخطوه التاليه)(?: |$)/;
@@ -79,12 +81,19 @@ export async function interpretSiraj(input: DialogueModelInput): Promise<Decisio
     if (local && !negative && !input.activeDraft) return { mode: "action", ...local };
   }
 
-  const model = privateData ? undefined : await classifySirajTurn(input);
+  let modelFailure: string | undefined;
+  const model = privateData ? undefined : await classifySirajTurn(input).catch((error: unknown) => {
+    if (!(error instanceof TRPCError)) throw error;
+    modelFailure = error.message;
+    return undefined;
+  });
+  const localGuide = topic ?? (continuesTopic ? input.recentGuide ?? input.activeDraft?.intent : undefined);
+  if (modelFailure && !(question && localGuide)) return { mode: "clarify", modelFailure };
   if (question || model?.mode === "guide") {
     // Text seeking instructions always stays on the read-only route, even if the provider returns an action.
     return {
       mode: "guide",
-      topic: (model?.mode === "guide" ? model.topic : undefined) ?? topic ?? (continuesTopic ? input.recentGuide ?? input.activeDraft?.intent : undefined),
+      topic: (model?.mode === "guide" ? model.topic : undefined) ?? localGuide,
       focus: focus !== "all" ? focus : model?.mode === "guide" ? model.focus ?? focus : focus,
     };
   }
