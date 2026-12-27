@@ -7,7 +7,7 @@ import { RUNTIME_LOG_PATH } from "@shared/runtimeLogPermission";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DocumentTitleProvider } from "./contexts/DocumentTitleContext";
-import { RequesterRex } from "./features/rex/RexAssistant";
+import { RequesterRex } from "./features/siraj-agent";
 
 // الصفحات العامة
 import Home from "./pages/Home";

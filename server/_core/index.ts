@@ -48,7 +48,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import uploadRouter from "../upload";
-import { rexAudioRouter } from "../modules/rex/rex.audio-http";
+import { rexAudioRouter } from "../modules/siraj-agent/siraj-agent.routes";
 import pdfRouter from "../pdf";
 import { securityMiddleware } from "./security";
 import { isOneDriveConfigured, getAccessToken } from "../storage";

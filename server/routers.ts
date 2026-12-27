@@ -39,7 +39,7 @@ import { fundRouter } from "./routers/fund";
 import { projectChangeOrdersRouter } from "./routers/projectChangeOrders";
 import { mawasimRouter } from "./routers/mawasim";
 import { runtimeLogsRouter } from "./routers/runtimeLogs";
-import { rexRouter } from "./modules/rex/rex.routes";
+import { rexRouter } from "./modules/siraj-agent/siraj-agent.routes";
 
 export const appRouter = router({
   rex: rexRouter,

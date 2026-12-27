@@ -4,7 +4,7 @@ import mysql from "mysql2";
 import { InsertUser, users, UserRole } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { ensureMawasimSchema } from "./mawasim-schema";
-import { ensureRexHistorySchema } from "./modules/rex/rex-history-schema";
+import { ensureRexHistorySchema } from "./modules/siraj-agent/history/history-schema";
 import { withAuditContext } from "./_core/audit-context";
 
 let _db: MySql2Database | null = null;
