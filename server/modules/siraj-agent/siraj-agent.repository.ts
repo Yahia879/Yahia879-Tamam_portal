@@ -61,5 +61,6 @@ export async function myApprovedMosques(api: RexApis) {
   return (await api.mosques.getMyMosques({ limit: 100, page: 1, status: "approved" })).mosques;
 }
 
-export const sedanaAllowed = (phone: string | null) =>
-  /^(?:0|966)535922238$/.test((phone ?? "").replace(/\D/g, ""));
+// Match backend routers (requests.create / sedanaInquiries.submitInquiry):
+// Sedana is not restricted to a single phone number on the server.
+export const sedanaAllowed = (_phone?: string | null) => true;
