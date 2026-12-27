@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -7,17 +6,17 @@ import { Label } from "@/components/ui/label";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Eye, EyeOff, Phone, Mail, Lock, Loader2, AlertCircle } from "lucide-react";
-import { useAuth } from "@/_core/hooks/useAuth";
-import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
+import { usePortalLogin } from "@/features/auth/hooks/usePortalLogin";
+import { Link } from "wouter";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export default function Login() {
-  const [, setLocation] = useLocation();
-  const { isAuthenticated, user, loading } = useAuth();
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [isSuspended, setIsSuspended] = useState(false);
+  const [isSuspended, setIsSuspended] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("error") === "suspended"
+  );
 
   // حالات استعادة كلمة المرور
   const [mode, setMode] = useState<"login" | "forgot">("login");
@@ -79,69 +78,8 @@ export default function Login() {
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
-  useEffect(() => {
-    // التحقق من وجود رسالة إيقاف في الرابط
-    const searchParams = new URLSearchParams(window.location.search);
-    if (searchParams.get("error") === "suspended") {
-      setIsSuspended(true);
-    }
-  }, []);
-
-  // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
-  useEffect(() => {
-    if (!loading && isAuthenticated) {
-      clearSidebarExpandedGroup();
-      const defaultPath = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
-      const searchParams = new URLSearchParams(window.location.search);
-      const rawRedirect = searchParams.get("redirect")?.trim() ?? "";
-      const path =
-        user?.role === "service_requester" && rawRedirect.startsWith("/requester") && !rawRedirect.startsWith("//")
-          ? rawRedirect
-          : defaultPath;
-      setLocation(path, { replace: true });
-    }
-  }, [isAuthenticated, loading, user, setLocation]);
-
-  // جلب إعدادات الجمعية لعرض الشعار والألوان
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
-
-  const utils = trpc.useUtils();
-  const loginMutation = trpc.auth.login.useMutation({
-    onSuccess: (data) => {
-      clearSidebarExpandedGroup();
-      utils.auth.me.invalidate();
-      toast.success("تم تسجيل الدخول بنجاح");
-      if (data.user?.role === "quick_response") {
-        localStorage.setItem("quick-response-lang", "en");
-      }
-      // توجيه المستفيد لصفحته الخاصة، ومستخدم لوحة المعلومات لشاشته، والموظفين للوحة التحكم مع استبدال السجل لمنع الرجوع
-      const rawRedirect = new URLSearchParams(window.location.search).get("redirect")?.trim() ?? "";
-      if (data.user?.role === "service_requester") {
-        const target = rawRedirect.startsWith("/requester") && !rawRedirect.startsWith("//") ? rawRedirect : "/requester";
-        setLocation(target, { replace: true });
-      } else if (data.user?.role === "dashboard_viewer") {
-        setLocation("/information-dashboard", { replace: true });
-      } else {
-        setLocation("/dashboard", { replace: true });
-      }
-    },
-    onError: (error) => {
-      if (error.message?.includes("ROLE_SUSPENDED") || error.message?.includes("موقوف") || error.message?.includes("مراجعة الإدارة")) {
-        setIsSuspended(true);
-        toast.error("هذا الدور موقوف حالياً، يرجى مراجعة الإدارة");
-      } else {
-        toast.error(error.message || "فشل تسجيل الدخول");
-      }
-    },
-  });
-
-  if (loading || isAuthenticated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-10 h-10 animate-spin text-teal-600" />
-      </div>
-    );
-  }
+  const loginMutation = usePortalLogin(() => setIsSuspended(true));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,6 +98,7 @@ export default function Login() {
     }
 
     loginMutation.mutate({
+      portal: "requester",
       phone: trimmedPhone,
       password,
     });
@@ -545,6 +484,9 @@ export default function Login() {
               </a>
             </div>
 
+            <Link href="/admin/login" className="block text-sm font-semibold hover:underline" style={{ color: primaryColor }}>
+              دخول الموظفين
+            </Link>
             <a href="/" className="block text-gray-500 hover:text-gray-700 text-xs sm:text-sm transition-colors">
               العودة إلى الصفحة الرئيسية
             </a>

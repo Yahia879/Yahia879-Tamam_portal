@@ -153,7 +153,7 @@ export async function securityMiddleware(req: Request, res: Response, next: Next
     }
   }
 
-  // 4. Session-Based Page Route Protection (Redirect unauthenticated to /login)
+  // 4. Require a session for protected staff pages.
   const isPageRequest = req.method === "GET" && 
                         !req.path.startsWith("/api/") && 
                         !req.path.startsWith("/uploads/") && 
@@ -168,12 +168,10 @@ export async function securityMiddleware(req: Request, res: Response, next: Next
       try {
         const user = await sdk.authenticateRequest(req);
         if (!user) {
-          console.warn(`[Route Protection] No user session found for ${req.path}. Redirecting to /login`);
-          return res.redirect("/login");
+          return res.redirect("/admin/login");
         }
       } catch (error) {
-        console.warn(`[Route Protection] Unauthenticated direct access to ${req.path}. Redirecting to /login.`);
-        return res.redirect("/login");
+        return res.redirect("/admin/login");
       }
     }
   }

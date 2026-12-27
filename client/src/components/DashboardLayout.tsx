@@ -660,7 +660,7 @@ export default function DashboardLayout({
               الوصول إلى لوحة التحكم يتطلب تسجيل الدخول
             </p>
           </div>
-          <Link href="/login">
+          <Link href="/admin/login">
             <Button
               size="lg"
               className="w-full gradient-primary text-white shadow-lg hover:shadow-xl transition-all"

@@ -2,11 +2,15 @@ import { z } from "zod";
 import { router, protectedProcedure } from "../_core/trpc";
 import { permissionProcedure } from "../permissions";
 import { getDb } from "../db";
-import { users, employees, userRoleAssignments, passwordResetTokens, roles, auditLogs, mosques, mosqueRequests, fieldVisitReports } from "../../drizzle/schema";
+import { users, employees, userRoleAssignments, roles, auditLogs, mosques, mosqueRequests, fieldVisitReports } from "../../drizzle/schema";
 import { eq, count, and, inArray, notInArray, desc, like, or, sql, isNull, isNotNull, ne } from "drizzle-orm";
 import { getRequestLifecycleCategory, isRequestActive } from "@shared/mosqueRequests";
 import { TRPCError } from "@trpc/server";
 import { randomBytes, pbkdf2Sync } from "crypto";
+import { createPasswordHash } from "../modules/auth/auth.password";
+import { databaseErrorHasCode } from "../modules/auth/auth.repository";
+import { withAuthErrors } from "../modules/auth/auth.service";
+import { accountEmail } from "../modules/auth/auth.validation";
 
 function hashPassword(password: string, salt: string): string {
   return pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
@@ -239,7 +243,7 @@ export const usersRouter = router({
       }
 
       // إثراء كل مستخدم ببيانات الدور إن وُجد
-      const enrichedItems = items.map((user) => ({
+      const enrichedItems = items.map(({ passwordHash: _passwordHash, ...user }) => ({
         ...user,
         customRole: customRoleMap[user.id] ?? null,
       }));
@@ -266,7 +270,9 @@ export const usersRouter = router({
         .from(users)
         .where(eq(users.id, input.id))
         .limit(1);
-      return user;
+      if (!user) return undefined;
+      const { passwordHash: _passwordHash, ...profile } = user;
+      return profile;
     }),
 
   // Get activity records (mosques and requests) associated with a requester
@@ -490,7 +496,8 @@ export const usersRouter = router({
       const [user] = await db.select().from(users).where(eq(users.id, input.id)).limit(1);
       if (!user) return null;
       const [emp] = await db.select().from(employees).where(eq(employees.userId, input.id)).limit(1);
-      return { ...user, employee: emp || null };
+      const { passwordHash: _passwordHash, ...profile } = user;
+      return { ...profile, employee: emp || null };
     }),
 
   createRequester: permissionProcedure("requester_accounts.create")
@@ -535,8 +542,8 @@ export const usersRouter = router({
     .input(
       z.object({
         name: z.string().min(2, "الاسم يجب أن يكون حرفين على الأقل").max(60, "الاسم يجب ألا يتجاوز 60 حرف"),
-        email: z.string().email("البريد الإلكتروني غير صحيح"),
-        password: z.string().min(6, "كلمة المرور يجب أن تكون 6 أحرف على الأقل"),
+        email: accountEmail,
+        password: z.string().min(6, "كلمة المرور يجب أن تكون 6 أحرف على الأقل").max(128),
         phone: z.string().optional(),
         // role accepts standard roles (including board_chairman, board_member) and custom role identifiers
         role: z.string().optional(),
@@ -549,7 +556,7 @@ export const usersRouter = router({
         { message: "يجب تحديد الدور الوظيفي أو دور مخصص على الأقل" }
       )
     )
-    .mutation(async ({ input, ctx }) => {
+    .mutation(({ input, ctx }) => withAuthErrors(async () => {
       const db = await getDb();
       if (!db) throw new Error("Database connection failed");
 
@@ -584,9 +591,7 @@ export const usersRouter = router({
       }
 
       // تشفير كلمة المرور
-      const salt = randomBytes(16).toString("hex");
-      const hashedPwd = hashPassword(input.password, salt);
-      const passwordHash = `${salt}:${hashedPwd}`;
+      const passwordHash = await createPasswordHash(input.password);
 
       // التحقق لمنع إنشاء أكثر من مدير تنفيذي واحد في النظام
       if (input.role === "general_manager" || input.role === "executive_director") {
@@ -610,53 +615,62 @@ export const usersRouter = router({
         : (input.roleIds && input.roleIds.length > 0 ? input.roleIds[0] : "projects_office");
 
       // إنشاء المستخدم
-      const [result] = await db.insert(users).values({
-        name: input.name,
-        email: input.email,
-        passwordHash,
-        phone: input.phone || null,
-        role: effectiveRole as any,
-        status: input.status as any,
-        loginMethod: "local",
-      });
+      try {
+        return await db.transaction(async tx => {
+          const [result] = await tx.insert(users).values({
+            name: input.name,
+            email: input.email,
+            passwordHash,
+            phone: input.phone || null,
+            role: effectiveRole as any,
+            status: input.status,
+            loginMethod: "local",
+          });
 
-      const newUserId = Number(result.insertId);
+          const newUserId = Number(result.insertId);
 
-      // إنشاء سجل موظف دائماً للكادر (بغض النظر عن نوع الدور)
-      const isStaff = input.role ? STAFF_ROLES.includes(input.role as any) : true;
-      if (isStaff || input.department || input.position) {
-        // توليد رقم وظيفي: EMP-YYYY-ID
-        const currentYear = new Date().getFullYear();
-        const employeeNumber = `EMP-${currentYear}-${String(newUserId).padStart(4, "0")}`;
+          // إنشاء سجل موظف دائماً للكادر (بغض النظر عن نوع الدور)
+          const isStaff = input.role ? STAFF_ROLES.includes(input.role as any) : true;
+          if (isStaff || input.department || input.position) {
+            // توليد رقم وظيفي: EMP-YYYY-ID
+            const currentYear = new Date().getFullYear();
+            const employeeNumber = `EMP-${currentYear}-${String(newUserId).padStart(4, "0")}`;
 
-        await db.insert(employees).values({
-          userId: newUserId,
-          employeeNumber,
-          department: input.department || "الإدارة",
-          position: input.position || "موظف",
-          hireDate: new Date(),
+            await tx.insert(employees).values({
+              userId: newUserId,
+              employeeNumber,
+              department: input.department || "الإدارة",
+              position: input.position || "موظف",
+              hireDate: new Date(),
+            });
+          }
+
+          // تعيين الأدوار بجدول userRoleAssignments لضمان ربط الصلاحيات بالكامل في النظام
+          const rolesToAssign = new Set<string>();
+          if (effectiveRole && effectiveRole.trim() !== "") {
+            rolesToAssign.add(effectiveRole);
+          }
+          if (input.roleIds && input.roleIds.length > 0) {
+            input.roleIds.forEach((r) => rolesToAssign.add(r));
+          }
+
+          for (const roleId of Array.from(rolesToAssign)) {
+            await tx.insert(userRoleAssignments).values({
+              userId: newUserId,
+              roleId,
+              assignedBy: ctx.user.id,
+            }).catch(() => {}); // تجاهل التكرار
+          }
+
+          return { success: true, userId: newUserId };
         });
+      } catch (error) {
+        if (databaseErrorHasCode(error, "ER_DUP_ENTRY")) {
+          throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+        }
+        throw error;
       }
-
-      // تعيين الأدوار بجدول userRoleAssignments لضمان ربط الصلاحيات بالكامل في النظام
-      const rolesToAssign = new Set<string>();
-      if (effectiveRole && effectiveRole.trim() !== "") {
-        rolesToAssign.add(effectiveRole);
-      }
-      if (input.roleIds && input.roleIds.length > 0) {
-        input.roleIds.forEach((r) => rolesToAssign.add(r));
-      }
-
-      for (const roleId of Array.from(rolesToAssign)) {
-        await db.insert(userRoleAssignments).values({
-          userId: newUserId,
-          roleId,
-          assignedBy: ctx.user.id,
-        }).catch(() => {}); // تجاهل التكرار
-      }
-
-      return { success: true, userId: newUserId };
-    }),
+    })),
 
   // Toggle user status
   toggleStatus: permissionProcedure([

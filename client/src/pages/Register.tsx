@@ -1,6 +1,5 @@
 import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { useState, useEffect, useMemo } from "react";
-import { useLocation } from "wouter";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,7 +47,7 @@ import {
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { readRegistrationProof } from "@/features/auth/services/registrationProof";
 
 // أنواع علاقة المستخدم بالمسجد
 type PrimaryRole = "imam" | "muezzin" | "donor" | "other" | "";
@@ -75,9 +74,6 @@ function formatErrorMessage(message: string): string {
 }
 
 export default function Register() {
-  const [, setLocation] = useLocation();
-  const utils = trpc.useUtils();
-  const { isAuthenticated, user, loading } = useAuth();
 
   // الخطوة الحالية
   const [selectedRole, setSelectedRole] = useState<PrimaryRole>("");
@@ -197,15 +193,6 @@ export default function Register() {
     }
   }, []);
 
-  // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
-  useEffect(() => {
-    if (!loading && isAuthenticated) {
-      const path = user?.role === "service_requester" ? "/requester" : "/dashboard";
-      setLocation(path, { replace: true });
-    }
-  }, [isAuthenticated, loading, user, setLocation]);
-
-  // طفرة تسجيل الإمام أو المؤذن (إنشاء حساب مستخدم رسمي)
   const registerImamMuezzinMutation = trpc.auth.register.useMutation({
     onSuccess: () => {
       toast.success("شكراً لكم، تم استلام بياناتكم بنجاح، وسيقوم فريق الجمعية بالتواصل معكم عند الحاجة لاستكمال المعلومات أو متابعة الطلب.");
@@ -305,26 +292,8 @@ export default function Register() {
 
       setIsSubmitting(true);
       try {
-        // التحقق من توفر البريد والجوال أولاً
-        const availability = await utils.client.auth.checkCredentialsAvailable.query({
-          email: formData.email.trim(),
-          phone: formData.phone.trim(),
-        });
+        const proof = await readRegistrationProof(formData.proofFile);
 
-        if (!availability.available) {
-          if (availability.reason === "email") {
-            toast.error(availability.message || "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر");
-          } else if (availability.reason === "phone") {
-            toast.error(availability.message || "رقم الجوال مسجل مسبقاً");
-          }
-          setIsSubmitting(false);
-          return;
-        }
-
-        // رفع ملف الإثبات
-        const proofUrl = await uploadFile(formData.proofFile);
-
-        // إنشاء المستخدم
         await registerImamMuezzinMutation.mutateAsync({
           name: trimmedName,
           email: formData.email.trim(),
@@ -333,7 +302,7 @@ export default function Register() {
           nationalId: formData.nationalId || undefined,
           city: formData.city || undefined,
           requesterType: selectedRole,
-          proofDocument: proofUrl,
+          proof,
         });
       } catch (err: any) {
         toast.error(formatErrorMessage(err?.message || "") || "حدث خطأ أثناء إنشاء الحساب");
@@ -851,14 +820,6 @@ export default function Register() {
     );
   };
 
-  if (loading || isAuthenticated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-10 h-10 animate-spin" style={{ color: primaryColor }} />
-      </div>
-    );
-  }
-
   // ==================== شاشة النجاح الختامية ====================
   if (isSuccess) {
     return (
@@ -1292,7 +1253,7 @@ export default function Register() {
                     <input
                       id="proofFile"
                       type="file"
-                      accept=".pdf,.jpg,.jpeg,.png,.heic,.doc,.docx,image/*"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
                       onChange={(e) => handleFileUpload("proofFile", e.target.files?.[0] || null)}
                       className="hidden"
                     />
@@ -1310,10 +1271,10 @@ export default function Register() {
                           </div>
                           <div>
                             <p className="text-xs sm:text-sm font-bold text-slate-800">
-                              اضغط لرفع وثيقة التكليف أو اسحبها هنا
+                              اضغط لرفع وثيقة التكليف
                             </p>
                             <p className="text-[11px] text-slate-400 mt-0.5">
-                              PDF، صورة واضحة، أو مستند (الحد الأقصى 15MB)
+                              PDF أو صورة JPG أو PNG أو WebP (حتى 15 ميجابايت)
                             </p>
                           </div>
                         </div>

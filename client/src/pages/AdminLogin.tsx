@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -7,19 +6,17 @@ import { Label } from "@/components/ui/label";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Eye, EyeOff, Mail, Lock, Loader2, AlertCircle } from "lucide-react";
-import { useAuth } from "@/_core/hooks/useAuth";
-import { clearSidebarExpandedGroup } from "@/lib/sidebarState";
+import { usePortalLogin } from "@/features/auth/hooks/usePortalLogin";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { HeroMosqueBackdrop } from "@/components/HeroMosqueBackdrop";
 
 export default function AdminLogin() {
-  const [, setLocation] = useLocation();
-  const { isAuthenticated, user, loading: authLoading } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [isSuspended, setIsSuspended] = useState(false);
-  const utils = trpc.useUtils();
+  const [isSuspended, setIsSuspended] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("error") === "suspended"
+  );
 
   // حالات استعادة كلمة المرور
   const [mode, setMode] = useState<"login" | "forgot">("login");
@@ -84,44 +81,8 @@ export default function AdminLogin() {
 
 
   // إعادة توجيه المستخدم إذا كان مسجلاً للدخول بالفعل
-  useEffect(() => {
-    if (!authLoading && isAuthenticated) {
-      clearSidebarExpandedGroup();
-      const path = user?.role === "service_requester" ? "/requester" : user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
-      setLocation(path, { replace: true });
-    }
-  }, [isAuthenticated, authLoading, user, setLocation]);
-
-  // جلب إعدادات الجمعية لعرض الشعار والألوان
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
-
-  const loginMutation = trpc.auth.login.useMutation({
-    onSuccess: (data) => {
-      clearSidebarExpandedGroup();
-      utils.auth.me.invalidate();
-      toast.success("تم تسجيل الدخول بنجاح");
-      if (data?.user?.role === "quick_response") {
-        localStorage.setItem("quick-response-lang", "en");
-      }
-      const targetPath = data?.user?.role === "service_requester" ? "/requester" : data?.user?.role === "dashboard_viewer" ? "/information-dashboard" : "/dashboard";
-      setLocation(targetPath, { replace: true });
-    },
-    onError: (error) => {
-      if (error.message?.includes("ROLE_SUSPENDED") || error.message?.includes("موقوف") || error.message?.includes("مراجعة الإدارة")) {
-        setIsSuspended(true);
-      } else {
-        toast.error(error.message || "فشل تسجيل الدخول");
-      }
-    },
-  });
-
-  if (authLoading || isAuthenticated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-10 h-10 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const loginMutation = usePortalLogin(() => setIsSuspended(true));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +95,7 @@ export default function AdminLogin() {
     }
 
     loginMutation.mutate({
+      portal: "staff",
       email: trimmedEmail,
       password,
     });

@@ -6,6 +6,7 @@ import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
+import { accountCanSignIn, passwordVersion, readLocalSession } from "../modules/auth/auth.session";
 import { ENV } from "./env";
 import type {
   ExchangeTokenRequest,
@@ -261,26 +262,15 @@ class SDKServer {
     const sessionCookie = cookies.get(COOKIE_NAME);
     const signedInAt = new Date();
 
-    // محاولة التحقق من JWT المحلي أولاً
-    try {
-      const secret = new TextEncoder().encode(process.env.JWT_SECRET || "fallback-secret");
-      const { payload } = await jwtVerify(sessionCookie || "", secret, {
-        algorithms: ["HS256"],
-      });
-      
-      const userId = (payload as any).userId;
-      if (userId) {
-        // JWT محلي صحيح
-        const user = await db.getUserById(userId);
-        if (user) {
-          // تحديث آخر تسجيل دخول
-          await db.updateUser(userId, { lastSignedIn: signedInAt });
-          return user;
-        }
+    if (!sessionCookie) throw ForbiddenError("Invalid session cookie");
+    const localSession = await readLocalSession(sessionCookie);
+    if (localSession) {
+      const user = await db.getUserById(localSession.userId);
+      if (!user || !accountCanSignIn(user) || !user.passwordHash ||
+        (localSession.passwordVersion !== undefined && localSession.passwordVersion !== passwordVersion(user.passwordHash))) {
+        throw ForbiddenError("Invalid session cookie");
       }
-    } catch (error) {
-      // لم يكن JWT محلي صحيح، جرب Manus OAuth
-      console.log("[Auth] Local JWT verification failed, trying Manus OAuth");
+      return user;
     }
 
     // محاولة التحقق من جلسة Manus OAuth
@@ -311,7 +301,7 @@ class SDKServer {
       }
     }
 
-    if (!user) {
+    if (!user || !accountCanSignIn(user)) {
       throw ForbiddenError("User not found");
     }
 

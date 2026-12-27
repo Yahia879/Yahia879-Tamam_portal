@@ -52,6 +52,8 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   const isUnauthorized = error.message === UNAUTHED_ERR_MSG || error.data?.code === 'UNAUTHORIZED';
 
   if (!isUnauthorized && !isSuspended) return;
+  const currentPath = window.location.pathname;
+  if (["/login", "/admin/login", "/register"].includes(currentPath)) return;
 
   // ---- Activate circuit breaker IMMEDIATELY to stop all further processing ----
   setAuthRedirecting(true);
@@ -62,13 +64,6 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   // إلغاء جميع الاستعلامات الجارية ثم مسح الكاش
   queryClient.cancelQueries();
   queryClient.clear();
-
-  // إذا كنا بالفعل في صفحات تسجيل الدخول، لا نعيد التوجيه (نترك المكون يعرض الخطأ)
-  const currentPath = window.location.pathname;
-  if (currentPath === '/login' || currentPath === '/admin/login') {
-    setAuthRedirecting(false); 
-    return;
-  }
 
   if (isSuspended) {
     // تحديد صفحة تسجيل الدخول المناسبة (موظفين أم مستفيدين)

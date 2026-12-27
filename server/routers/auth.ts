@@ -2,65 +2,27 @@ import { z } from "zod";
 import { router, publicProcedure, protectedProcedure } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
-import { users, employees, auditLogs, InsertUser, userRoleAssignments, roles, rolePermissions, passwordResetTokens, signatories } from "../../drizzle/schema";
+import { users, employees, auditLogs, userRoleAssignments, roles, rolePermissions, signatories } from "../../drizzle/schema";
 import { calculateUserPermissions, checkPermission } from "../permissions";
-import { eq, and, isNull, inArray, sql, or, ne, gt, asc } from "drizzle-orm";
-import { createHash, randomBytes } from "crypto";
-import { SignJWT, jwtVerify } from "jose";
+import { eq, and, isNull, inArray, sql, or, ne, asc } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
 import { COOKIE_NAME } from "../../shared/const";
 import { getSessionCookieOptions } from "../_core/cookies";
+import { createPasswordHash, verifyPassword } from "../modules/auth/auth.password";
+import { accountEmail, loginSchema, newPassword, registerRequesterSchema, resetCode } from "../modules/auth/auth.validation";
+import { login, registerRequester, withAuthErrors } from "../modules/auth/auth.service";
+import { requestPasswordReset, resetPasswordWithCode, verifyResetCode } from "../modules/auth/auth.password-reset";
+import { getLocalSessionKey, setLocalSessionCookie, signLocalSession } from "../modules/auth/auth.session";
 
-// دالة تشفير كلمة المرور
-import { pbkdf2Sync } from "crypto";
-
-function hashPassword(password: string, salt: string): string {
-  return pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
-}
-
-// دالة إنشاء salt عشوائي
-function generateSalt(): string {
-  return randomBytes(16).toString("hex");
-}
-
-// دالة إنشاء رقم طلب فريد
 function generateRequestNumber(): string {
   const timestamp = Date.now().toString(36);
   const random = randomBytes(4).toString("hex");
   return `REQ-${timestamp}-${random}`.toUpperCase();
 }
 
-function isDuplicateEntryError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  if ("code" in error && (error as { code?: unknown }).code === "ER_DUP_ENTRY") return true;
-  if ("errno" in error && (error as { errno?: unknown }).errno === 1062) return true;
-  return "cause" in error && isDuplicateEntryError((error as { cause?: unknown }).cause);
-}
-
-// مخطط التحقق من بيانات التسجيل
-const registerSchema = z.object({
-  email: z.string().email("البريد الإلكتروني غير صالح"),
-  password: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
-  name: z.string().min(2, "الاسم يجب أن يكون حرفين على الأقل").max(60, "الاسم يجب ألا يتجاوز 60 حرف"),
-  phone: z.string().regex(/^05[0-9]{8}$/, "رقم الجوال يجب أن يكون بصيغة 05XXXXXXXX"),
-  nationalId: z.string().optional(),
-  city: z.string().optional(),
-  requesterType: z.string().optional(),
-  proofDocument: z.string().optional(),
-});
-
-// مخطط التحقق من بيانات تسجيل الدخول
-const loginSchema = z.object({
-  email: z.string().email("البريد الإلكتروني غير صالح").optional(),
-  phone: z.string().regex(/^05[0-9]{8}$/, "رقم الجوال يجب أن يكون بصيغة 05XXXXXXXX").optional(),
-  password: z.string().min(1, "كلمة المرور مطلوبة"),
-}).refine((data) => data.email || data.phone, {
-  message: "يجب إدخال البريد الإلكتروني أو رقم الجوال",
-});
-
-// مخطط إنشاء موظف جديد
 const createEmployeeSchema = z.object({
   email: z.string().email("البريد الإلكتروني غير صالح"),
-  password: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
+  password: newPassword,
   name: z.string().min(2, "الاسم يجب أن يكون حرفين على الأقل").max(60, "الاسم يجب ألا يتجاوز 60 حرف"),
   phone: z.string().optional(),
   nationalId: z.string().optional(),
@@ -80,321 +42,12 @@ const createEmployeeSchema = z.object({
 });
 
 export const authRouter = router({
-  // التحقق من توفر البريد الإلكتروني ورقم الجوال
-  checkCredentialsAvailable: publicProcedure
-    .input(z.object({
-      email: z.string().email("البريد الإلكتروني غير صالح"),
-      phone: z.string().regex(/^05[0-9]{8}$/, "رقم الجوال غير صالح")
-    }))
-    .query(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+  register: publicProcedure.input(registerRequesterSchema)
+    .mutation(({ input, ctx }) => withAuthErrors(() => registerRequester(input, ctx.req.ip))),
 
-      // فحص عدم تكرار البريد الإلكتروني (قيد UNIQUE على مستوى الجدول بالكامل)
-      const existingUserByEmail = await db
-        .select({
-          id: users.id,
-          role: users.role,
-          deletedAt: users.deletedAt,
-        })
-        .from(users)
-        .where(eq(users.email, input.email))
-        .limit(1);
-      if (existingUserByEmail.length > 0) {
-        const isActiveRequester =
-          existingUserByEmail[0].role === "service_requester" &&
-          existingUserByEmail[0].deletedAt === null;
-        return {
-          available: false as const,
-          reason: "email" as const,
-          message: isActiveRequester
-            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
-            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
-        };
-      }
+  login: publicProcedure.input(loginSchema)
+    .mutation(({ input, ctx }) => withAuthErrors(() => login(input, ctx))),
 
-      const existingUserByPhone = await db
-        .select()
-        .from(users)
-        .where(and(
-          eq(users.phone, input.phone),
-          eq(users.role, "service_requester"),
-          isNull(users.deletedAt)
-        ))
-        .limit(1);
-      if (existingUserByPhone.length > 0) {
-        return {
-          available: false as const,
-          reason: "phone" as const,
-          message: "رقم الجوال مسجل مسبقاً كمستفيد",
-        };
-      }
-
-      return { available: true as const };
-    }),
-
-  // تسجيل طالب خدمة جديد
-  register: publicProcedure
-    .input(registerSchema)
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
-
-      // التحقق من عدم وجود حساب بنفس البريد الإلكتروني (قيد UNIQUE على مستوى الجدول)
-      const existingUserByEmail = await db
-        .select({
-          id: users.id,
-          role: users.role,
-          deletedAt: users.deletedAt,
-        })
-        .from(users)
-        .where(eq(users.email, input.email))
-        .limit(1);
-      if (existingUserByEmail.length > 0) {
-        const isActiveRequester =
-          existingUserByEmail[0].role === "service_requester" &&
-          existingUserByEmail[0].deletedAt === null;
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: isActiveRequester
-            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
-            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
-        });
-      }
-      
-      const existingUserByPhone = await db
-        .select()
-        .from(users)
-        .where(and(
-          eq(users.phone, input.phone),
-          eq(users.role, "service_requester"),
-          isNull(users.deletedAt)
-        ))
-        .limit(1);
-      if (existingUserByPhone.length > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "رقم الجوال مسجل مسبقاً كمستفيد" });
-      }
-
-      // التحقق من عدم تكرار رقم الهوية الوطنية بين المستفيدين
-      if (input.nationalId && input.nationalId.trim() !== "") {
-        const existingUserByNationalId = await db
-          .select()
-          .from(users)
-          .where(and(
-            eq(users.nationalId, input.nationalId.trim()),
-            eq(users.role, "service_requester"),
-            isNull(users.deletedAt)
-          ))
-          .limit(1);
-        if (existingUserByNationalId.length > 0) {
-          throw new TRPCError({ code: "CONFLICT", message: "رقم الهوية هذا مسجل مسبقاً كمستفيد" });
-        }
-      }
-
-      // إنشاء salt وتشفير كلمة المرور
-      const salt = generateSalt();
-      const passwordHash = hashPassword(input.password, salt);
-
-      // إنشاء المستخدم الجديد
-      const newUser: InsertUser = {
-        email: input.email,
-        passwordHash: `${salt}:${passwordHash}`,
-        name: input.name,
-        phone: input.phone,
-        nationalId: input.nationalId || null,
-        city: input.city || null,
-        requesterType: input.requesterType || null,
-        proofDocument: input.proofDocument || null,
-        role: "service_requester",
-        status: "pending", // يحتاج اعتماد
-        loginMethod: "local",
-      };
-
-      try {
-        await db.insert(users).values(newUser);
-      } catch (err) {
-        if (isDuplicateEntryError(err)) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
-          });
-        }
-        console.error("[auth.register] Failed to insert user:", err);
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "تعذر إنشاء الحساب حالياً، يرجى المحاولة مرة أخرى لاحقاً",
-        });
-      }
-
-      // تسجيل في سجل التدقيق
-      await db.insert(auditLogs).values({
-        action: "user_registered",
-        entityType: "user",
-        newValues: { email: input.email, name: input.name, role: "service_requester" },
-      });
-
-      return { success: true, message: "تم التسجيل بنجاح. يرجى انتظار اعتماد حسابك." };
-    }),
-
-  // تسجيل الدخول
-  login: publicProcedure
-    .input(loginSchema)
-    .mutation(async ({ input, ctx }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
-
-      // البحث عن المستخدم (بالبريد أو الجوال) مع استبعاد المحذوفين
-      let user: any = null;
-
-      if (input.email) {
-        const userResult = await db
-          .select()
-          .from(users)
-          .where(and(eq(users.email, input.email), isNull(users.deletedAt)))
-          .limit(1);
-        if (userResult.length === 0) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "البريد الإلكتروني أو كلمة المرور غير صحيحة" });
-        }
-        user = userResult[0];
-      } else if (input.phone) {
-        const candidates = await db
-          .select()
-          .from(users)
-          .where(and(eq(users.phone, input.phone), isNull(users.deletedAt)));
-
-        if (candidates.length === 0) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "رقم الجوال أو كلمة المرور غير صحيحة" });
-        } else if (candidates.length === 1) {
-          user = candidates[0];
-        } else {
-          // في حال وجود أكثر من حساب بنفس رقم الجوال (مثل موظف ومستفيد)، نبحث عن الحساب المطابق لكلمة المرور مع إعطاء الأولوية للمستفيد
-          const requesterCandidates = candidates.filter(c => c.role === "service_requester");
-          const otherCandidates = candidates.filter(c => c.role !== "service_requester");
-          const prioritized = [...requesterCandidates, ...otherCandidates];
-
-          for (const cand of prioritized) {
-            if (cand.passwordHash) {
-              const [salt, storedHash] = cand.passwordHash.split(":");
-              const inputHash = hashPassword(input.password, salt);
-              if (inputHash === storedHash) {
-                user = cand;
-                break;
-              }
-            }
-          }
-          if (!user) {
-            // في حال عدم التطابق، نعتمد الحساب الأول ليفشل فحص كلمة المرور المعتاد
-            user = requesterCandidates[0] || candidates[0];
-          }
-        }
-      }
-
-      if (!user) {
-        const identifier = input.email ? "البريد الإلكتروني" : "رقم الجوال";
-        throw new TRPCError({ code: "UNAUTHORIZED", message: `${identifier} أو كلمة المرور غير صحيحة` });
-      }
-
-      // التحقق من حالة الحساب
-      const isRequesterAllowed = user.role === "service_requester" && 
-                                 (user.status === "pending" || user.status === "suspended");
-
-      if (!isRequesterAllowed) {
-        if (user.status === "pending") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة. يرجى انتظار الاعتماد." });
-        }
-        if (user.status === "suspended") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ROLE_SUSPENDED: عذراً، لا يمكن تسجيل الدخول. هذا الدور موقوف حالياً، يرجى مراجعة الإدارة" });
-        }
-        if (user.status === "blocked") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك محظور." });
-        }
-      }
-
-      // التحقق من كلمة المرور
-      if (!user.passwordHash) {
-        const identifier = input.email ? "البريد الإلكتروني" : "رقم الجوال";
-        throw new TRPCError({ code: "UNAUTHORIZED", message: `${identifier} أو كلمة المرور غير صحيحة` });
-      }
-
-      const [salt, storedHash] = user.passwordHash.split(":");
-      const inputHash = hashPassword(input.password, salt);
-
-      if (inputHash !== storedHash) {
-        const identifier = input.email ? "البريد الإلكتروني" : "رقم الجوال";
-        throw new TRPCError({ code: "UNAUTHORIZED", message: `${identifier} أو كلمة المرور غير صحيحة` });
-      }
-
-      // التحقق من حالة الدور (Kill Switch)
-      const userRoles = await db
-        .select({ 
-          id: roles.id, 
-          isActive: roles.isActive 
-        })
-        .from(roles)
-        .leftJoin(userRoleAssignments, eq(roles.id, userRoleAssignments.roleId))
-        .where(
-          or(
-            eq(roles.id, user.role || ""),
-            and(
-              eq(userRoleAssignments.userId, user.id),
-              sql`(${userRoleAssignments.expiresAt} IS NULL OR ${userRoleAssignments.expiresAt} > NOW())`
-            )
-          )
-        );
-
-      // إذا كان للمستخدم أي أدوار مسجلة في جدول الأدوار، يجب أن يكون أحدها على الأقل نشطاً
-      if (userRoles.length > 0) {
-        const hasActiveRole = userRoles.some(r => r.isActive);
-        if (!hasActiveRole) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ROLE_SUSPENDED: عذراً، لا يمكن تسجيل الدخول. هذا الدور موقوف حالياً، يرجى مراجعة الإدارة" });
-        }
-      }
-
-      // تحديث آخر تسجيل دخول
-      await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
-
-      // إنشاء JWT token
-      const secret = new TextEncoder().encode(process.env.JWT_SECRET || "fallback-secret");
-      const token = await new SignJWT({ 
-        userId: user.id, 
-        email: user.email, 
-        role: user.role,
-        openId: user.openId || `local-${user.id}`,
-      })
-        .setProtectedHeader({ alg: "HS256" })
-        .setIssuedAt()
-        .setExpirationTime("7d")
-        .sign(secret);
-
-      // تعيين الكوكي
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.cookie(COOKIE_NAME, token, {
-        ...cookieOptions,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 أيام
-      });
-
-      // تسجيل في سجل التدقيق
-      await db.insert(auditLogs).values({
-        userId: user.id,
-        action: "user_login",
-        entityType: "user",
-        entityId: user.id,
-        ipAddress: ctx.req.ip || ctx.req.headers["x-forwarded-for"]?.toString() || null,
-      });
-
-      return {
-        success: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          status: user.status,
-        },
-      };
-    }),
-
-  // تسجيل الخروج
   logout: protectedProcedure.mutation(async ({ ctx }) => {
     const cookieOptions = getSessionCookieOptions(ctx.req);
     ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
@@ -419,7 +72,8 @@ export const authRouter = router({
     if (!ctx.user) return null;
 
     const db = await getDb();
-    if (!db) return { ...ctx.user, permissions: [] };
+    const { passwordHash: _passwordHash, ...sessionUser } = ctx.user;
+    if (!db) return { ...sessionUser, permissions: [] };
 
     // التحقق من حالة الدور (Kill Switch - إبطال الجلسات النشطة للأدوار الموقوفة)
     const userRoles = await db
@@ -522,7 +176,7 @@ export const authRouter = router({
     const finalSignatureDepartment = (ctx.user as any).signatureDepartment || linkedSignatoryTitle || "";
 
     return {
-      ...ctx.user,
+      ...sessionUser,
       signatureUrl: finalSignatureUrl,
       signatureName: finalSignatureName,
       signatureDepartment: finalSignatureDepartment,
@@ -556,13 +210,12 @@ export const authRouter = router({
       }
 
       // إنشاء salt وتشفير كلمة المرور
-      const salt = generateSalt();
-      const passwordHash = hashPassword(input.password, salt);
+      const passwordHash = await createPasswordHash(input.password);
 
       // إنشاء المستخدم الجديد
       const result = await db.insert(users).values({
         email: input.email,
-        passwordHash: `${salt}:${passwordHash}`,
+        passwordHash,
         name: input.name,
         phone: input.phone || null,
         nationalId: input.nationalId || null,
@@ -614,6 +267,9 @@ export const authRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
       }
 
+      if (!isDefaultAllowedRole && userResult[0].role !== "service_requester") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لاعتماد حساب موظف" });
+      }
       await db.update(users).set({ status: "active" }).where(eq(users.id, input.userId));
 
       // تسجيل في سجل التدقيق
@@ -937,8 +593,8 @@ export const authRouter = router({
   // تغيير كلمة المرور
   changePassword: protectedProcedure
     .input(z.object({
-      currentPassword: z.string(),
-      newPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
+      currentPassword: z.string().min(1).max(1024),
+      newPassword,
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -953,24 +609,24 @@ export const authRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "هذا الحساب لا يحتوي على كلمة مرور مسجلة (قد يكون مسجلاً عبر نظام خارجي)" });
       }
 
-      const [salt, storedHash] = userResult[0].passwordHash.split(":");
-      const inputHash = hashPassword(input.currentPassword, salt);
-
-      if (inputHash !== storedHash) {
+      if (!await verifyPassword(input.currentPassword, userResult[0].passwordHash)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "كلمة المرور الحالية غير صحيحة" });
       }
 
-      const newSalt = generateSalt();
-      const newPasswordHash = hashPassword(input.newPassword, newSalt);
-
-      await db.update(users).set({ passwordHash: `${newSalt}:${newPasswordHash}` }).where(eq(users.id, ctx.user.id));
-
-      await db.insert(auditLogs).values({
-        userId: ctx.user.id,
-        action: "password_changed",
-        entityType: "user",
-        entityId: ctx.user.id,
-      });
+      const user = userResult[0];
+      const passwordHash = await createPasswordHash(input.newPassword);
+      const key = getLocalSessionKey();
+      const token = key ? await signLocalSession({ ...user, passwordHash }, key) : null;
+      await withAuthErrors(() => db.transaction(async tx => {
+        const [updated] = await tx.update(users).set({ passwordHash }).where(and(
+          eq(users.id, user.id), eq(users.passwordHash, user.passwordHash!),
+        ));
+        if (updated.affectedRows !== 1) throw new TRPCError({ code: "CONFLICT", message: "تعذر تحديث كلمة المرور. يرجى إعادة المحاولة." });
+        await tx.insert(auditLogs).values({
+          userId: user.id, action: "password_changed", entityType: "user", entityId: user.id,
+        });
+      }));
+      if (token) setLocalSessionCookie(ctx, token);
 
       return { success: true, message: "تم تغيير كلمة المرور بنجاح" };
     }),
@@ -979,7 +635,7 @@ export const authRouter = router({
   resetUserPassword: protectedProcedure
     .input(z.object({
       userId: z.number(),
-      newPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
+      newPassword,
     }))
     .mutation(async ({ input, ctx }) => {
       // التحقق من الصلاحية - فقط المدراء يمكنهم إعادة تعيين كلمات المرور
@@ -999,11 +655,10 @@ export const authRouter = router({
       const targetUser = userResult[0];
 
       // إنشاء salt جديد وتشفير كلمة المرور
-      const newSalt = generateSalt();
-      const newPasswordHash = hashPassword(input.newPassword, newSalt);
+      const passwordHash = await createPasswordHash(input.newPassword);
 
       await db.update(users).set({ 
-        passwordHash: `${newSalt}:${newPasswordHash}`,
+        passwordHash,
         loginMethod: "local"
       }).where(eq(users.id, input.userId));
 
@@ -1022,18 +677,17 @@ export const authRouter = router({
   // تعيين كلمة مرور للمستخدم (للمستخدمين الذين سجلوا عبر OAuth)
   setPassword: protectedProcedure
     .input(z.object({
-      newPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
+      newPassword,
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
       // إنشاء salt جديد وتشفير كلمة المرور
-      const newSalt = generateSalt();
-      const newPasswordHash = hashPassword(input.newPassword, newSalt);
+      const passwordHash = await createPasswordHash(input.newPassword);
 
       await db.update(users).set({ 
-        passwordHash: `${newSalt}:${newPasswordHash}`,
+        passwordHash,
         loginMethod: "local"
       }).where(eq(users.id, ctx.user.id));
 
@@ -1151,169 +805,12 @@ export const authRouter = router({
     }),
 
   // طلب إعادة تعيين كلمة المرور (إرسال كود 4 أرقام)
-  requestPasswordReset: publicProcedure
-    .input(z.object({
-      email: z.string().email("البريد الإلكتروني غير صالح"),
-    }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+  requestPasswordReset: publicProcedure.input(z.object({ email: accountEmail }))
+    .mutation(({ input, ctx }) => withAuthErrors(() => requestPasswordReset(input.email, ctx.req.ip))),
 
-      // البحث عن المستخدم
-      const userResult = await db.select().from(users)
-        .where(
-          and(
-            eq(users.email, input.email),
-            isNull(users.deletedAt)
-          )
-        )
-        .limit(1);
+  verifyResetCode: publicProcedure.input(z.object({ email: accountEmail, code: resetCode }))
+    .mutation(({ input, ctx }) => withAuthErrors(() => verifyResetCode(input.email, input.code, ctx.req.ip))),
 
-      if (userResult.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "البريد الإلكتروني غير مسجل" });
-      }
-
-      const userObj = userResult[0];
-
-      // توليد كود مكون من 4 أرقام
-      const code = Math.floor(1000 + Math.random() * 9000).toString();
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // صلاحية 15 دقيقة
-
-      // إدراج الكود في جدول رموز إعادة التعيين
-      await db.insert(passwordResetTokens).values({
-        userId: userObj.id,
-        token: code,
-        expiresAt,
-        used: false,
-      });
-
-      // تسجيل الكود في الكونسول للمطورين والتحقق المحلي
-      console.log(`[FORGOT PASSWORD OTP] User: ${userObj.email}, Code: ${code}`);
-
-      // إرسال الكود عبر البريد الإلكتروني
-      const { sendEmailNotification } = await import("./notifications");
-      const emailSent = await sendEmailNotification(
-        userObj.email,
-        "رمز التحقق لإعادة تعيين كلمة المرور - بوابة تمام",
-        `رمز التحقق الخاص بك لإعادة تعيين كلمة المرور هو: ${code}. هذا الرمز صالح لمدة 15 دقيقة.`
-      );
-
-      if (!emailSent) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "فشل إرسال رمز التحقق إلى البريد الإلكتروني" });
-      }
-
-      return { success: true, message: "تم إرسال رمز التحقق إلى بريدك الإلكتروني بنجاح" };
-    }),
-
-  // التحقق من رمز إعادة التعيين
-  verifyResetCode: publicProcedure
-    .input(z.object({
-      email: z.string().email("البريد الإلكتروني غير صالح"),
-      code: z.string().length(4, "يجب أن يتكون الرمز من 4 أرقام"),
-    }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
-
-      const userResult = await db.select().from(users)
-        .where(
-          and(
-            eq(users.email, input.email),
-            isNull(users.deletedAt)
-          )
-        )
-        .limit(1);
-
-      if (userResult.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
-      }
-
-      const userObj = userResult[0];
-
-      // البحث عن كود فعال وغير منتهي وغير مستخدم
-      const tokenResult = await db.select().from(passwordResetTokens)
-        .where(
-          and(
-            eq(passwordResetTokens.userId, userObj.id),
-            eq(passwordResetTokens.token, input.code),
-            eq(passwordResetTokens.used, false),
-            gt(passwordResetTokens.expiresAt, new Date())
-          )
-        )
-        .limit(1);
-
-      if (tokenResult.length === 0) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "رمز التحقق غير صحيح أو منتهي الصلاحية" });
-      }
-
-      return { success: true };
-    }),
-
-  // إعادة تعيين كلمة المرور باستخدام الكود
-  resetPasswordWithCode: publicProcedure
-    .input(z.object({
-      email: z.string().email("البريد الإلكتروني غير صالح"),
-      code: z.string().length(4, "يجب أن يتكون الرمز من 4 أرقام"),
-      newPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
-    }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
-
-      const userResult = await db.select().from(users)
-        .where(
-          and(
-            eq(users.email, input.email),
-            isNull(users.deletedAt)
-          )
-        )
-        .limit(1);
-
-      if (userResult.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
-      }
-
-      const userObj = userResult[0];
-
-      // التحقق من صلاحية الكود للمرة الأخيرة
-      const tokenResult = await db.select().from(passwordResetTokens)
-        .where(
-          and(
-            eq(passwordResetTokens.userId, userObj.id),
-            eq(passwordResetTokens.token, input.code),
-            eq(passwordResetTokens.used, false),
-            gt(passwordResetTokens.expiresAt, new Date())
-          )
-        )
-        .limit(1);
-
-      if (tokenResult.length === 0) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "رمز التحقق غير صحيح أو منتهي الصلاحية" });
-      }
-
-      const activeToken = tokenResult[0];
-
-      // تشفير كلمة المرور الجديدة
-      const salt = generateSalt();
-      const newHash = hashPassword(input.newPassword, salt);
-      const passwordHash = `${salt}:${newHash}`;
-
-      // تحديث كلمة المرور في قاعدة البيانات
-      await db.update(users).set({ passwordHash }).where(eq(users.id, userObj.id));
-
-      // وسم الرمز كمستخدم
-      await db.update(passwordResetTokens)
-        .set({ used: true })
-        .where(eq(passwordResetTokens.id, activeToken.id));
-
-      // تسجيل في سجل التدقيق
-      await db.insert(auditLogs).values({
-        userId: userObj.id,
-        action: "password_reset_via_code",
-        entityType: "user",
-        entityId: userObj.id,
-      });
-
-      return { success: true, message: "تمت إعادة تعيين كلمة المرور بنجاح" };
-    }),
+  resetPasswordWithCode: publicProcedure.input(z.object({ email: accountEmail, code: resetCode, newPassword }))
+    .mutation(({ input, ctx }) => withAuthErrors(() => resetPasswordWithCode(input.email, input.code, input.newPassword, ctx.req.ip))),
 });
