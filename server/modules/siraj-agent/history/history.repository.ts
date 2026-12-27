@@ -38,17 +38,39 @@ async function find(db: Pool, userId: number, id: string) {
 
 export async function syncRexHistory(userId: number, known: { id: string; revision: number }[]) {
   const db = await historyDatabase();
-  const [index] = await db.execute<HistoryRow[]>(`SELECT ${fields} FROM rex_conversations WHERE userId=? AND deleted=0 AND revision>0 ORDER BY updatedAt DESC,id DESC LIMIT 30`, [userId]);
+  const [rows] = await db.execute<HistoryRow[]>(`SELECT ${fields} FROM rex_conversations WHERE userId=? AND deleted=0 AND revision>0 ORDER BY updatedAt DESC,id DESC LIMIT 31`, [userId]);
+  const hasMore = rows.length > 30;
+  const index = rows.slice(0, 30);
   const revisions = new Map(known.map(item => [item.id, item.revision]));
   const unseen = index.filter(item => Number(item.revision) !== revisions.get(item.id)).map(item => item.id);
   const changed: RexConversation[] = [];
   // Read in small batches because a transcript can include long service guides.
   for (let i = 0; i < unseen.length; i += 5) {
     const ids = unseen.slice(i, i + 5);
-    const [rows] = await db.execute<HistoryRow[]>(`SELECT ${fields}, entries FROM rex_conversations WHERE userId=? AND deleted=0 AND id IN (${ids.map(() => "?").join(",")})`, [userId, ...ids]);
-    changed.push(...rows.map(view));
+    const [batch] = await db.execute<HistoryRow[]>(`SELECT ${fields}, entries FROM rex_conversations WHERE userId=? AND deleted=0 AND id IN (${ids.map(() => "?").join(",")})`, [userId, ...ids]);
+    changed.push(...batch.map(view));
   }
-  return { ids: index.map(item => item.id), changed };
+  return { ids: index.map(item => item.id), changed, hasMore };
+}
+
+export async function listRexHistoryPage(userId: number, input: { beforeUpdatedAt: number; beforeId: string; limit: number }) {
+  const db = await historyDatabase();
+  const safeLimit = Math.min(50, Math.max(1, Math.trunc(input.limit)));
+  const [rows] = await db.execute<HistoryRow[]>(
+    `SELECT ${fields} FROM rex_conversations WHERE userId=? AND deleted=0 AND revision>0 AND (updatedAt < ? OR (updatedAt = ? AND id < ?)) ORDER BY updatedAt DESC,id DESC LIMIT ${safeLimit + 1}`,
+    [userId, input.beforeUpdatedAt, input.beforeUpdatedAt, input.beforeId]);
+  const hasMore = rows.length > safeLimit;
+  const pageIds = rows.slice(0, safeLimit).map(item => item.id);
+  const items: RexConversation[] = [];
+  for (let i = 0; i < pageIds.length; i += 5) {
+    const ids = pageIds.slice(i, i + 5);
+    const [batch] = await db.execute<HistoryRow[]>(
+      `SELECT ${fields}, entries FROM rex_conversations WHERE userId=? AND deleted=0 AND id IN (${ids.map(() => "?").join(",")})`,
+      [userId, ...ids]);
+    items.push(...batch.map(view));
+  }
+  items.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  return { items, hasMore };
 }
 
 function checkpoint(session: RexSession) {
