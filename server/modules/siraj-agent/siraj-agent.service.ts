@@ -66,9 +66,13 @@ function clearDraft(session: Session) {
   session.editing = undefined;
 }
 
-function publish(session: Session, reply: RexReply): RexTurn {
-  const canGoBack = reply.canGoBack ?? Boolean(session.draft && !session.editing
+function canGoBackDraft(session: Session) {
+  return Boolean(session.draft && !session.editing
     && Array.from(session.fields.keys()).some(key => Object.hasOwn(session.draft!.values, key) && key !== "terms" && key !== "pledge"));
+}
+
+function publish(session: Session, reply: RexReply): RexTurn {
+  const canGoBack = reply.canGoBack ?? canGoBackDraft(session);
   const turn = { ...reply, topic: reply.topic ?? session.topic, canGoBack, drafting: Boolean(session.draft), sessionId: session.id, messageId: randomUUID() };
   session.last = turn;
   session.expires = Date.now() + lifetime;
@@ -146,10 +150,15 @@ function present(session: Session, step: RexStep): RexTurn {
     return publish(session, prompt(step.field, false, undefined, session.draft));
   }
   const token = randomUUID();
+  const canGoBack = canGoBackDraft(session);
+  const footer = canGoBack
+    ? "يُرجى مراجعة البيانات أعلاه قبل المتابعة. لتأكيد الإرسال اضغط «تأكيد الإرسال» أو قل «أكّد الإرسال»، وللتعديل اضغط «تعديل البيانات»."
+    : "يُرجى مراجعة البيانات أعلاه قبل المتابعة. لتأكيد التنفيذ اضغط «تأكيد التنفيذ» أو قل «أكّد التنفيذ».";
   session.review = { token, text: step.text };
   return publish(session, {
-    text: `${step.text}\n\nراجع البيانات. للتنفيذ اضغط «تأكيد» أو قل «أكّد التنفيذ».`,
+    text: `${step.text}\n\n${footer}`,
     confirmation: token,
+    canGoBack,
   });
 }
 
