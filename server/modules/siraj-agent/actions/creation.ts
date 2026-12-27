@@ -47,7 +47,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
     if (values.mosque === undefined && values.mosqueId) values.mosque = values.mosqueId;
     const step = await mawasimRequest(api, draft);
     return step.kind === "review" && conditions
-      ? { ...step, text: `${step.text}\nالشروط التي وافقت عليها:\n${conditions}` }
+      ? { ...step, text: `${step.text}\n\nالشروط التي وافقت عليها:\n${conditions}` }
       : step;
   }
   if (program.id === "sedana" && !sedanaAllowed(user.phone)) {
@@ -140,7 +140,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
     kind: "review",
     fields,
     text: [`تقديم طلب ${program.name}`, needsMosque && mosque ? `المسجد: ${mosque.name} – ${mosque.city}` : "هذا البرنامج لا يتطلب مسجدًا مسجّلًا.",
-      summary(reviewFields, reviewValues, true), conditions ? `الشروط التي وافقت عليها:\n${conditions}` : ""].filter(Boolean).join("\n"),
+      summary(reviewFields, reviewValues, true), conditions ? `\nالشروط التي وافقت عليها:\n${conditions}` : ""].filter(Boolean).join("\n"),
     execute: async () => {
       const result = await api.requests.create({
         programType: program.id, mosqueId: needsMosque ? mosque?.id : null, programData,
