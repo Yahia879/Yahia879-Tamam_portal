@@ -80,15 +80,26 @@ export function legacyHistory<T extends { sessionId: string; messageId: string }
 export function putHistory<T>(items: Conversation<T>[], item: Conversation<T>) {
   const current = items.find(row => row.id === item.id);
   if ((current?.revision ?? -1) > (item.revision ?? -1)) return items;
-  return [item, ...items.filter(row => row.id !== item.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+  return [item, ...items.filter(row => row.id !== item.id)]
+    .sort((a, b) => b.updatedAt - a.updatedAt || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0));
 }
 
 export function mergeHistory<T>(items: Conversation<T>[], before: Conversation<T>[], remote: {
-  ids: string[]; changed: Conversation<T>[];
+  ids: string[]; changed: Conversation<T>[]; hasMore?: boolean;
 }) {
   const previous = new Map(before.map(item => [item.id, item]));
   const ids = new Set(remote.ids);
-  let result = items.filter(item => ids.has(item.id) || previous.get(item.id)?.revision !== item.revision || !previous.has(item.id));
+  const byId = new Map<string, Conversation<T>>();
+  for (const item of items) if (ids.has(item.id)) byId.set(item.id, item);
+  for (const item of remote.changed) if (ids.has(item.id)) byId.set(item.id, item);
+  const syncFloor = remote.hasMore && byId.size > 0
+    ? Array.from(byId.values()).reduce((min, item) => Math.min(min, item.updatedAt), Infinity)
+    : -Infinity;
+  let result = items.filter(item =>
+    ids.has(item.id)
+    || (remote.hasMore && item.updatedAt < syncFloor)
+    || previous.get(item.id)?.revision !== item.revision
+    || !previous.has(item.id));
   for (const item of remote.changed) result = putHistory(result, item);
   return result;
 }
