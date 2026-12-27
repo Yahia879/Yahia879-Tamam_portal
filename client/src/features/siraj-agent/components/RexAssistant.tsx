@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -165,7 +165,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
                     data-speaker={assistant ? "assistant" : "user"} data-latest={isLatest}>
                     {assistant && <span className="siraj-mark siraj-message-mark"><SirajIcon name="chat" /></span>}
                     <div className="siraj-bubble">
-                      <p>{isLatest && reply?.promptText ? reply.promptText : entry.text}</p>
+                      <SirajMessageText text={isLatest && reply?.promptText ? reply.promptText : entry.text} />
                       {entry.turn && voice && (
                         <button type="button" className="siraj-icon-button siraj-replay"
                           aria-label={spoken ? "إيقاف الرد الصوتي" : "تشغيل الرد الصوتي"}
@@ -192,10 +192,13 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
                     </Button>
                   ))}
                   {reply.attachment && <Button variant="outline" className="siraj-outline" disabled={busy} onClick={() => inputFile.current?.click()}><SirajIcon name="attach" />إرفاق ملف</Button>}
-                  {reply.confirmation && <>
-                    <Button className="siraj-primary" disabled={busy} onClick={() => void send({ confirmation: reply.confirmation! }, "تأكيد التنفيذ")}>{reply.canGoBack ? "تأكيد الإرسال" : "تأكيد التنفيذ"}</Button>
-                    {reply.canGoBack && <Button variant="outline" className="siraj-outline" disabled={busy} onClick={() => void send({ edit: true }, "تعديل البيانات")}>تعديل البيانات</Button>}
-                  </>}
+                  {reply.confirmation && (() => {
+                    const confirmLabel = reply.canGoBack ? "تأكيد الإرسال" : "تأكيد التنفيذ";
+                    return <>
+                      <Button className="siraj-primary" disabled={busy} onClick={() => void send({ confirmation: reply.confirmation! }, confirmLabel)}>{confirmLabel}</Button>
+                      {reply.canGoBack && <Button variant="outline" className="siraj-outline" disabled={busy} onClick={() => void send({ edit: true }, "تعديل البيانات")}>تعديل البيانات</Button>}
+                    </>;
+                  })()}
                   {reply.canGoBack && !reply.confirmation && <Button variant="outline" className="siraj-outline" disabled={busy} onClick={() => void send({ back: true }, "تعديل إجابة سابقة")}><SirajIcon name="back" />تعديل إجابة سابقة</Button>}
                   {reply.drafting && <Button variant="ghost" disabled={busy} onClick={() => void send({ cancel: true }, "إلغاء المسودة")}>إلغاء المسودة</Button>}
                   {reply.target && targetPath(reply.target) && <Button variant="outline" className="siraj-outline" disabled={busy} onClick={() => navigate(targetPath(reply.target!)!)}>
@@ -204,7 +207,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
                 </div>
               )}
 
-              {pending?.label && <div className="siraj-message" data-speaker="user"><div className="siraj-bubble"><p>{pending.label}</p></div></div>}
+              {pending?.label && <div className="siraj-message" data-speaker="user"><div className="siraj-bubble"><SirajMessageText text={pending.label} /></div></div>}
               {(pending || transcribing || attaching) && <SirajActivity text={pending?.status ?? (transcribing ? "الوكيل سِراج يفرّغ التسجيل…" : "الوكيل سِراج يجهّز المرفق…")} />}
             </div>
           </div>
@@ -222,7 +225,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
             if (!busy && text.trim()) void send({ text: text.trim() }, text.trim());
           }}>
             <div className="siraj-composer">
-              <textarea rows={1} maxLength={900} aria-label="رسالتك إلى الوكيل سِراج" placeholder="اكتب رسالتك"
+              <textarea dir="rtl" rows={1} maxLength={900} aria-label="رسالتك إلى الوكيل سِراج" placeholder="اكتب رسالتك"
                 value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                   event.preventDefault();
@@ -245,6 +248,23 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
         )}
         <audio ref={audioElement} />
       </aside>
+    </>
+  );
+}
+
+function SirajMessageText({ text }: { text: string }) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const isLong = text.length > 320 || text.split("\n").length > 8;
+  return (
+    <>
+      <p id={id} className="siraj-message-text" data-collapsed={isLong && !expanded}>{text}</p>
+      {isLong && (
+        <button type="button" className="siraj-expand-toggle" aria-expanded={expanded} aria-controls={id}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? "عرض أقل" : "عرض أكثر"}
+        </button>
+      )}
     </>
   );
 }
