@@ -7,6 +7,7 @@ export function useRexApi(visible: boolean) {
   const transcribe = trpc.rex.transcribe.useMutation();
   const speech = trpc.rex.speech.useMutation();
   const { mutateAsync: fetchHistory } = trpc.rex.history.useMutation();
+  const { mutateAsync: fetchHistoryPage } = trpc.rex.historyPage.useMutation();
   const { mutateAsync: importHistory } = trpc.rex.importHistory.useMutation();
   const { mutateAsync: renameStoredHistory } = trpc.rex.renameHistory.useMutation();
   const { mutateAsync: removeStoredHistory } = trpc.rex.deleteHistory.useMutation();
@@ -16,5 +17,5 @@ export function useRexApi(visible: boolean) {
       utils.sedanaInquiries.invalidate(), utils.supportTickets.invalidate()]);
   }
 
-  return { config, turn, transcribe, speech, fetchHistory, importHistory, renameStoredHistory, removeStoredHistory, refreshRequesterData };
+  return { config, turn, transcribe, speech, fetchHistory, fetchHistoryPage, importHistory, renameStoredHistory, removeStoredHistory, refreshRequesterData };
 }
