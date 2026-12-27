@@ -12,6 +12,11 @@ export const attachmentInput = z.object({
 export const rexConversationId = z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/);
 
 export const historyInput = z.array(z.object({ id: rexConversationId, revision: z.int().nonnegative() })).max(30);
+export const historyPageInput = z.object({
+  beforeUpdatedAt: z.int().nonnegative(),
+  beforeId: rexConversationId,
+  limit: z.int().min(1).max(50).default(20),
+}).strict();
 export const importHistoryInput = z.array(z.object({
   id: rexConversationId, title: z.string().max(64), updatedAt: z.number().nonnegative(), userNamed: z.boolean().optional(),
   sessionId: z.uuid().optional(), messageId: z.uuid().optional(),
