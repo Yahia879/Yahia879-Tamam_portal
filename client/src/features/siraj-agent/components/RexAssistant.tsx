@@ -57,9 +57,12 @@ const shortcuts = [
   { label: "مواسم", icon: "calendar" },
 ] as const;
 
+const MESSAGE_PAGE_SIZE = 30;
+
 function RexAssistant({ userId, available, animateLaunch }: { userId: number; available: boolean; animateLaunch: boolean }) {
   const [open, setOpen] = useState(false);
   const [wide, setWide] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(MESSAGE_PAGE_SIZE);
   const visible = open && available;
   const launcher = useRef<HTMLButtonElement>(null);
   const panelTitle = useRef<HTMLHeadingElement>(null);
@@ -71,7 +74,15 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
     entries, history, activeConversation, text, setText, showHistory, setShowHistory, pending, failure, setFailure,
     reply, busy, transcribing, attaching, voice, recording, speaker, audioElement, send, play, stopPlayback, attach,
     switchConversation, deleteConversation, renameStoredConversation,
+    hasMoreHistory, loadingMoreHistory, loadMoreHistory,
   } = useRexConversation(userId, visible);
+
+  useEffect(() => {
+    setVisibleCount(MESSAGE_PAGE_SIZE);
+  }, [activeConversation]);
+
+  const hiddenMessages = Math.max(0, entries.length - visibleCount);
+  const visibleEntries = hiddenMessages ? entries.slice(hiddenMessages) : entries;
 
   useLayoutEffect(() => {
     const viewport = log.current;
@@ -134,8 +145,9 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
         </header>
 
         {showHistory ? (
-          <RexHistory history={history} active={activeConversation} onOpen={switchConversation}
-            onNew={() => switchConversation()} onDelete={deleteConversation}
+          <RexHistory history={history} active={activeConversation}
+            hasMore={hasMoreHistory} loadingMore={loadingMoreHistory} onLoadMore={() => void loadMoreHistory()}
+            onOpen={switchConversation} onNew={() => switchConversation()} onDelete={deleteConversation}
             onRename={(id, title) => void renameStoredConversation(id, title)} />
         ) : (
           <div ref={log} className="siraj-feed siraj-scroll" role="log" aria-label="محادثة الوكيل سِراج">
@@ -157,12 +169,21 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
                 </div>
               )}
 
-              {entries.map((entry, index) => {
+              {hiddenMessages > 0 && (
+                <div className="siraj-load-more">
+                  <Button type="button" variant="outline" className="siraj-outline"
+                    onClick={() => setVisibleCount(count => count + MESSAGE_PAGE_SIZE)}>
+                    عرض رسائل أقدم ({hiddenMessages})
+                  </Button>
+                </div>
+              )}
+
+              {visibleEntries.map((entry, index) => {
                 const assistant = Boolean(entry.turn || entry.role === "assistant");
                 const isLatest = Boolean(entry.turn && entry.turn === reply);
                 const spoken = entry.turn && speaker === entry.turn.messageId;
                 return (
-                  <div key={entry.turn?.messageId ?? index} ref={isLatest ? latestReply : undefined} className="siraj-message"
+                  <div key={entry.turn?.messageId ?? hiddenMessages + index} ref={isLatest ? latestReply : undefined} className="siraj-message"
                     data-speaker={assistant ? "assistant" : "user"} data-latest={isLatest}>
                     {assistant && <span className="siraj-mark siraj-message-mark"><SirajIcon name="chat" /></span>}
                     <div className="siraj-bubble">
