@@ -602,8 +602,10 @@ function App() {
           <SuspensionNotifier />
           <Toaster />
           <DocumentTitleProvider>
-            <Router />
-            <RequesterRex />
+            <div className="siraj-workspace">
+              <Router />
+              <RequesterRex />
+            </div>
           </DocumentTitleProvider>
         </TooltipProvider>
       </ThemeProvider>

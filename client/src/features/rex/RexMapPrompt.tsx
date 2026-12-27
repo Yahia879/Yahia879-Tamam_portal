@@ -14,7 +14,7 @@ export function RexMapPrompt({ map, busy, onSelect }: {
   return <div className="space-y-2">
     <LocationPicker selectionOnly center={CITY_COORDINATES[map.city ?? ""]} value={point}
       className={busy ? "pointer-events-none" : undefined} onChange={setPoint} />
-    <Button type="button" size="sm" disabled={!point || busy}
+    <Button type="button" className="siraj-primary" disabled={!point || busy}
       onClick={() => { if (point) onSelect(`${point.lat},${point.lng}`); }}>اعتماد الموقع</Button>
   </div>;
 }

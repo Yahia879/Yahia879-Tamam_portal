@@ -143,7 +143,7 @@ export default function BeneficiaryLayout({
   return (
     <div className="min-h-screen bg-slate-50/60 dark:bg-background text-foreground flex flex-col font-sans dir-rtl print:bg-white print:p-0" dir="rtl">
       {/* Top Header */}
-      <header className="print:hidden sticky top-0 z-50 bg-background/85 backdrop-blur-xl border-b border-border/60 shadow-xs transition-all">
+      <header className="beneficiary-site-header print:hidden sticky top-0 z-50 bg-background/85 backdrop-blur-xl border-b border-border/60 shadow-xs transition-all">
         <div className="container mx-auto px-4 sm:px-6">
           <div className="flex items-center justify-between h-16 sm:h-20">
             {/* Branding Logo & Info with Mobile Hamburger */}
@@ -153,7 +153,7 @@ export default function BeneficiaryLayout({
                 variant="ghost"
                 size="icon"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden rounded-xl h-9 w-9 text-muted-foreground hover:text-foreground hover:bg-muted/80 shrink-0 cursor-pointer"
+                className="beneficiary-site-menu md:hidden rounded-xl h-9 w-9 text-muted-foreground hover:text-foreground hover:bg-muted/80 shrink-0 cursor-pointer"
                 aria-label="فتح القائمة الجانبية"
               >
                 <Menu className="w-5 h-5" />
@@ -192,7 +192,7 @@ export default function BeneficiaryLayout({
             )}
 
             {/* Desktop Navigation Bar */}
-            <nav className="hidden md:flex items-center gap-1.5 bg-muted/60 dark:bg-muted/30 p-1.5 rounded-2xl border border-border/50 dark:border-border/60">
+            <nav className="beneficiary-site-nav hidden md:flex items-center gap-1.5 bg-muted/60 dark:bg-muted/30 p-1.5 rounded-2xl border border-border/50 dark:border-border/60">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id || location === item.path;
