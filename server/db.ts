@@ -4,6 +4,7 @@ import mysql from "mysql2";
 import { InsertUser, users, UserRole } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { ensureMawasimSchema } from "./mawasim-schema";
+import { ensureRexHistorySchema } from "./modules/rex/rex-history-schema";
 import { withAuditContext } from "./_core/audit-context";
 
 let _db: MySql2Database | null = null;
@@ -15,6 +16,7 @@ export async function ensureSchemaUpdated(p: mysql.Pool): Promise<void> {
   _migrationPromise = (async () => {
     try {
       const promisePool = p.promise();
+      await ensureRexHistorySchema(promisePool).catch(error => console.warn("[Database] Siraj history schema warning:", error));
       await ensureMawasimSchema(promisePool).catch(error => console.warn("[Database] Mawasim schema warning:", error));
     const [followUpCols] = await promisePool.query<mysql.RowDataPacket[]>("SHOW COLUMNS FROM progress_reports LIKE 'followUpDetails'");
     if (followUpCols.length === 0) {
@@ -628,6 +630,11 @@ export async function getDb() {
   }
   await _migrationPromise;
   return _db;
+}
+
+export async function getDbPool() {
+  await getDb();
+  return pool?.promise();
 }
 
 interface OAuthUserData {

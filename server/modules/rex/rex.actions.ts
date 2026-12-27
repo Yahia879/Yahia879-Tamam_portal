@@ -98,8 +98,8 @@ async function evaluation(api: RexApis, userId: number, draft: RexDraft): Promis
   if (fields.some(field => !field.optional && field.choices?.length === 0)) {
     return reply("يرجى مراجعة خيارات التقييم في نموذج الطلب.", { name: "requestEvaluation", id: request.id });
   }
-  const missing = missingField(fields.filter(field => field.choices?.length !== 0), values);
-  if (missing) return ask(missing);
+  const missing = missingField(fields.filter(field => !field.optional), values);
+  if (missing) return ask(missing, fields);
   const answers: Record<string, unknown> = Object.fromEntries(dataFields.flatMap(field => {
     const answer = values["eval." + field.id];
     return answer === undefined || answer === "" ? [] : [[field.id, answer]];
@@ -165,8 +165,8 @@ async function supportAction(api: RexApis, draft: RexDraft): Promise<RexStep> {
     if (!replying && kind) draft.values.ticketType ??= kind;
     draft.context = undefined;
   }
-  const missing = missingField(fields, draft.values);
-  if (missing) return ask(missing);
+  const missing = missingField(fields.filter(field => !field.optional), draft.values);
+  if (missing) return ask(missing, fields);
   return review([replying ? `إرسال رد على تذكرة #${ticketId}` : "إرسال تذكرة دعم فني", summary(fields, draft.values)].join("\n"), async () => {
     const file = await storeAttachment(draft, "attachment");
     const attachments = file ? [file.url] : [];
@@ -285,8 +285,8 @@ async function sedanaInquiry(api: RexApis, user: NonNullable<TrpcContext["user"]
     ...(v.plan === "yes" ? [{ key: "planDetails", label: "تفاصيل الخطة التشغيلية", optional: true }] : []),
     { key: "notes", label: "ملاحظات إضافية", optional: true },
   ];
-  const missing = missingField(fields, v);
-  if (missing) return ask(missing);
+  const missing = missingField(fields.filter(field => !field.optional), v);
+  if (missing) return ask(missing, fields);
   return review(`إرسال تأهيل سدانة لمسجد ${mosque.name}\n${summary(fields, v)}`, async () => {
     await api.sedana.submitInquiry({
       mosqueId: mosque.id, specificNeeds: String(v.needs),
@@ -349,8 +349,8 @@ export async function actionStep(api: RexApis, user: NonNullable<TrpcContext["us
       if (seasonal && !(await api.mawasim.portal()).activeRequest) return reply("لا يوجد طلب مواسم فعال يتطلب استثناءً.", { name: "mawasim" });
       const reason = { key: "reason", label: "سبب طلب الاستثناء", min: 5, max: 900 };
       const fields: RexField[] = [reason, { key: "attachment", label: "المستند الداعم لطلب الاستثناء", kind: "file", optional: true }];
-      const missing = missingField(fields, draft.values);
-      if (missing) return ask(missing);
+      const missing = missingField([reason], draft.values);
+      if (missing) return ask(missing, fields);
       return review(`إرسال طلب استثناء ${seasonal ? "مواسم" : "لتقديم طلب خدمة"}\n${summary(fields, draft.values)}`, async () => {
         const file = await storeAttachment(draft, "attachment");
         const input = { reason: String(draft.values.reason), attachment: file?.url ?? null };

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { TrpcContext } from "../../_core/context";
 import { recognizeLocalAction } from "./rex.actions";
-import { rexRouter } from "./rex.routes";
-import { replyForSpeech, runRexTurn } from "./rex.service";
-import { pcmToWav, synthesizeRexSpeech, transcribeRexAudio } from "./rex.provider";
+import { requesterSpeech, rexRouter } from "./rex.routes";
+import { replyForSpeech, runRexTurn, type RexTurnRuntime } from "./rex.service";
+import { pcmToWav, streamRexSpeech, synthesizeRexSpeech, transcribeRexAudio } from "./rex.provider";
 import { sirajIdentity } from "./rex.contract";
 
 const api = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ const api = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../../db", () => ({ getDb: async () => null }));
+vi.mock("../../db", () => ({ getDb: async () => null, getDbPool: async () => undefined }));
 vi.mock("../../_core/runtime-log", () => ({ recordServerLog: vi.fn() }));
 
 vi.mock("./rex.repository", () => ({
@@ -101,7 +101,7 @@ describe("Rex requester workflows", () => {
     expect(mosque.text).toContain("تسجيل مسجد جديد");
     expect(mosque.text).toContain("إرسال طلب تسجيل المسجد");
     expect(mosque.drafting).toBe(false);
-    expect(mosque.form).toBeUndefined();
+    expect(mosque).not.toHaveProperty("form");
     const where = await chat({ text: "وين الزر بالضبط؟", surface: "mobile" });
     expect(where.text).toContain("مساجدي");
     expect(where.text).not.toContain("أبعاد");
@@ -169,7 +169,7 @@ describe("Rex requester workflows", () => {
     const draft = await chat({ text: "نعم، ساعدني", surface: "mobile", formVersion: 1 });
     expect(draft.drafting).toBe(true);
     expect(draft.text).toContain("الشروط والأحكام لبرنامج صيانة");
-    expect(draft.form).toBeUndefined();
+    expect(draft).not.toHaveProperty("form");
     expect(draft.confirmation).toBeUndefined();
     expect(draft.topic).toBe("تقديم طلب خدمة");
   });
@@ -177,10 +177,10 @@ describe("Rex requester workflows", () => {
   it("accepts a mosque name after the offer and keeps it filled while asking for the service", async () => {
     const chat = conversation(1015);
     await chat({ text: "كيف بقدر أنشئ طلب؟" });
-    const draft = await chat({ text: "مسجد الاختبار", formVersion: 1 });
-    expect(draft.form?.fields.find(field => field.key === "mosqueId")?.value).toBe(9);
-    expect(draft.text).toContain("المسجد المختار مسجد الاختبار");
-    expect(draft.text).toContain("الخانات المتبقية: نوع الخدمة");
+    const draft = await chat({ text: "مسجد الاختبار" });
+    expect(draft.text).toContain("نوع الخدمة");
+    const terms = await chat({ text: "صيانة" });
+    expect(terms.text).toContain("الشروط");
   });
 
   it("continues a saved conversation with a new message after session expiry and discards old confirmations", async () => {
@@ -193,35 +193,24 @@ describe("Rex requester workflows", () => {
     expect(expired.drafting).toBe(false);
   });
 
-  it("keeps an in-progress form and accepts its answers after a guidance question", async () => {
+  it("returns to the active question after giving guidance", async () => {
     const chat = conversation(1012);
-    const first = await chat({ text: "يا سراج أنشئ لي طلب خدمة", formVersion: 1 });
-    expect(first.form?.mode).toBe("selection");
+    const first = await chat({ text: "يا سراج أنشئ لي طلب خدمة" });
+    expect(first.text).toContain("نوع الخدمة");
+    expect(first).not.toHaveProperty("form");
     const guide = await chat({ text: "كيف أتابع طلباتي؟", surface: "mobile" });
     expect(guide.text).toMatch(/^1\. افتح «طلباتي»/);
-    expect(guide.formId).toBe(first.messageId);
-    expect(guide.form).toEqual(first.form);
+    expect(guide.choices).toEqual(first.choices);
     expect(guide.drafting).toBe(true);
-    const next = await chat({ answers: { program: "eper", mosqueId: 9 } });
+    const next = await chat({ text: "أبي خدمة صيانة لمسجد الاختبار" });
     expect(next.text).toContain("الشروط");
+    expect(next.confirmation).toBeUndefined();
   });
 
-  it("collects grouped selections from ordinary chat text and reuses form validation", async () => {
-    const chat = conversation(1013);
-    const before = api.requests.create.mock.calls.length;
-    await chat({ text: "أنشئ لي طلباً", formVersion: 1 });
-    const terms = await chat({ text: "أبي خدمة صيانة لمسجد الاختبار", surface: "mobile" });
-    expect(terms.text).toContain("الشروط");
-    expect(terms.confirmation).toBeUndefined();
-    const selection = await chat({ text: "الخطوة السابقة" });
-    expect(selection.form?.fields.find(field => field.key === "program")?.value).toBe("eper");
-    expect(selection.form?.fields.find(field => field.key === "mosqueId")?.value).toBe(9);
-    expect(api.requests.create).toHaveBeenCalledTimes(before);
-  });
   it("validates configured required fields and attachments and submits a confirmed request only once", async () => {
     const chat = conversation(1001);
-    expect((await chat({ text: "أنشئ لي طلب خدمة" })).text).toContain("المسجد المطلوب");
-    expect((await chat({ choice: "option-0" })).text).toContain("نوع الخدمة");
+    expect((await chat({ text: "أنشئ لي طلب خدمة" })).text).toContain("نوع الخدمة");
+    expect((await chat({ choice: "option-0" })).text).toContain("أي مسجد");
     await chat({ choice: "option-0" });
     expect((await chat({ text: "نعم" })).text).toContain("تحقّق");
     await chat({ text: "أوافق على الشروط" });
@@ -243,62 +232,46 @@ describe("Rex requester workflows", () => {
     expect(api.requests.create).toHaveBeenCalledTimes(1);
   });
 
-  it("registers a mosque only after review and accepts Arabic numerals", async () => {
+  it("asks only for required mosque information, accepts multiple answers and uses a map", async () => {
     const chat = conversation(1002);
     expect(recognizeLocalAction("أضف مسجد")?.intent).toBe("newMosque");
-    const start = await chat({ text: "أضف مسجد", mosqueFormVersion: 1 });
-    expect(start.form?.mode).toBe("mosque");
-    expect(start.form?.fields.filter(field => !field.optional && !field.visibleWhen).map(field => field.key)).toEqual([
-      "name", "mosqueType", "capacity", "menLength", "menWidth", "city", "location",
-    ]);
-    expect(start.form?.fields.find(field => field.key === "district")?.optional).toBe(true);
-    expect(start.form?.fields.find(field => field.key === "location")?.kind).toBe("location");
-    expect(start.text).not.toMatch(/خط العرض|خط الطول|الحي|عمر المسجد/);
-    const typedPoint = await chat({ text: "18.2164,42.5053" });
-    expect(typedPoint.form?.fields.find(field => field.key === "location")?.value).toBeUndefined();
-    const answers = { name: "مسجد الاختبار", mosqueType: "jami", city: "أبها", capacity: "١٠٠", menLength: "١٠", menWidth: "١١" };
-    const invalid = await chat({ answers: { ...answers, location: "0,42.5053" } });
+    const start = await chat({ text: "أضف مسجد" });
+    expect(start.text).toBe("اسم المسجد");
+    expect(start).not.toHaveProperty("form");
+    const afterName = await chat({ text: "مسجد النور" });
+    expect(afterName.text).toContain("نوع المسجد");
+    const map = await chat({ text: "نوع المسجد: جامع، السعة: ١٠٠، طول المسجد: ١٠ متر، عرض المسجد: ١١، المدينة: أبها" });
+    expect(map.map?.city).toBe("أبها");
+    const typed = await chat({ text: "18.2164,42.5053" });
+    expect(typed.map).toEqual(map.map);
+    expect(typed.confirmation).toBeUndefined();
+    const invalid = await chat({ location: "0,42.5053" });
     expect(invalid.confirmation).toBeUndefined();
-    expect(invalid.form?.fields.find(field => field.key === "location")?.error).toContain("الخريطة");
-    const review = await chat({ answers: { location: "18.2164,42.5053" } });
+    const review = await chat({ location: "18.2164,42.5053" });
     expect(review.text).toContain("110 م²");
     expect(review.confirmation).toBeDefined();
     expect(api.mosques.create).not.toHaveBeenCalled();
-    const back = await chat({ back: true });
-    expect(back.form?.fields.find(field => field.key === "location")?.value).toBe("18.2164,42.5053");
-    const reviewedAgain = await chat({ answers: {} });
-    expect(reviewedAgain.confirmation).toBeDefined();
-    await chat({ confirmation: reviewedAgain.confirmation! });
-    expect(api.mosques.create).toHaveBeenCalledTimes(1);
-    expect(api.mosques.create).toHaveBeenCalledWith(expect.objectContaining({ area: 110, capacity: 100, latitude: 18.2164, longitude: 42.5053 }));
+    const edit = await chat({ edit: true });
+    const number = edit.choices?.find(choice => choice.label.includes("السعة التقديرية"));
+    await chat({ choice: number!.id });
+    const edited = await chat({ text: "١٢٠" });
+    expect(edited.text).toContain("110 م²");
+    await chat({ confirmation: edited.confirmation! });
+    expect(api.mosques.create).toHaveBeenCalledWith(expect.objectContaining({ area: 110, capacity: 120, latitude: 18.2164, longitude: 42.5053 }));
   });
 
-  it("asks for women's dimensions only when the prayer hall is selected and retains optional details", async () => {
+  it("collects women's dimensions when volunteered and skips optional questions", async () => {
     const chat = conversation(1031);
-    await chat({ text: "سجل مسجد النور في أبها", mosqueFormVersion: 1 });
-    const fill = await chat({ answers: {
-      mosqueType: "masjid", capacity: 80, menLength: 10, menWidth: 8, location: "18.2,42.4", district: "حي المنارة", hasPrayerHall: true,
-    } });
-    expect(fill.form?.fields.find(field => field.key === "name")?.value).toBe("مسجد النور");
-    expect(fill.text).toContain("طول مصلى النساء بالمتر، عرض مصلى النساء بالمتر");
-    expect(fill.text).not.toContain("سعة مصلى النساء");
-    expect(fill.confirmation).toBeUndefined();
-    const review = await chat({ answers: { womenLength: "٥،٥", womenWidth: "٤", womenCapacity: 25 } });
+    await chat({ text: "سجل مسجد النور في أبها" });
+    const question = await chat({ text: "نوع المسجد: مسجد، السعة: ٨٠، طول المسجد: ١٠، عرض المسجد: ٨، الحي: حي المنارة، مصلى النساء: نعم" });
+    expect(question.text).toContain("طول مصلى النساء");
+    expect(question.text).not.toContain("سعة مصلى النساء");
+    const map = await chat({ text: "طول مصلى النساء: ٥٫٥، عرض مصلى النساء: ٤، سعة مصلى النساء: ٢٥" });
+    expect(map.map).toBeDefined();
+    const review = await chat({ location: "18.2,42.4" });
     expect(review.text).toContain("مساحة مصلى النساء: 22 م²");
     expect(review.text).toContain("الحي: حي المنارة");
     expect(review.text).toContain("سعة مصلى النساء: 25");
-    expect(review.confirmation).toBeDefined();
-    await chat({ back: true });
-    const without = await chat({ answers: { hasPrayerHall: false, womenLength: 999, womenCapacity: 8 } });
-    expect(without.confirmation).toBeDefined();
-    expect(without.text).not.toMatch(/طول مصلى النساء|سعة مصلى النساء/);
-  });
-
-  it("opens the platform registration form for clients without the interactive map", async () => {
-    const reply = await conversation(1032)({ text: "أضف مسجدًا" });
-    expect(reply.target).toEqual({ name: "newMosque" });
-    expect(reply.form).toBeUndefined();
-    expect(reply.text).toContain("الخريطة");
   });
 
   it("shows all active services, terms and configured options without a ten-choice cutoff", async () => {
@@ -307,62 +280,47 @@ describe("Rex requester workflows", () => {
       id: `program-${index + 1}`, name: `الخدمة ${index + 1}`, requiresMosque: true,
       conditions, description: "الوصف الكامل للخدمة",
     }));
-    for (let index = 0; index < 6; index++) api.programs.getActive.mockResolvedValueOnce(programs);
+    for (let index = 0; index < 5; index++) api.programs.getActive.mockResolvedValueOnce(programs);
     const options = Array.from({ length: 15 }, (_, index) => ({ label: `الخيار ${index + 1}`, value: `value-${index + 1}` }));
     const config = { fields: [
       { id: "category", label: "صنف الخدمة", type: "select", order: 1, isActive: true, required: true, options, helpText: "التعليمات الكاملة للحقل" },
       { id: "notes", label: "ملاحظات إضافية", type: "textarea", order: 2, isActive: true, required: false },
     ] };
-    for (let index = 0; index < 3; index++) api.forms.getServiceFormConfig.mockResolvedValueOnce(config);
+    for (let index = 0; index < 2; index++) api.forms.getServiceFormConfig.mockResolvedValueOnce(config);
     const chat = conversation(1004);
-    await chat({ text: "أنشئ لي طلب خدمة" });
-    const services = await chat({ choice: "option-0" });
+    const services = await chat({ text: "أنشئ لي طلب خدمة" });
     expect(services.choices).toHaveLength(13);
-    const terms = await chat({ choice: "option-12" });
+    const mosque = await chat({ choice: "option-12" });
+    expect(mosque.choices).toHaveLength(1);
+    const terms = await chat({ choice: "option-0" });
     expect(terms.text).toContain("الخدمة 13");
     expect(terms.text).toContain(conditions.join("\n"));
     const question = await chat({ choice: "option-0" });
     expect(question.choices).toHaveLength(15);
     expect(question.text).toContain("التعليمات الكاملة للحقل");
-    await chat({ text: "١٥" });
-    const review = await chat({ choice: "skip" });
+    const review = await chat({ text: "١٥" });
     expect(review.text).toContain("صنف الخدمة: الخيار 15");
     expect(review.text).toContain("ملاحظات إضافية: لم يُدخل");
     expect(review.text).toContain(conditions.join("\n"));
   });
 
-  it("groups request fields, keeps partial answers when going back and submits only after confirmation", async () => {
+  it("remembers a description volunteered before terms and edits it without removing the attachment", async () => {
     const chat = conversation(1005);
-    const start = await chat({ text: "أنشئ لي طلب خدمة", formVersion: 1 });
-    expect(start.form?.mode).toBe("selection");
-    expect(start.form?.fields.map(field => field.key)).toEqual(["program", "mosqueId"]);
-    const terms = await chat({ answers: { program: "eper", mosqueId: 9 } });
-    expect(terms.canGoBack).toBe(true);
-    const details = await chat({ choice: "option-0" });
-    expect(details.form?.fields.map(field => field.key)).toEqual(["data.workDescription", "data.attachment"]);
-    const description = "استبدال الإنارة الداخلية";
-    const partial = await chat({ answers: { "data.workDescription": description } });
-    expect(partial.form?.fields[0]?.value).toBe(description);
-    expect(partial.confirmation).toBeUndefined();
-    const withFile = await chat({ answers: { "data.workDescription": description }, attachment: {
-      fieldKey: "data.attachment", name: "report.pdf", mimeType: "application/pdf",
-      data: Buffer.from("%PDF-1.7\n").toString("base64"),
+    const start = await chat({ text: "أنشئ لي طلب صيانة لمسجد الاختبار، وصف العمل: استبدال الإنارة الداخلية" });
+    expect(start.text).toContain("الشروط");
+    const file = await chat({ text: "أوافق على الشروط" });
+    expect(file.attachment).toBeDefined();
+    const review = await chat({ attachment: {
+      name: "extra.pdf", mimeType: "application/pdf", data: Buffer.from("%PDF-1.7\n").toString("base64"),
     } });
-    expect(withFile.form?.fields[1]?.value).toBe("report.pdf");
-    const review = await chat({ answers: { "data.workDescription": description } });
-    expect(review.confirmation).toBeDefined();
-    expect(review.text).toContain(description);
-    expect(review.text).toContain("report.pdf");
-    const back = await chat({ back: true });
-    expect(back.form?.fields[0]?.value).toBe(description);
-    expect(back.form?.fields[1]?.value).toBe("report.pdf");
-    await chat({ back: true });
-    const again = await chat({ choice: "option-0" });
-    expect(again.form?.fields[0]?.value).toBe(description);
-    const nextReview = await chat({ answers: { "data.workDescription": description } });
-    const previousCreations = api.requests.create.mock.calls.length;
-    await chat({ confirmation: nextReview.confirmation! });
-    expect(api.requests.create).toHaveBeenCalledTimes(previousCreations + 1);
+    expect(review.text).toContain("استبدال الإنارة الداخلية");
+    const edit = await chat({ back: true });
+    const field = edit.choices?.find(choice => choice.label === "وصف العمل");
+    await chat({ choice: field!.id });
+    const next = await chat({ text: "إصلاح الإنارة الخارجية" });
+    expect(next.text).toContain("إصلاح الإنارة الخارجية");
+    expect(next.text).toContain("extra.pdf");
+    expect(next.confirmation).not.toBe(review.confirmation);
   });
 
   it("keeps a user's conversations independent and rejects voice access from other accounts", async () => {
@@ -518,5 +476,175 @@ describe("Rex requester workflows", () => {
     vi.stubGlobal("fetch", mockFetch);
     await expect(synthesizeRexSpeech("أنا الوكيل سراج.")).resolves.toMatchObject({ mimeType: "audio/wav" });
     expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("delivers audio before synthesis finishes and shares it across listeners and replays", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const encoder = new TextEncoder();
+    const pcm = Buffer.alloc(72_000, 1);
+    let finish!: () => void;
+    const mockFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ stream: true, generation_config: { speech_config: [{ voice: "Fenrir" }] } });
+      expect(body.input[0].content[0].annotations[0].style).toContain("Saudi Arabian Arabic");
+      const audio = encoder.encode(`data: ${JSON.stringify({ delta: { type: "audio", data: pcm.toString("base64") } })}\n\n`);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(audio.subarray(0, 100));
+          controller.enqueue(audio.subarray(100));
+          finish = () => {
+            controller.enqueue(audio);
+            controller.enqueue(encoder.encode('data: {"event_type":"interaction.completed","interaction":{"status":"completed"}}\n\n'));
+            controller.close();
+          };
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    const turn = await runRexTurn(context(1040), { text: "من أنت؟" });
+    const input = { sessionId: turn.sessionId, messageId: turn.messageId };
+    const left = vi.fn();
+    const right = vi.fn();
+    const first = requesterSpeech(1040, input, { signal: new AbortController().signal, output: left });
+    await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1));
+    const second = requesterSpeech(1040, input, { signal: new AbortController().signal, output: right });
+    expect(right).toHaveBeenCalledTimes(1);
+    finish();
+    const results = await Promise.all([first, second]);
+    expect(results[0]).toEqual(results[1]);
+    expect(Buffer.from(results[0].audio, "base64").subarray(44)).toEqual(Buffer.concat([pcm, pcm]));
+    expect(left).toHaveBeenCalledTimes(2);
+    expect(right).toHaveBeenCalledTimes(2);
+    await expect(requesterSpeech(1040, input)).resolves.toEqual(results[0]);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the provider when all listeners leave and retries playback with a new connection", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const mockFetch = vi.fn(async (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")), { once: true });
+    }));
+    vi.stubGlobal("fetch", mockFetch);
+    const turn = await runRexTurn(context(1041), { text: "من أنت؟" });
+    const input = { sessionId: turn.sessionId, messageId: turn.messageId };
+    const left = new AbortController();
+    const right = new AbortController();
+    const first = requesterSpeech(1041, input, { signal: left.signal, output: vi.fn() });
+    const second = requesterSpeech(1041, input, { signal: right.signal, output: vi.fn() });
+    const settled = Promise.allSettled([first, second]);
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+    left.abort();
+    expect(mockFetch.mock.calls[0][1].signal?.aborted).toBe(false);
+    right.abort();
+    expect((await settled).every(result => result.status === "rejected")).toBe(true);
+    const replay = new AbortController();
+    const third = requesterSpeech(1041, input, { signal: replay.signal, output: vi.fn() });
+    const rejected = expect(third).rejects.toBeDefined();
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    replay.abort();
+    await rejected;
+  });
+
+  it("falls back to Fenrir audio and replaces a partial response after a stream interruption", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const mockFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      expect(body.generation_config.speech_config).toEqual([{ voice: "Fenrir" }]);
+      if (body.stream) return new Response(null, { status: 405 });
+      return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "AAABAA==" }] }] });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    const output = vi.fn();
+    await expect(streamRexSpeech("الوكيل سِراج", output, new AbortController().signal)).resolves.toMatchObject({ mimeType: "audio/wav" });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(output).not.toHaveBeenCalled();
+
+    mockFetch.mockClear().mockResolvedValueOnce(new Response(
+      `data: ${JSON.stringify({ delta: { type: "audio", data: Buffer.alloc(72_000).toString("base64") } })}\n\n`
+      + 'data: {"event_type":"error"}\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    const complete = await streamRexSpeech("الوكيل سِراج", output, new AbortController().signal);
+    expect(output).toHaveBeenCalledTimes(2);
+    expect(output).toHaveBeenNthCalledWith(2, complete.audio, true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not request a second synthesis if Gemini reports its quota during streaming", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const output = vi.fn();
+    const mockFetch = vi.fn(async () => new Response(
+      `data: ${JSON.stringify({ delta: { type: "audio", data: Buffer.alloc(72_000).toString("base64") } })}\n\n`
+      + 'data: {"event_type":"error","error":{"status":"RESOURCE_EXHAUSTED"}}\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    vi.stubGlobal("fetch", mockFetch);
+    await expect(streamRexSpeech("الوكيل سِراج", output, new AbortController().signal)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(output).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("completes consecutive recorded turns with streamed playback and cached replay", async () => {
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const mockProvider = vi.fn(async (url: string) => {
+      if (!url.endsWith("/interactions")) return Response.json({ candidates: [{ content: { parts: [{ text: "من أنت؟" }] } }] });
+      const part = `data: ${JSON.stringify({ delta: { type: "audio", data: Buffer.alloc(72_000, 1).toString("base64") } })}\n\n`;
+      return new Response(part + part + 'data: {"event_type":"interaction.completed","interaction":{"status":"completed"}}\n\n',
+        { headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", mockProvider);
+    const chat = conversation(1042);
+    const recording = pcmToWav(Buffer.alloc(24_000, 1)).toString("base64");
+    for (let index = 0; index < 4; index++) {
+      const { text } = await transcribeRexAudio("audio/wav", recording);
+      const turn = await chat({ text });
+      const input = { sessionId: turn.sessionId, messageId: turn.messageId };
+      const onAudio = vi.fn();
+      const complete = await requesterSpeech(1042, input, { signal: new AbortController().signal, output: onAudio });
+      expect(turn.text).toBe(sirajIdentity);
+      expect(onAudio).toHaveBeenCalledTimes(2);
+      expect(Buffer.from(complete.audio, "base64").readUInt32LE(40)).toBe(144_000);
+      await expect(requesterSpeech(1042, input)).resolves.toEqual(complete);
+    }
+    expect(mockProvider).toHaveBeenCalledTimes(8);
+  });
+
+  it("resumes a shared request and its attachment on web, refreshing an expired confirmation", async () => {
+    const ctx = context(1061);
+    const runtime: RexTurnRuntime = {};
+    let last: Awaited<ReturnType<typeof runRexTurn>> | undefined;
+    const ask = async (input: Input) => {
+      last = await runRexTurn(ctx, { ...input, surface: "mobile", sessionId: last?.sessionId, messageId: last?.messageId }, runtime);
+      return last;
+    };
+    await ask({ text: "أنشئ لي طلب صيانة لمسجد الاختبار" });
+    await ask({ text: "أوافق على الشروط" });
+    await ask({ text: "صيانة الإنارة الداخلية" });
+    const review = await ask({ attachment: { name: "shared.pdf", mimeType: "application/pdf",
+      data: Buffer.from("%PDF-1.7\n").toString("base64") } });
+    expect(review.text).toContain("shared.pdf");
+    expect(review.confirmation).toBeDefined();
+    const saved = runtime.session!;
+    const creationCount = api.requests.create.mock.calls.length;
+    const beforeExecute = vi.fn(async () => {
+      expect(api.requests.create).toHaveBeenCalledTimes(creationCount);
+    });
+    const restored: RexTurnRuntime = {
+      session: { ...saved, expires: Date.now() - 1, fields: new Map(saved.fields), speech: new Map() },
+      beforeExecute,
+    };
+    const refreshed = await runRexTurn(ctx, {
+      surface: "web", sessionId: review.sessionId, messageId: review.messageId, confirmation: review.confirmation!,
+    }, restored);
+    expect(refreshed.sessionId).toBe(review.sessionId);
+    expect(refreshed.text).toContain("shared.pdf");
+    expect(refreshed.confirmation).not.toBe(review.confirmation);
+    expect(beforeExecute).not.toHaveBeenCalled();
+    const success = await runRexTurn(ctx, {
+      surface: "web", sessionId: refreshed.sessionId, messageId: refreshed.messageId, confirmation: refreshed.confirmation!,
+    }, restored);
+    expect(success.text).toContain("MAIN-00041");
+    expect(beforeExecute).toHaveBeenCalledTimes(1);
+    expect(api.storage.uploadRequestAttachment).toHaveBeenLastCalledWith(expect.objectContaining({ fileName: "shared.pdf" }));
   });
 });

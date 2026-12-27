@@ -9,7 +9,11 @@ export const attachmentInput = z.object({
   fieldKey: z.string().min(1).max(150).optional(),
 }).strict();
 
+export const rexConversationId = z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/);
+
 export const turnInput = z.object({
+  conversationId: rexConversationId.optional(),
+  label: z.string().max(240).optional(),
   sessionId: z.uuid().optional(),
   messageId: z.uuid().optional(),
   text: z.string().trim().min(1).max(900).optional(),
@@ -18,13 +22,14 @@ export const turnInput = z.object({
   cancel: z.literal(true).optional(),
   edit: z.literal(true).optional(),
   back: z.literal(true).optional(),
+  location: z.string().max(64).optional(),
   formVersion: z.literal(1).optional(),
   mosqueFormVersion: z.literal(1).optional(),
   surface: z.enum(["web", "mobile"]).optional(),
   answers: z.record(z.string().min(1).max(150), z.union([z.string().max(900), z.number(), z.boolean()]))
     .refine(answers => Object.keys(answers).length <= 120).optional(),
   attachment: attachmentInput.optional(),
-}).strict().refine(input => [input.text, input.choice, input.confirmation, input.cancel, input.edit, input.back, input.attachment || (!input.back && input.answers)].filter(Boolean).length === 1)
+}).strict().refine(input => [input.text, input.choice, input.confirmation, input.cancel, input.edit, input.back, input.location, input.attachment || (!input.back && input.answers)].filter(Boolean).length === 1)
   .refine(input => !input.attachment || !input.answers || Boolean(input.attachment.fieldKey));
 
 export const transcriptionInput = z.object({

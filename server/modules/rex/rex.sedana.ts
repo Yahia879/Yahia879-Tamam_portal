@@ -36,7 +36,7 @@ export async function sedanaBasket(api: RexApis, draft: RexDraft, mosque: Sedana
       { key: prefix + "unit", label: "وحدة القياس", min: 1, max: 30 },
     ];
     const missingDetails = missingField([...customFields, frequencyField], values);
-    if (missingDetails) return ask(missingDetails);
+    if (missingDetails) return ask(missingDetails, [...customFields, frequencyField]);
     const frequency = DELIVERY_FREQUENCIES.find(value => value === values[frequencyField.key])!;
     const meta = catalogItem?.metadata;
     const item: SedanaBasketItem = {
@@ -55,10 +55,10 @@ export async function sedanaBasket(api: RexApis, draft: RexDraft, mosque: Sedana
     item.quantity = Number(values[quantity.key]);
     basketItems.push(item);
   }
-  if (missingField([optionalNotes], values)) return ask(optionalNotes);
   const description = String(values[optionalNotes.key] || "");
   return {
     kind: "review",
+    fields: [optionalNotes],
     text: [`تقديم طلب سدانة لمسجد ${mosque.name} – ${mosque.city}`,
       ...basketItems.map(item => `${item.name} – ${item.quantity} ${item.unit} – ${item.frequency}`),
       summary([optionalNotes], values), conditions ? `الشروط التي وافقت عليها:\n${conditions}` : ""].filter(Boolean).join("\n"),

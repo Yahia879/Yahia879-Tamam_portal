@@ -57,23 +57,22 @@ export type RexReply = {
   target?: RexTarget;
   refresh?: boolean;
   userChanged?: boolean;
-  form?: RexForm;
-  formId?: string;
+  map?: { city?: string; point?: string };
   canGoBack?: boolean;
   topic?: string;
 };
 export type RexTurn = RexReply & { sessionId: string; messageId: string };
+export type RexHistoryEntry = { text: string; role?: "user" | "assistant"; turn?: RexTurn };
+export type RexConversation = {
+  id: string; title: string; updatedAt: number; userNamed?: boolean; revision: number; entries: RexHistoryEntry[];
+};
+export type RexHistoryUpdates = { ids: string[]; changed: RexConversation[] };
+export type RexSyncedTurn = RexTurn & { conversation?: RexConversation; superseded?: true };
 export type RexValue = string | number | boolean;
-export const mosqueFormSections = {
-  basic: "البيانات الأساسية للمسجد",
-  geography: "الموقع الجغرافي والعنوان",
-  additional: "مصلى النساء والتفاصيل الإضافية",
-} as const;
 export type RexField = {
   key: string;
   label: string;
   kind?: "number" | "email" | "phone" | "boolean" | "date" | "file" | "location";
-  section?: keyof typeof mosqueFormSections;
   visibleWhen?: { key: string; value: RexValue };
   multiline?: boolean;
   choices?: { value: RexValue; label: string }[];
@@ -84,13 +83,6 @@ export type RexField = {
   skipValue?: RexValue;
   question?: string;
 };
-export type RexFormMode = "selection" | "details" | "mosque";
-export type RexForm = {
-  mode: RexFormMode;
-  fields: (RexField & { value?: RexValue; error?: string })[];
-  requiredMosqueFor?: string[];
-  attachment: NonNullable<RexReply["attachment"]>;
-};
 export const isRexFieldVisible = (field: RexField, values: Record<string, RexValue>) =>
   !field.visibleWhen || values[field.visibleWhen.key] === field.visibleWhen.value;
 export type RexAttachment = { name: string; mimeType: string; bytes: Buffer };
@@ -98,16 +90,14 @@ export type RexDraft = {
   intent: Intent;
   hint?: string;
   context?: string;
+  pendingDetails?: string;
   values: Record<string, RexValue>;
   attachments: Map<string, RexAttachment>;
-  requestWizard?: { step: "selection" | "details" | "review"; errors: Record<string, string> };
-  mosqueWizard?: { step: "details" | "review"; errors: Record<string, string> };
 };
 export type RexStep =
-  | { kind: "field"; field: RexField }
-  | { kind: "form"; mode: RexFormMode; text: string; fields: RexField[]; requiredMosqueFor?: string[]; target?: RexTarget }
+  | { kind: "field"; field: RexField; fields?: RexField[] }
   | { kind: "reply"; reply: RexReply }
-  | { kind: "review"; text: string; execute: () => Promise<RexReply> };
+  | { kind: "review"; text: string; fields?: RexField[]; execute: () => Promise<RexReply> };
 
 export const yesNo = [{ value: "yes", label: "نعم" }, { value: "no", label: "لا" }];
 export const booleanOptions = [{ value: true, label: "نعم" }, { value: false, label: "لا" }];

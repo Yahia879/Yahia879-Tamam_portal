@@ -4,7 +4,7 @@ import { booleanOptions } from "./rex.contract";
 export const select = (key: string, label: string, choices: NonNullable<RexField["choices"]>, question?: string): RexField =>
   ({ key, label, choices, question });
 
-export const ask = (field: RexField): RexStep => ({ kind: "field", field });
+export const ask = (field: RexField, fields?: RexField[]): RexStep => ({ kind: "field", field, fields });
 
 export function conditionsText(value: unknown): string {
   if (Array.isArray(value)) return value.filter(item => typeof item === "string").join("\n");

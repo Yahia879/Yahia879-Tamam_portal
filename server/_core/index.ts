@@ -48,6 +48,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import uploadRouter from "../upload";
+import { rexAudioRouter } from "../modules/rex/rex.audio-http";
 import pdfRouter from "../pdf";
 import { securityMiddleware } from "./security";
 import { isOneDriveConfigured, getAccessToken } from "../storage";
@@ -157,6 +158,7 @@ async function startServer() {
   registerOAuthRoutes(app);
   // Upload endpoint
   app.use("/api", uploadRouter);
+  app.use("/api", rexAudioRouter);
   // PDF export endpoint
   app.use("/api", pdfRouter);
   // tRPC API

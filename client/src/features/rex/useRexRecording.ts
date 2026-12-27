@@ -13,21 +13,25 @@ export function readBase64(blob: Blob): Promise<string> {
 }
 
 export function useRexRecording(
-  onRecording: (audio: { mimeType: AudioMime; audio: string }) => void,
+  onRecording: (blob: Blob) => void,
   onError: (message: string) => void,
 ) {
   const [stage, setStage] = useState<"idle" | "starting" | "recording">("idle");
   const recorder = useRef<MediaRecorder | null>(null);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const starting = useRef(false);
   const supported = Boolean(globalThis.MediaRecorder && navigator.mediaDevices?.getUserMedia);
 
   function release() {
     generation.current++;
+    starting.current = false;
     clearTimeout(timer.current);
     const active = recorder.current;
     recorder.current = null;
     if (!active) return;
+    active.onstop = null;
+    active.onerror = null;
     if (active.state !== "inactive") active.stop();
     active.stream.getTracks().forEach(track => track.stop());
   }
@@ -39,8 +43,9 @@ export function useRexRecording(
       recorder.current.stop();
       return;
     }
-    if (!supported || stage !== "idle") return;
+    if (!supported || starting.current || recorder.current) return;
     const current = ++generation.current;
+    starting.current = true;
     setStage("starting");
     let stream: MediaStream | undefined;
     try {
@@ -68,8 +73,7 @@ export function useRexRecording(
         try {
           const blob = new Blob(chunks, { type: mimeType });
           if (!blob.size || blob.size > 2_100_000) throw new Error("سجّل رسالة صوتية أقصر ثم حاول مجددًا.");
-          const audio = await readBase64(blob);
-          if (generation.current === current) onRecording({ audio, mimeType });
+          if (generation.current === current) onRecording(blob);
         } catch (error) {
           if (generation.current === current) onError((error as Error).message);
         } finally {
@@ -85,6 +89,8 @@ export function useRexRecording(
       recorder.current = null;
       setStage("idle");
       onError("تعذّر التسجيل. تحقّق من إذن الميكروفون أو اكتب رسالتك.");
+    } finally {
+      if (generation.current === current) starting.current = false;
     }
   }
 

@@ -62,12 +62,12 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   ];
   const values = { ...Object.fromEntries(Object.entries(prefill).filter((entry): entry is [string, string | number] => entry[1] != null && entry[1] !== "")), ...v };
   const missingProfile = missingField(profileFields, values);
-  if (missingProfile) return ask(missingProfile);
+  if (missingProfile) return ask(missingProfile, profileFields);
   const available = seasonalServiceIds.filter(service => season.settings.services[service].enabled
     && (portal.capacity.find(row => row.service === service)?.available ?? 0) > 0);
   const flags = available.map(service => select(`use.${service}`, `هل تحتاج خدمة ${seasonalServices[service].label}؟`, booleanOptions));
   const missingFlag = missingField(flags, v);
-  if (missingFlag) return ask(missingFlag);
+  if (missingFlag) return ask(missingFlag, flags);
   const selected = available.filter(service => v[`use.${service}`] === true);
   const extras: SeasonalExtraServiceItem[] = [];
   const disabledServices = seasonalServiceIds.filter(service => !season.settings.services[service].enabled);
@@ -98,14 +98,14 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   if (needCarpet && !men) {
     measurementFields.push(...dimensions("men", "مصلى الرجال"));
     const missing = missingField(measurementFields, v);
-    if (missing) return ask(missing);
+    if (missing) return ask(missing, measurementFields);
     men = { lengthCm: Math.round(Number(v.menLength) * 100), widthCm: Math.round(Number(v.menWidth) * 100) };
   }
   if (needCarpet && !women && mosque.hasPrayerHall) {
     const fields = dimensions("women", "مصلى النساء");
     measurementFields.push(...fields);
     const missing = missingField(fields, v);
-    if (missing) return ask(missing);
+    if (missing) return ask(missing, fields);
     women = { lengthCm: Math.round(Number(v.womenLength) * 100), widthCm: Math.round(Number(v.womenWidth) * 100) };
   }
   for (const service of selected) {
@@ -126,13 +126,13 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
     }
   }
   const notes: RexField = { key: "specialRequest", label: "طلب خاص أو ملاحظات إضافية", optional: true };
-  if (missingField([notes], v)) return ask(notes);
   if (v.pledge !== true) return ask(select("pledge", "التعهّد بصحة البيانات", [{ value: true, label: "أتعهد بصحة البيانات" }]));
   const snapshot = { city: String(values.city), district: String(values.district), address: String(values.address),
     worshippers: Number(values.worshippers), men, women };
   const services = selected.map(key => `${seasonalServices[key].label}: ${Number(requested[key]) / seasonalServices[key].scale} ${seasonalServices[key].unit}`);
   return {
     kind: "review",
+    fields: [...profileFields, ...measurementFields, notes],
     text: [`طلب مواسم — ${season.title}`, `المسجد: ${mosque.name}`,
       summary(profileFields, values), summary(measurementFields, v), ...services,
       ...extras.map(item => `خدمة إضافية: ${item.title} – ${item.quantity} ${item.unit}`), summary([notes], v), "تم التعهّد بصحة البيانات."]

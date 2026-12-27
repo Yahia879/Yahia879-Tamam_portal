@@ -100,38 +100,61 @@ export function invalidProviderResponse(operation: ProviderOperation, model: str
   return publicFailure(operation, new ProviderFailure("response"));
 }
 
+export function speechStreamFailure(model: string, detail: unknown) {
+  if (detail && typeof detail === "object") {
+    const { code, status } = detail as { code?: unknown; status?: unknown };
+    if (code === 429 || status === "RESOURCE_EXHAUSTED") return publicFailure("speech", new ProviderFailure("rate", 429));
+    if (code === 401 || code === 403 || status === "PERMISSION_DENIED" || status === "UNAUTHENTICATED") {
+      return publicFailure("speech", new ProviderFailure("credentials", code === 401 ? 401 : 403));
+    }
+  }
+  return invalidProviderResponse("speech", model);
+}
+
 export function canUseSpeechCompatibilityApi(error: unknown) {
   return error instanceof TRPCError && error.cause instanceof ProviderFailure && error.cause.reason === "request"
     && [400, 404, 405, 501].includes(error.cause.status ?? 0);
 }
 
-export async function providerRequest(operation: ProviderOperation, model: string, path: string, body: object, deadline: number) {
+export function canRetryWithoutStreaming(error: unknown) {
+  return canUseSpeechCompatibilityApi(error) || (error instanceof TRPCError && error.cause instanceof ProviderFailure
+    && ["timeout", "response", "network", "upstream"].includes(error.cause.reason));
+}
+
+type RequestOptions<T> = { signal?: AbortSignal; read?: (response: Response) => Promise<T>; streaming?: true };
+
+export async function providerRequest<T = unknown>(operation: ProviderOperation, model: string, path: string, body: object, deadline: number, options: RequestOptions<T> = {}) {
   const key = process.env.REX_GEMINI_API_KEY?.trim();
   if (!key) throw publicFailure(operation, new ProviderFailure("configuration"));
   const serialized = JSON.stringify(body);
   for (let attempt = 1; ; attempt++) {
+    options.signal?.throwIfAborted();
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw publicFailure(operation, new ProviderFailure("timeout"));
     try {
+      const timeout = AbortSignal.timeout(Math.min(options.streaming ? remaining : operations[operation].attemptMs, remaining));
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        headers: { "content-type": "application/json", "x-goog-api-key": key,
+          ...(options.streaming ? { accept: "text/event-stream" } : {}) },
         body: serialized,
         redirect: "error",
-        signal: AbortSignal.timeout(Math.min(operations[operation].attemptMs, remaining)),
+        signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
       });
       if (!response.ok) throw await httpFailure(response);
       try {
-        return await response.json() as unknown;
+        return options.read ? await options.read(response) : await response.json() as T;
       } catch (error) {
+        if (error instanceof TRPCError && error.cause instanceof ProviderFailure) throw error.cause;
         if (error instanceof SyntaxError) throw new ProviderFailure("response");
         throw error;
       }
     } catch (error) {
+      options.signal?.throwIfAborted();
       const failure = transportFailure(error);
       const backoff = 300 * 2 ** (attempt - 1) + Math.floor(Math.random() * 150);
       const waitMs = Math.max(backoff, failure.retryAfter ?? 0);
-      const retry = ["rate", "timeout", "network", "upstream", "response"].includes(failure.reason)
+      const retry = !options.streaming && ["rate", "timeout", "network", "upstream", "response"].includes(failure.reason)
         && attempt < (operation === "model" ? 2 : 3) && waitMs + (operation === "speech" ? 5000 : 1500) < deadline - Date.now();
       console.warn("[rex] Gemini request failed", {
         operation, model, api: path === "interactions" ? "interactions" : "generateContent", attempt,
@@ -139,7 +162,7 @@ export async function providerRequest(operation: ProviderOperation, model: strin
         retryAfterMs: failure.retryAfter, retryInMs: retry ? waitMs : undefined,
       });
       if (!retry) throw publicFailure(operation, failure);
-      await delay(waitMs);
+      await delay(waitMs, undefined, { signal: options.signal });
     }
   }
 }

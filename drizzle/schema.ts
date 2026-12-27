@@ -1,6 +1,7 @@
 import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, decimal, boolean, json, mediumtext, longtext, date, unique, datetime, foreignKey } from "drizzle-orm/mysql-core";
 import { relations } from "drizzle-orm";
 export { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons, mawasimWaterPurchases } from "./mawasim";
+export { rexConversations, rexConversationFiles } from "./rex";
 
 // ==================== الأدوار والحالات ====================
 

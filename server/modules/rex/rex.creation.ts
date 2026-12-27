@@ -20,7 +20,6 @@ export async function imamRestriction(api: RexApis, user: NonNullable<TrpcContex
 
 export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext["user"]>, draft: RexDraft): Promise<RexStep> {
   const values = draft.values;
-  const wizard = draft.requestWizard;
   const [programs, mosques] = await Promise.all([api.programs.getActive(), myApprovedMosques(api)]);
   if (!programs.length) return { kind: "reply", reply: { text: "لا توجد برامج طلب خدمة متاحة حاليًا." } };
   const mosqueChoices = mosques.map(mosque => ({ value: mosque.id, label: `${mosque.name}${mosque.city ? ` – ${mosque.city}` : ""}` }));
@@ -31,35 +30,14 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
     const requestedMosque = namedChoice(draft.context, mosques.map(row => ({ value: row.id, labels: [row.name] })));
     if (requestedProgram && values.program === undefined) values.program = requestedProgram;
     if (requestedMosque && values.mosqueId === undefined) values.mosqueId = requestedMosque;
-    const selected = programs.find(row => row.id === values.program);
-    if (wizard && selected && (!requiresMosque(selected) || values.mosqueId)) wizard.step = "details";
     draft.context = undefined;
     draft.hint = undefined;
   }
   const program = programs.find(row => row.id === values.program) || named;
   const mosque = mosques.find(row => row.id === values.mosqueId);
-  if (wizard && (wizard.step === "selection" || !program || (requiresMosque(program) && !mosque))) {
-    const returning = wizard.step !== "selection";
-    wizard.step = "selection";
-    if (named && values.program === undefined) values.program = named.id;
-    if (returning && !program) wizard.errors.program = "اختر خدمة من القائمة.";
-    if (returning && program && requiresMosque(program) && !mosque) wizard.errors.mosqueId = "اختر مسجدًا معتمدًا لهذه الخدمة.";
-    return {
-      kind: "form", mode: "selection", text: mosque ? `المسجد المختار ${mosque.name}. اختر نوع الخدمة للمتابعة.`
-        : program ? `الخدمة المختارة ${program.name}. اختر المسجد المطلوب إذا كانت الخدمة تتطلبه.`
-        : "اختر نوع الخدمة والمسجد المطلوب إذا كانت الخدمة تتطلبه.",
-      fields: [
-        select("program", "نوع الخدمة", programs.map(row => ({ value: row.id, label: row.name }))),
-        { ...select("mosqueId", "المسجد المطلوب", mosqueChoices), optional: true },
-      ],
-      requiredMosqueFor: programs.filter(requiresMosque).map(item => item.id),
-      ...(!mosqueChoices.length ? { target: { name: "newMosque" as const } } : {}),
-    };
-  }
-  if (!program && values.mosqueId === undefined && mosqueChoices.length) {
-    return ask(select("mosqueId", "المسجد المطلوب", [...mosqueChoices, { value: 0, label: "برنامج لا يتطلب مسجدًا مسجّلًا" }]));
-  }
-  if (!program) return ask(select("program", "نوع الخدمة المطلوبة", programs.map(row => ({ value: row.id, label: row.name }))));
+  const programField = select("program", "ما نوع الخدمة التي ترغب بطلبها؟", programs.map(row => ({ value: row.id, label: row.name })));
+  const mosqueField = select("mosqueId", "أي مسجد معتمد ترغب بطلب الخدمة له؟", mosqueChoices);
+  if (!program) return ask(programField, mosqueChoices.length ? [programField, mosqueField] : [programField]);
   const conditions = conditionsText(program.conditions);
   const terms = select("terms", `الشروط والأحكام لبرنامج ${program.name}`, [{ label: "أوافق على الشروط", value: true }],
     [program.description, conditions, conditions ? "هل توافق على هذه الشروط؟" : `هل توافق على تقديم الطلب ضمن ضوابط برنامج ${program.name}؟`].filter(Boolean).join("\n\n"));
@@ -81,7 +59,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
   const needsMosque = requiresMosque(program);
   if (needsMosque && !mosque) {
     if (!mosqueChoices.length) return { kind: "reply", reply: { text: "هذا البرنامج يحتاج مسجدًا معتمدًا من مساجدك. يمكنك إضافة مسجد ومتابعة اعتماده.", target: { name: "newMosque" } } };
-    return ask(select("mosqueId", "المسجد المعتمد المطلوب", mosqueChoices));
+    return ask(mosqueField);
   }
   if (program.id === "sedana" && mosque) {
     const inquiry = await api.sedana.getMyInquiryStatus({ mosqueId: mosque.id });
@@ -97,7 +75,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
   const config = await api.forms.getServiceFormConfig({ serviceId: program.id });
   const rows = config.fields.filter(field => field.isActive && field.id !== "mosqueId").sort((a, b) => a.order - b.order);
   const fields: RexField[] = [];
-  let volunteerDeclined = false;
+  let volunteerField: RexField | undefined;
   const programData: Record<string, unknown> = Object.create(null);
   if (needsMosque && mosque) {
     for (const key of ["city", "district", "address", "hasPrayerHall"] as const) {
@@ -124,19 +102,19 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
       if (!question.choices?.length) question.choices = [{ label: "نعم", value: "yes" }, { label: "لا", value: "no" }];
       if (values[question.key] === "no" || values[question.key] === false) {
         question.question = [question.question, "إكمال هذا الطلب يتطلب الموافقة على التطوع والمتابعة."].filter(Boolean).join("\n");
-        if (!wizard) return ask(question);
-        volunteerDeclined = true;
+        volunteerField = question;
       }
     }
     const existing = programData[field.id];
     if (typeof existing === "string" || typeof existing === "number" || typeof existing === "boolean") {
       const display = typeof existing === "boolean" ? (existing ? "نعم" : "لا") : existing;
       question.question = [question.question, `القيمة المسجّلة للمسجد: ${display}`].filter(Boolean).join("\n");
-      if (wizard && values[question.key] === undefined) {
-        const matching = question.choices?.find(option => option.value === existing);
+      if (values[question.key] === undefined) {
+        const matching = question.choices?.find(option => option.value === existing
+          || (typeof existing === "boolean" && (option.value === (existing ? "yes" : "no") || option.label === display)));
         const prefill = question.kind === "number" ? Number(existing) : existing;
         if (matching || (!question.choices && !missingField([question], { [question.key]: prefill }))) {
-          values[question.key] = prefill;
+          values[question.key] = matching?.value ?? prefill;
         }
       }
     }
@@ -148,16 +126,8 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
     const answer = values[question.key];
     if (answer !== undefined && answer !== "") programData[field.id] = answer;
   }
-  if (wizard) {
-    if (volunteerDeclined) wizard.errors["data.willingToVolunteer"] = "يلزم الموافقة للمتابعة.";
-    if (wizard.step !== "review" || missingField(fields.filter(field => !field.optional), values) || Object.keys(wizard.errors).length) {
-      wizard.step = "details";
-      return { kind: "form", mode: "details", text: `البيانات الأساسية لطلب ${program.name}. أكمل الخانات الإلزامية ثم راجع الطلب قبل الإرسال.`, fields };
-    }
-  } else {
-    const missing = missingField(fields, values);
-    if (missing) return ask(missing);
-  }
+  const missing = volunteerField ?? missingField(fields.filter(field => !field.optional), values);
+  if (missing) return ask(missing, fields);
   const locationFields = [
     { key: "data.city", label: "المدينة" }, { key: "data.district", label: "الحي" },
     { key: "data.address", label: "العنوان" }, { key: "data.mosqueArea", label: "مساحة المسجد" },
@@ -168,6 +138,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
   const priority = values["data.urgencyLevel"];
   return {
     kind: "review",
+    fields,
     text: [`تقديم طلب ${program.name}`, needsMosque && mosque ? `المسجد: ${mosque.name} – ${mosque.city}` : "هذا البرنامج لا يتطلب مسجدًا مسجّلًا.",
       summary(reviewFields, reviewValues, true), conditions ? `الشروط التي وافقت عليها:\n${conditions}` : ""].filter(Boolean).join("\n"),
     execute: async () => {
@@ -201,42 +172,37 @@ export async function mosqueRegistration(api: RexApis, user: NonNullable<TrpcCon
   if (stats.pending >= 1 + (user.mosqueExemptions ?? 0)) {
     return { kind: "reply", reply: { text: "بلغت الحد المسموح للمساجد التي تنتظر الاعتماد. يمكنك متابعة حالة مساجدك من القائمة.", target: { name: "mosques" } } };
   }
-  const wizard = draft.mosqueWizard;
-  if (!wizard) {
-    return { kind: "reply", reply: { text: "افتح نموذج «تسجيل مسجد جديد» وحدّد موقع المسجد على الخريطة.", target: { name: "newMosque" } } };
-  }
-
   const values = draft.values;
   const category = await api.categories.getCategoryByType({ type: "city" });
   const cities = Array.from(new Set(category?.values?.filter(row => row.isActive !== false)
     .map(row => row.nameAr || row.name).filter(Boolean) ?? []));
   const cityField: RexField = {
-    key: "city", label: "المدينة", section: "geography", min: 2, max: 100,
+    key: "city", label: "المدينة", min: 2, max: 100,
     ...(cities.length ? { choices: cities.map(city => ({ value: city, label: city })) } : {}),
   };
-  const name: RexField = { key: "name", label: "اسم المسجد", section: "basic", min: 2, max: 255 };
-  const dimension = (key: string, label: string, section: RexField["section"]): RexField =>
-    ({ key, label, section, kind: "number", min: 0.01, max: 1000 });
-  const womenSection = { section: "additional" as const, visibleWhen: { key: "hasPrayerHall", value: true } };
+  const name: RexField = { key: "name", label: "اسم المسجد", min: 2, max: 255 };
+  const dimension = (key: string, label: string): RexField =>
+    ({ key, label, kind: "number", min: 0.01, max: 1000 });
+  const womenSection = { visibleWhen: { key: "hasPrayerHall", value: true } };
   const fields: RexField[] = [
     name,
-    { ...select("mosqueType", "نوع المسجد", [...MOSQUE_TYPES]), section: "basic" },
-    { key: "capacity", label: "السعة التقديرية (عدد المصلين)", section: "basic", kind: "number", min: 1, max: 2_147_483_647, integer: true },
-    dimension("menLength", "طول المسجد بالمتر", "basic"),
-    dimension("menWidth", "عرض المسجد بالمتر", "basic"),
-    { key: "mosqueAge", label: "عمر المسجد بالسنوات", section: "basic", kind: "number", min: 1, max: 2_147_483_647, integer: true, optional: true },
+    select("mosqueType", "نوع المسجد", [...MOSQUE_TYPES]),
+    { key: "capacity", label: "السعة التقديرية (عدد المصلين)", kind: "number", min: 1, max: 2_147_483_647, integer: true },
+    dimension("menLength", "طول المسجد بالمتر"),
+    dimension("menWidth", "عرض المسجد بالمتر"),
+    { key: "mosqueAge", label: "عمر المسجد بالسنوات", kind: "number", min: 1, max: 2_147_483_647, integer: true, optional: true },
     cityField,
-    { key: "district", label: "الحي", section: "geography", max: 100, optional: true },
-    { key: "governorate", label: "المحافظة / المنطقة", section: "geography", max: 100, optional: true },
-    { key: "center", label: "المركز", section: "geography", max: 100, optional: true },
-    { key: "address", label: "العنوان أو الوصف المباشر", section: "geography", max: 900, optional: true },
-    { key: "location", label: "موقع المسجد على الخريطة", section: "geography", kind: "location" },
-    { ...select("hasPrayerHall", "هل يوجد مصلى للنساء؟", booleanOptions), section: "additional", optional: true },
-    { ...dimension("womenLength", "طول مصلى النساء بالمتر", "additional"), ...womenSection },
-    { ...dimension("womenWidth", "عرض مصلى النساء بالمتر", "additional"), ...womenSection },
+    { key: "district", label: "الحي", max: 100, optional: true },
+    { key: "governorate", label: "المحافظة / المنطقة", max: 100, optional: true },
+    { key: "center", label: "المركز", max: 100, optional: true },
+    { key: "address", label: "العنوان أو الوصف المباشر", max: 900, optional: true },
+    { ...select("hasPrayerHall", "هل يوجد مصلى للنساء؟", booleanOptions), optional: true },
+    { ...dimension("womenLength", "طول مصلى النساء بالمتر"), ...womenSection },
+    { ...dimension("womenWidth", "عرض مصلى النساء بالمتر"), ...womenSection },
     { key: "womenCapacity", label: "سعة مصلى النساء", kind: "number", min: 1, max: 2_147_483_647, integer: true, optional: true, ...womenSection },
     { key: "womenNotes", label: "ملاحظات مصلى النساء", multiline: true, optional: true, ...womenSection },
-    { key: "notes", label: "ملاحظات أو مواصفات خاصة للمسجد", section: "additional", multiline: true, optional: true },
+    { key: "notes", label: "ملاحظات أو مواصفات خاصة للمسجد", multiline: true, optional: true },
+    { key: "location", label: "حدّد موقع المسجد على الخريطة", kind: "location" },
   ];
 
   if (draft.context) {
@@ -256,19 +222,11 @@ export async function mosqueRegistration(api: RexApis, user: NonNullable<TrpcCon
 
   const activeFields = fields.filter(field => isRexFieldVisible(field, values));
   const location = readMosqueMapPoint(values.location);
-  if (values.location && !location) wizard.errors.location = "حدّد نقطة صالحة على الخريطة.";
   if (cities.length && values.city && !cities.includes(String(values.city))) {
     delete values.city;
-    wizard.errors.city = "اختر المدينة من دليل المنصة.";
   }
   const missing = missingField(activeFields.filter(field => !field.optional), values);
-  if (wizard.step !== "review" || missing || !location || Object.keys(wizard.errors).length) {
-    wizard.step = "details";
-    return {
-      kind: "form", mode: "mosque", fields,
-      text: "أكمل الحقول الإلزامية في نموذج تسجيل المسجد وحدّد موقعه على الخريطة. الحقول الاختيارية متاحة عند الحاجة.",
-    };
-  }
+  if (missing || !location) return ask(missing ?? fields[fields.length - 1], fields);
 
   const hasPrayerHall = values.hasPrayerHall === true;
   const menLengthCm = Math.round(Number(values.menLength) * 100);
@@ -295,6 +253,7 @@ export async function mosqueRegistration(api: RexApis, user: NonNullable<TrpcCon
   };
   return {
     kind: "review",
+    fields,
     text: [
       "إرسال تسجيل المسجد للمراجعة",
       summary(activeFields.filter(field => field.kind !== "location"), { ...values, hasPrayerHall }),

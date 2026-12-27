@@ -1,5 +1,5 @@
-export type Entry<T> = { text: string; turn?: T };
-export type Conversation<T> = { id: string; title: string; updatedAt: number; userNamed?: boolean; entries: Entry<T>[] };
+export type Entry<T> = { text: string; role?: 'user' | 'assistant'; turn?: T };
+export type Conversation<T> = { id: string; title: string; updatedAt: number; userNamed?: boolean; revision?: number; entries: Entry<T>[] };
 
 const titleLimit = 64;
 const dateFormat = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -59,6 +59,38 @@ export function saveConversation<T extends { topic?: string }>(items: Conversati
 export function renameConversation<T>(items: Conversation<T>[], id: string, title: string) {
   const clean = title.replace(/\s+/g, ' ').trim().slice(0, titleLimit);
   return clean ? items.map(item => item.id === id ? { ...item, title: clean, userNamed: true } : item) : items;
+}
+
+export function knownHistory<T>(items: Conversation<T>[]) {
+  return items.flatMap(item => item.revision === undefined ? [] : [{ id: item.id, revision: item.revision }]).slice(0, 30);
+}
+
+export function legacyHistory<T extends { sessionId: string; messageId: string }>(items: Conversation<T>[]) {
+  return items.filter(item => item.revision === undefined && item.entries.length > 0).slice(0, 30).map(item => {
+    const latest = item.entries.at(-1)?.turn;
+    return {
+      id: item.id, title: item.title.slice(0, 64), userNamed: item.userNamed, updatedAt: item.updatedAt,
+      sessionId: latest?.sessionId, messageId: latest?.messageId,
+      entries: item.entries.slice(-100).map(entry => ({ text: entry.text.slice(0, 40_000),
+        role: entry.role ?? (entry.turn ? 'assistant' as const : 'user' as const) })),
+    };
+  });
+}
+
+export function putHistory<T>(items: Conversation<T>[], item: Conversation<T>) {
+  const current = items.find(row => row.id === item.id);
+  if ((current?.revision ?? -1) > (item.revision ?? -1)) return items;
+  return [item, ...items.filter(row => row.id !== item.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+}
+
+export function mergeHistory<T>(items: Conversation<T>[], before: Conversation<T>[], remote: {
+  ids: string[]; changed: Conversation<T>[];
+}) {
+  const previous = new Map(before.map(item => [item.id, item]));
+  const ids = new Set(remote.ids);
+  let result = items.filter(item => ids.has(item.id) || previous.get(item.id)?.revision !== item.revision || !previous.has(item.id));
+  for (const item of remote.changed) result = putHistory(result, item);
+  return result;
 }
 
 export function replyProgress(input: object, drafting: boolean) {
