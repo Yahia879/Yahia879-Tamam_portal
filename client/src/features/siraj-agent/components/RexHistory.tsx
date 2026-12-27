@@ -3,13 +3,16 @@ import { Button } from "@/components/ui/button";
 import { groupHistory, timeFormat, type Conversation } from "../utils/historyModel";
 import { SirajIcon } from "./SirajIcon";
 
-export function RexHistory<T>({ history, active, onOpen, onNew, onRename, onDelete }: {
+export function RexHistory<T>({ history, active, hasMore, loadingMore, onOpen, onNew, onRename, onDelete, onLoadMore }: {
   history: Conversation<T>[];
   active?: string;
+  hasMore?: boolean;
+  loadingMore?: boolean;
   onOpen: (item: Conversation<T>) => void;
   onNew: () => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  onLoadMore?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [actions, setActions] = useState<string>();
@@ -99,6 +102,13 @@ export function RexHistory<T>({ history, active, onOpen, onNew, onRename, onDele
             ))}
           </section>
         ))}
+        {hasMore && onLoadMore && (
+          <div className="siraj-load-more">
+            <Button type="button" variant="outline" className="siraj-outline" disabled={loadingMore} onClick={onLoadMore}>
+              {loadingMore ? "جاري التحميل…" : "عرض المزيد"}
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );
