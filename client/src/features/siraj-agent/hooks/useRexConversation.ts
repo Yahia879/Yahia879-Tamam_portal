@@ -23,6 +23,10 @@ export function useRexConversation(userId: number, visible: boolean) {
   const revision = useRef<number | undefined>(undefined);
   const historyOperation = useRef(0);
   const syncing = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const loadedExtraPages = useRef(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [pending, setPending] = useState<{ label?: string; status: string }>();
   const conversation = useRef<string | undefined>(undefined);
@@ -32,7 +36,7 @@ export function useRexConversation(userId: number, visible: boolean) {
   const transcriptRequest = useRef<AbortController | null>(null);
   const [transcribing, setTranscribing] = useState(false);
   const [attaching, setAttaching] = useState(false);
-  const { config, turn, transcribe, speech, fetchHistory, importHistory, renameStoredHistory,
+  const { config, turn, transcribe, speech, fetchHistory, fetchHistoryPage, importHistory, renameStoredHistory,
     removeStoredHistory, refreshRequesterData } = useRexApi(visible);
   const playback = useRexPlayback(setFailure);
   const speaker = playback.speaker;
@@ -60,7 +64,10 @@ export function useRexConversation(userId: number, visible: boolean) {
   }, setFailure);
 
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(history)); } catch { /* The current session stays usable. */ }
+    try {
+      const cached = [...history].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+      localStorage.setItem(storageKey, JSON.stringify(cached));
+    } catch { /* The current session stays usable. */ }
   }, [history, storageKey]);
 
   useEffect(() => {
@@ -76,7 +83,10 @@ export function useRexConversation(userId: number, visible: boolean) {
         for (let i = 0; i < legacy.length && !closed; i += 3) await importHistory(legacy.slice(i, i + 3));
         if (closed) return;
         const result = await fetchHistory(knownHistory(before));
-        if (!closed && generation === historyOperation.current) setHistory(items => mergeHistory(items, before, result));
+        if (!closed && generation === historyOperation.current) {
+          setHistory(items => mergeHistory(items, before, result));
+          if (!loadedExtraPages.current) setHasMoreHistory(Boolean(result.hasMore));
+        }
       } catch {
         // Keep the local view usable while sync is temporarily unavailable.
       } finally {
@@ -198,6 +208,28 @@ export function useRexConversation(userId: number, visible: boolean) {
     setFailure("");
   }
 
+  async function loadMoreHistory() {
+    if (loadingMoreRef.current || !config.data?.historySync) return;
+    const synced = historyRef.current
+      .filter(item => item.revision !== undefined)
+      .sort((a, b) => a.updatedAt - b.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const oldest = synced[0];
+    if (!oldest) { setHasMoreHistory(false); return; }
+    loadingMoreRef.current = true;
+    setLoadingMoreHistory(true);
+    try {
+      const page = await fetchHistoryPage({ beforeUpdatedAt: oldest.updatedAt, beforeId: oldest.id, limit: 20 });
+      loadedExtraPages.current = true;
+      setHistory(items => page.items.reduce((acc, item) => putHistory(acc, item), items));
+      setHasMoreHistory(page.hasMore);
+    } catch (error) {
+      setFailure((error as Error).message);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreHistory(false);
+    }
+  }
+
   async function deleteConversation(id: string) {
     historyOperation.current++;
     try {
@@ -248,5 +280,6 @@ export function useRexConversation(userId: number, visible: boolean) {
     pending, failure, setFailure, reply, busy, transcribing, attaching, voice: config.data?.voice,
     recording, speaker, audioElement: playback.element, send, play, stopPlayback, attach,
     switchConversation, deleteConversation, renameStoredConversation,
+    hasMoreHistory, loadingMoreHistory, loadMoreHistory,
   };
 }
