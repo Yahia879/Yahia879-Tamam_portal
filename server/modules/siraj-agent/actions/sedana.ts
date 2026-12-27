@@ -16,7 +16,7 @@ export async function sedanaBasket(api: RexApis, draft: RexDraft, mosque: Sedana
     return ask(select("terms", "الموافقة على شروط سدانة", [{ value: true, label: "أوافق على الشروط" }],
       [program.description, conditions, "هل توافق على تقديم الطلب ضمن ضوابط سدانة؟"].filter(Boolean).join("\n\n")));
   }
-  const { values: catalog } = await api.categories.getCategoryByType({ type: "sedana_items" });
+  const catalog = (await api.categories.getCategoryByType({ type: "sedana_items" }))?.values ?? [];
   const basketItems: SedanaBasketItem[] = [];
   for (let index = 0; index < 20; index++) {
     const prefix = `sedana.${index}.`;
