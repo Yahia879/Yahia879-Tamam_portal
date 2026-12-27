@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import type { RexTarget } from "../../../../../server/modules/siraj-agent/siraj-
 import { RexMapPrompt } from "./RexMapPrompt";
 import { RexHistory } from "./RexHistory";
 import { SirajIcon } from "./SirajIcon";
+import { SirajMessageText } from "./SirajMessageText";
 import { useRexConversation } from "../hooks/useRexConversation";
 import "./siraj.css";
 
@@ -248,23 +249,6 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
         )}
         <audio ref={audioElement} />
       </aside>
-    </>
-  );
-}
-
-function SirajMessageText({ text }: { text: string }) {
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const isLong = text.length > 320 || text.split("\n").length > 8;
-  return (
-    <>
-      <p id={id} className="siraj-message-text" data-collapsed={isLong && !expanded}>{text}</p>
-      {isLong && (
-        <button type="button" className="siraj-expand-toggle" aria-expanded={expanded} aria-controls={id}
-          onClick={() => setExpanded(value => !value)}>
-          {expanded ? "عرض أقل" : "عرض أكثر"}
-        </button>
-      )}
     </>
   );
 }
