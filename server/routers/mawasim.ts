@@ -1107,6 +1107,12 @@ export const mawasimRouter = router({
     const db = await database();
     try {
       const txResult = await db.transaction(async tx => {
+        if (isRequester) {
+          // The active-request restriction applies across seasons for the same account.
+          const [account] = await tx.select({ status: users.status, deletedAt: users.deletedAt }).from(users)
+            .where(eq(users.id, ctx.user.id)).limit(1).for("update");
+          if (account?.status !== "active" || account.deletedAt) denied();
+        }
         const season = await lockedSeason(tx, input.seasonId);
         if (!season.isOpen) invalid("التسجيل لهذا الموسم مغلق.");
         const [mosque] = await tx.select({
@@ -1192,6 +1198,12 @@ export const mawasimRouter = router({
           selected++;
           if (!season.settings.services[row.service].enabled) {
             invalid("الخدمة " + seasonalServices[row.service].label + " غير مفعّلة في هذا الموسم.");
+          }
+          if (isRequester && row.available <= 0) {
+            invalid("نفدت الكمية المتاحة لخدمة " + seasonalServices[row.service].label + ".");
+          }
+          if (isRequester && seasonalServices[row.service].unit === "مسجد" && amount !== 1) {
+            invalid("خدمة " + seasonalServices[row.service].label + " تُطلب مرة واحدة للمسجد المحدد.");
           }
         }
         if (extraServices?.length) {

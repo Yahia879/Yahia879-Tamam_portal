@@ -10,6 +10,12 @@ export const seasonalServices = {
 export type SeasonalService = keyof typeof seasonalServices;
 export const seasonalServiceIds = Object.keys(seasonalServices) as SeasonalService[];
 
+export const SEASONAL_PRE_SUBMIT_NOTICE =
+  "نؤكد على أن التسجيل الحالي لحصر الاحتياج فقط، وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير.";
+export const SEASONAL_SUBMISSION_NOTICE =
+  "تم تسجيل طلبكم ونؤكد على أن التسجيل الحالي لحصر الاحتياج فقط وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير";
+export const SEASONAL_PLEDGE = "أتعهد بصحة البيانات والالتزام بالإجراءات والتصاريح بالتنسيق مع الجمعية.";
+
 export const MAWASIM_NOTIFICATION_RELATED_TYPE = "mawasim_request";
 export const MAWASIM_APPROVAL_TRIGGER = "beneficiary_mawasim_request_approved";
 export const MAWASIM_APPROVAL_REVOKED_TRIGGER = "beneficiary_mawasim_request_approval_revoked";
@@ -114,7 +120,8 @@ export function mayApplyForSeason(user: { role: string; status: string; requeste
     (delegated || (ownsMosque && ["imam", "muezzin", "إمام", "مؤذن"].includes(user.requesterType ?? "")));
 }
 
-const quantity = z.number().int().min(0).max(100_000_000);
+export const SEASONAL_MAX_REQUEST_QUANTITY = 100_000_000;
+const quantity = z.number().int().min(0).max(SEASONAL_MAX_REQUEST_QUANTITY);
 export const seasonalQuantitiesSchema = z.partialRecord(z.enum(seasonalServiceIds), quantity);
 export type SeasonalQuantities = z.infer<typeof seasonalQuantitiesSchema>;
 const serviceLimits = z.object({

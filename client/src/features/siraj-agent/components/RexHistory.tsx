@@ -63,7 +63,7 @@ export function RexHistory<T>({ history, active, hasMore, loadingMore, onOpen, o
                     <span className="siraj-shortcut-icon"><SirajIcon name="chat" /></span>
                     <span className="siraj-history-copy">
                       <strong>{item.title}</strong>
-                      <span>{item.entries.at(-1)?.text || "محادثة مع الوكيل سِراج"}</span>
+                      <span>{item.entries.at(-1)?.text || "محادثة مع الوكيل عِمار"}</span>
                     </span>
                     {item.updatedAt > 0 && <time dateTime={new Date(item.updatedAt).toISOString()}>{timeFormat.format(item.updatedAt)}</time>}
                   </button>

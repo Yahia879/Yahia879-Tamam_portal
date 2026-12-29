@@ -3,7 +3,7 @@ type Message = { sessionId: string; messageId: string };
 async function readableResponse(response: Response) {
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
-  throw new Error(typeof data.error === "string" ? data.error : "تعذّر الاتصال بخدمة صوت سِراج.");
+  throw new Error(typeof data.error === "string" ? data.error : "تعذّر الاتصال بخدمة صوت عِمار.");
 }
 
 export async function readBufferedRexSpeech(message: Message, signal: AbortSignal) {

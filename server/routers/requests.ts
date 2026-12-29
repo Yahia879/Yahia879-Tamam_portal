@@ -1,3 +1,4 @@
+import { latestSedanaQualification, lockRequesterSubmission, requireSedanaMosque, validateSedanaBasket, type RequesterSubmissionTx } from "../modules/sedana/requester-submission";
 import { z } from "zod";
 import { router, publicProcedure, protectedProcedure } from "../_core/trpc";
 import { permissionProcedure, checkPermission, calculateUserPermissions } from "../permissions";
@@ -7,6 +8,7 @@ import { requestListAccess } from "../../shared/requestPermissions";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { 
+  sedanaInquiries,
   mosqueRequests, 
   requestAttachments, 
   requestComments, 
@@ -284,7 +286,7 @@ export async function verifyFinalPaymentDisbursedBeforeClose(
 
 // دالة إنشاء رقم طلب فريد بمنهجية سنوية
 async function generateRequestNumber(
-  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  db: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select" | "update" | "insert">,
   programType: string
 ): Promise<string> {
   const currentYear = new Date().getFullYear();
@@ -466,93 +468,118 @@ export const requestsRouter = router({
         });
       }
 
-      if (isRequester) {
-        const [userRow] = await db
-          .select({ requesterType: users.requesterType })
-          .from(users)
-          .where(eq(users.id, ctx.user.id))
-          .limit(1);
+      const isSedanaRequester = isRequester && input.programType === "sedana";
+      const createRequest = async (store: typeof db | RequesterSubmissionTx, requesterType?: string | null) => {
+        if (isRequester) {
+          if (requesterType === "imam") {
+            const previousRequests = await store
+              .select({
+                status: mosqueRequests.status,
+                createdAt: mosqueRequests.createdAt
+              })
+              .from(mosqueRequests)
+              .where(eq(mosqueRequests.userId, ctx.user.id))
+              .orderBy(desc(mosqueRequests.createdAt))
+              .limit(1);
 
-        if (userRow && userRow.requesterType === "imam") {
-          const previousRequests = await db
-            .select({ 
-              status: mosqueRequests.status,
-              createdAt: mosqueRequests.createdAt 
-            })
-            .from(mosqueRequests)
-            .where(eq(mosqueRequests.userId, ctx.user.id))
-            .orderBy(desc(mosqueRequests.createdAt))
-            .limit(1);
-
-          if (previousRequests.length > 0) {
-            const latestRequest = previousRequests[0];
-            if (latestRequest.status !== "completed" && latestRequest.status !== "rejected") {
-              // التحقق من وجود استثناء معتمد تم إنشاؤه بعد الطلب الأخير
-              const activeException = await db
-                .select()
-                .from(requestExceptions)
-                .where(
-                  and(
-                    eq(requestExceptions.userId, ctx.user.id),
-                    eq(requestExceptions.status, "approved"),
-                    gt(requestExceptions.createdAt, latestRequest.createdAt)
+            if (previousRequests.length > 0) {
+              const latestRequest = previousRequests[0];
+              if (latestRequest.status !== "completed" && latestRequest.status !== "rejected") {
+                // التحقق من وجود استثناء معتمد تم إنشاؤه بعد الطلب الأخير
+                const activeException = await store
+                  .select()
+                  .from(requestExceptions)
+                  .where(
+                    and(
+                      eq(requestExceptions.userId, ctx.user.id),
+                      eq(requestExceptions.status, "approved"),
+                      gt(requestExceptions.createdAt, latestRequest.createdAt)
+                    )
                   )
-                )
-                .limit(1);
+                  .limit(1);
 
-              if (activeException.length === 0) {
-                throw new TRPCError({
-                  code: "FORBIDDEN",
-                  message: "لا يمكنك تقديم طلب جديد لوجود طلب سابق قيد المعالجة ولم يكتمل بعد"
-                });
+                if (activeException.length === 0) {
+                  throw new TRPCError({
+                    code: "FORBIDDEN",
+                    message: "لا يمكنك تقديم طلب جديد لوجود طلب سابق قيد المعالجة ولم يكتمل بعد"
+                  });
+                }
               }
             }
           }
         }
-      }
 
-      // التحقق من وجود المسجد (برنامج بنيان والبرامج التي لا تتطلب مسجداً)
-      let mosqueData = null;
-      
-      // جلب إعدادات البرنامج من قاعدة البيانات
-      const [programConfig] = await db.select().from(programs).where(eq(programs.id, input.programType)).limit(1);
-      
-      // إذا لم يوجد البرنامج في القاعدة (قد يكون من الثوابت القديمة)، نستخدم المنطق القديم للتوافق
-      const requiresMosque = programConfig ? programConfig.requiresMosque : (input.programType !== "bunyan");
+        // التحقق من وجود المسجد (برنامج بنيان والبرامج التي لا تتطلب مسجداً)
+        let mosqueData = null;
 
-      if (requiresMosque) {
-        // البرامج التي تتطلب مسجد موجود
-        if (!input.mosqueId) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "يجب اختيار مسجد لهذا البرنامج" });
+        // جلب إعدادات البرنامج من قاعدة البيانات
+        const [programConfig] = await store.select().from(programs).where(eq(programs.id, input.programType)).limit(1);
+
+        // إذا لم يوجد البرنامج في القاعدة (قد يكون من الثوابت القديمة)، نستخدم المنطق القديم للتوافق
+        const requiresMosque = isSedanaRequester || (programConfig ? programConfig.requiresMosque : input.programType !== "bunyan");
+
+        if (requiresMosque) {
+          // البرامج التي تتطلب مسجد موجود
+          if (!input.mosqueId) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "يجب اختيار مسجد لهذا البرنامج" });
+          }
+          const mosque = await store.select().from(mosques).where(eq(mosques.id, input.mosqueId)).limit(1);
+          if (mosque.length === 0) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "المسجد غير موجود" });
+          }
+          mosqueData = mosque[0];
         }
-        const mosque = await db.select().from(mosques).where(eq(mosques.id, input.mosqueId)).limit(1);
-        if (mosque.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "المسجد غير موجود" });
+
+        // التحقق من اعتماد المسجد (فقط إذا كان البرنامج يتطلب مسجد)
+        if (mosqueData && mosqueData.approvalStatus !== "approved" && ctx.user.role === "service_requester") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "المسجد غير معتمد بعد" });
         }
-        mosqueData = mosque[0];
-      }
 
-      // التحقق من اعتماد المسجد (فقط إذا كان البرنامج يتطلب مسجد)
-      if (mosqueData && mosqueData.approvalStatus !== "approved" && ctx.user.role === "service_requester") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "المسجد غير معتمد بعد" });
-      }
+        let inquiryId: number | undefined;
+        if (isSedanaRequester) {
+          // The requester path holds an account lock until request and qualification commit.
+          const tx = store as RequesterSubmissionTx;
+          await requireSedanaMosque(tx, ctx.user.id, input.mosqueId!);
+          const inquiry = await latestSedanaQualification(tx, ctx.user.id, input.mosqueId!);
+          if (inquiry?.status !== "approved") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "يلزم اعتماد تأهيل سدانة لهذا المسجد قبل تقديم الطلب." });
+          }
+          if (inquiry.completedRequestId) {
+            throw new TRPCError({ code: "CONFLICT", message: "سبق تقديم طلب سدانة باستخدام تأهيل هذا المسجد. تابع الطلب من «طلباتي»." });
+          }
+          await validateSedanaBasket(tx, input.programData?.basketItems);
+          inquiryId = inquiry.id;
+        }
+        const requestNumber = await generateRequestNumber(store, input.programType);
 
-      const requestNumber = await generateRequestNumber(db, input.programType);
-      const programDataJson = input.programData ? JSON.stringify(input.programData) : null;
+        const result = await store.insert(mosqueRequests).values({
+          requestNumber,
+          mosqueId: requiresMosque ? input.mosqueId : null,
+          userId: ctx.user.id,
+          programType: input.programType,
+          currentStage: "submitted",
+          status: "pending",
+          priority: input.priority,
+          programData: input.programData || {},
+          descriptiveName: input.descriptiveName || null,
+        });
 
-      const result = await db.insert(mosqueRequests).values({
-        requestNumber,
-        mosqueId: requiresMosque ? input.mosqueId : null,
-        userId: ctx.user.id,
-        programType: input.programType,
-        currentStage: "submitted",
-        status: "pending",
-        priority: input.priority,
-        programData: input.programData || {},
-        descriptiveName: input.descriptiveName || null,
-      });
-
-      const requestId = Number(result[0].insertId);
+        const requestId = Number(result[0].insertId);
+        if (inquiryId !== undefined) {
+          await store.update(sedanaInquiries).set({ completedRequestId: requestId })
+            .where(and(eq(sedanaInquiries.id, inquiryId), eq(sedanaInquiries.userId, ctx.user.id)));
+        }
+        return { requestNumber, requestId, mosqueData };
+      };
+      const { requestNumber, requestId, mosqueData } = isRequester
+        ? await db.transaction(async tx => {
+          const account = await lockRequesterSubmission(tx, ctx.user.id);
+          if (isSedanaRequester && (account?.status !== "active" || account.deletedAt)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "التقديم على سدانة متاح لحسابات المستفيدين النشطة." });
+          }
+          return createRequest(tx, account?.requesterType);
+        })
+        : await createRequest(db);
 
       // إضافة سجل في تاريخ الطلب
       await db.insert(requestHistory).values({

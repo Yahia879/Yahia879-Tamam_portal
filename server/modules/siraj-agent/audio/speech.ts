@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatAgentBrand } from "../siraj-agent.contract";
 import { generate, modelName } from "../providers/gemini";
 import { canRetryWithoutStreaming, canUseSpeechCompatibilityApi, invalidProviderResponse, providerRequest, speechStreamFailure } from "../providers/gemini-transport";
 
@@ -27,8 +28,8 @@ export function pcmToWav(pcm: Buffer, sampleRate = 24_000) {
 }
 
 const speechModel = () => modelName(process.env.REX_GEMINI_TTS_MODEL, "gemini-3.8-flash-lite-tts");
-const speechText = (text: string) => text.replace(/((?:ال|لل)وكيل )سراج(?![ء-يً-ْٰ])/g, "$1سِراج");
-const style = "Read verbatim with clear Saudi Arabian Arabic (ar-SA) pronunciation, using natural Saudi Gulf intonation for this turn. Keep the Fenrir timbre. Pronounce سِراج as Sirāj, with a short i after s.";
+const speechText = formatAgentBrand;
+const style = "Read verbatim with clear Saudi Arabian Arabic (ar-SA) pronunciation, using natural Saudi Gulf intonation for this turn. Keep the Fenrir timbre. Pronounce عِمار as ʿImār, with a short i after the initial Arabic ʿayn.";
 const voice = "Fenrir";
 const sampleRate = 24_000;
 const maxAudioBytes = 6_000_000;

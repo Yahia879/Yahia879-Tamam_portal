@@ -39,7 +39,8 @@ function makeSelectChain(table: any, columns: any) {
     if (table === mawasimSeasons) return state.seasons;
     if (table === mawasimGrants) return isForUpdate ? state.submitGrants : state.grants;
     if (table === mosques) return isForUpdate ? (state.submitMosque ? [state.submitMosque] : []) : state.eligibleMosques;
-    if (table === users) return state.candidateUsers;
+    if (table === users) return columns && "deletedAt" in columns && Object.keys(columns).length === 2
+      ? [{ status: "active", deletedAt: null }] : state.candidateUsers;
     if (table === suppliers) return state.paymentSuppliers;
     if (table === disbursementOrders && columns && "status" in columns) return state.paymentOrders;
     if (table === mawasimWaterPurchases) {

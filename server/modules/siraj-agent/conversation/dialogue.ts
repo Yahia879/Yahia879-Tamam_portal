@@ -20,7 +20,7 @@ const refusal = /^(?:لا|ما (?:ابي|بدي|اريد)|ارفض|مو قصدي
 export const hasPrivateAccountData = (text: string) => /كلمه (?:المرور|السر)|باسورد|رمز التحقق|رقم الهويه|ايبان|password|otp|iban/.test(normalize(text));
 
 function localSocial(text: string): Social | undefined {
-  const trimmed = text.replace(/ (?:يا )?(?:الوكيل )?سراج$/, "");
+  const trimmed = text.replace(/ (?:يا )?(?:الوكيل )?(?:عمار|سراج)$/, "");
   if (/^(?:(?:السلام عليكم|هلا|مرحبا) )?(?:كيفك|كيف حالك|كيف الحال|شلونك|شخبارك|وش اخبارك|عامل ايه|ازيك|اخبارك|كيف امورك)(?: اليوم)?$/.test(trimmed)) return "wellbeing";
   if (/^(?:مرحبا|السلام عليكم(?: ورحمه الله)?|اهلا(?: وسهلا)?|هلا(?: والله)?|اهلين|صباح الخير|مساء الخير|هاي|hi|hello)$/.test(trimmed)) return "greeting";
   if (/^(?:شكرا(?: لك| كثير| جزيلا)?|مشكور|يسلمو|تسلم|الله يعطيك العافيه|يعطيك العافيه|جزاك الله خير(?:ا)?)$/.test(trimmed)) return "thanks";
@@ -59,14 +59,16 @@ export async function interpretSiraj(input: DialogueModelInput): Promise<Decisio
   if (isIdentityQuestion(input.text)) return { mode: "identity" };
   if (isConfirmation(input.text)) return { mode: input.activeDraft ? "answer" : "clarify" };
   if (input.activeDraft && /^(?:نعم|لا|ايه|ايوه|اجل)$/.test(text)) return { mode: "answer" };
-  if (!text && /^(?:يا )?(?:الوكيل )?سراج$/.test(normalize(input.text))) return { mode: "social", social: "greeting" };
+  if (!text && /^(?:يا )?(?:الوكيل )?(?:عمار|سراج)$/.test(normalize(input.text))) return { mode: "social", social: "greeting" };
   const social = localSocial(text);
   if (social) return { mode: "social", social };
 
   const topic = findGuideTopic(input.text);
   const focus = guideFocus(text);
   const requestsDirectly = /(?:^| )(?:لي|بدالي|عني|نفذ|انت)(?: |$)/.test(text);
-  const question = guidance.test(text) || (Boolean(input.recentGuide) && focus !== "all")
+  const serviceRulesQuestion = (topic === "mawasim" || topic === "sedana")
+    && /(?:^| )(?:شروط|الشروط|الاهليه|الاستحقاق|الضوابط|المتطلبات)(?: |$)/.test(text);
+  const question = guidance.test(text) || serviceRulesQuestion || (Boolean(input.recentGuide) && focus !== "all")
     || (Boolean(input.awaitingGuideTopic && topic) && !requestsDirectly);
   const local = recognizeLocalAction(input.text);
   const privateData = hasPrivateAccountData(input.text);

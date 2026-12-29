@@ -8,6 +8,7 @@ import { replyForSpeech, runRexTurn, type RexTurnRuntime } from "./siraj-agent.s
 import { pcmToWav, streamRexSpeech, synthesizeRexSpeech } from "./audio/speech";
 import { transcribeRexAudio } from "./audio/transcription";
 import { sirajIdentity } from "./siraj-agent.contract";
+import { defaultSeasonalSettings } from "../../../shared/mawasim";
 
 const api = vi.hoisted(() => ({
   mosques: {
@@ -29,6 +30,14 @@ const api = vi.hoisted(() => ({
     getMyRequests: vi.fn(async () => ({ requests: [{ id: 41, requestNumber: "MAIN-00041", status: "pending" }] })),
     getLatestException: vi.fn(async () => null),
     addComment: vi.fn(),
+  },
+  sedana: {
+    getMyInquiryStatus: vi.fn<() => Promise<null | { id: number; status: string; completedRequestId: number | null }>>(),
+    submitInquiry: vi.fn(async () => ({ inquiryId: 45 })),
+  },
+  mawasim: {
+    portal: vi.fn(),
+    submit: vi.fn(async () => ({ id: 61 })),
   },
 }));
 
@@ -68,14 +77,105 @@ describe("Rex requester workflows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("submits a qualified Sedana basket from a transcribed mobile command and refuses a used qualification", async () => {
+    const chat = conversation(1070);
+    api.programs.getActive.mockResolvedValue([{ id: "sedana", name: "سدانة", requiresMosque: true, conditions: ["شروط التشغيل"] } as never]);
+    api.sedana.getMyInquiryStatus.mockResolvedValue({ id: 65, status: "approved", completedRequestId: null });
+    api.categories.getCategoryByType.mockResolvedValue({ values: [{
+      id: 15, name: "Soap", nameAr: "صابون", isActive: true, metadata: { unit: "لتر", monthlyLimit: 3 },
+    } as never] });
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ text: "قدم لي طلب سدانة" }] } }] })));
+    const transcript = await transcribeRexAudio("audio/wav", pcmToWav(Buffer.alloc(512)).toString("base64"));
+    vi.stubEnv("REX_GEMINI_API_KEY", "");
+    const choose = async (turn: Awaited<ReturnType<typeof chat>>, label: string) =>
+      chat({ surface: "mobile", choice: turn.choices!.find(choice => choice.label.includes(label))!.id });
+    api.requests.create.mockClear();
+    try {
+      let turn = await chat({ surface: "mobile", text: transcript.text });
+      turn = await choose(turn, "مسجد الاختبار");
+      expect(turn.text).toContain("شروط التشغيل");
+      turn = await choose(turn, "أوافق");
+      turn = await choose(turn, "صابون");
+      turn = await choose(turn, "شهري");
+      turn = await chat({ text: "2", surface: "mobile" });
+      expect(turn.text).toContain("تحقّق من الإجابة");
+      turn = await chat({ text: "3.5 لتر", surface: "mobile" });
+      turn = await choose(turn, "مراجعة سلة");
+      expect(turn.text).toContain("صابون – 3.5 لتر");
+      expect(api.requests.create).not.toHaveBeenCalled();
+      const sent = await chat({ confirmation: turn.confirmation!, surface: "mobile" });
+      expect(sent.text).toContain("MAIN-00041");
+      expect(api.requests.create).toHaveBeenCalledOnce();
+      api.sedana.getMyInquiryStatus.mockResolvedValue({ id: 65, status: "approved", completedRequestId: 41 });
+      const retry = await choose(await chat({ text: "قدم طلب سدانة", surface: "mobile" }), "مسجد الاختبار");
+      expect(retry.text).toContain("سبق ربط تأهيل");
+      expect(api.requests.create).toHaveBeenCalledOnce();
+    } finally {
+      api.programs.getActive.mockResolvedValue([{ id: "eper", name: "صيانة", requiresMosque: true }]);
+      api.categories.getCategoryByType.mockResolvedValue({ values: [{ name: "Abha", nameAr: "أبها", isActive: true }] });
+      api.requests.create.mockClear();
+    }
+  });
+
+  it("keeps saved dimensions, edits them at review and submits the calculated Mawasim quantity only after confirmation", async () => {
+    const settings = defaultSeasonalSettings();
+    settings.services.carpet = { ...settings.services.carpet, enabled: true, capacity: 40_000, perMosqueLimit: 10_000 };
+    settings.services.water = { ...settings.services.water, enabled: true, capacity: 100, perMosqueLimit: 5 };
+    const season = { id: 6, title: "موسم رمضان", isOpen: true, settings };
+    const portal = {
+      season, seasons: [season], latestException: null, activeRequest: null, allRequests: [],
+      eligible: [{ id: 9, name: "مسجد الاختبار", city: "أبها", district: "الحي", address: "العنوان",
+        capacity: 75, menLengthCm: 1000, menWidthCm: 1000, hasPrayerHall: false }],
+      capacity: [{ service: "carpet", available: 40_000 }, { service: "water", available: 100 }],
+    };
+    api.mawasim.portal.mockResolvedValue(portal);
+    api.mawasim.submit.mockClear();
+    const chat = conversation(1071);
+    const choose = (turn: Awaited<ReturnType<typeof chat>>, label: string) =>
+      chat({ surface: "web", choice: turn.choices!.find(choice => choice.label.includes(label))!.id });
+    const guide = await chat({ surface: "web", text: "كيف أقدم طلب مواسم؟" });
+    expect(guide.drafting).toBe(false);
+    expect(guide.text).toContain(season.title);
+    const conditions = await chat({ surface: "web", text: "ما شروط مواسم؟" });
+    expect(conditions.drafting).toBe(false);
+    expect(conditions.text).toContain("لحصر الاحتياج");
+    let turn = await chat({ surface: "web", text: "قدم لي طلب مواسم" });
+    turn = await choose(turn, "مسجد الاختبار");
+    turn = await choose(turn, "نعم");
+    turn = await choose(turn, "نعم");
+    turn = await choose(turn, "متابعة دون طلب إضافي");
+    expect(turn.text).toContain("كمية سقيا الماء");
+    turn = await chat({ surface: "web", text: "6 كراتين" });
+    turn = await choose(turn, "أتعهد");
+    expect(turn.text).toContain("10 × 10 متر");
+    expect(turn.text).toContain("حد اعتماد المسجد 5 كرتون");
+    expect(api.mawasim.submit).not.toHaveBeenCalled();
+    turn = await chat({ surface: "web", text: "عدل الأبعاد" });
+    turn = await choose(turn, "طول مصلى الرجال");
+    turn = await chat({ surface: "web", text: "12 متر" });
+    expect(turn.text).toContain("12 × 10 متر");
+    expect(turn.text).toContain("سيُحدّث النظام بيانات المسجد");
+    await chat({ confirmation: turn.confirmation!, surface: "web" });
+    expect(api.mawasim.submit).toHaveBeenCalledOnce();
+    expect(api.mawasim.submit).toHaveBeenCalledWith(expect.objectContaining({
+      seasonId: 6, mosqueId: 9, requested: { carpet: 12000, water: 6 },
+      snapshot: expect.objectContaining({ men: { lengthCm: 1200, widthCm: 1000 } }),
+    }));
+    api.mawasim.portal.mockResolvedValue({ ...portal, activeRequest: { id: 61, status: "submitted" } });
+    const duplicate = await chat({ text: "قدم لي طلب مواسم", surface: "web" });
+    expect(duplicate.text).toContain("طلب مواسم فعّال");
+    expect(api.mawasim.submit).toHaveBeenCalledOnce();
+  });
+
   it("gives numbered instructions for the current app surface without starting an action", async () => {
     const chat = conversation(1011);
-    const mobile = await chat({ text: "يا سِراج، كيف بقدر أنشئ طلب من التطبيق؟", surface: "mobile" });
+    const mobile = await chat({ text: "يا عِمار، كيف بقدر أنشئ طلب من التطبيق؟", surface: "mobile" });
     expect(mobile.text).toMatch(/^1\. .*«طلباتي».*«تقديم طلب خدمة جديد»/);
     expect(mobile.text).toContain("6. راجع ملخص البيانات ثم اضغط «إرسال الطلب الآن»");
     expect(mobile.target).toEqual({ name: "newRequest" });
     expect(mobile.drafting).toBe(false);
-    expect(mobile.choices).toEqual([{ id: "start-offer", label: "إنشاء الطلب مع الوكيل سِراج" }]);
+    expect(mobile.choices).toEqual([{ id: "start-offer", label: "إنشاء الطلب مع الوكيل عِمار" }]);
     expect(replyForSpeech(1011, mobile.sessionId, mobile.messageId)).toBe(mobile.text);
 
     const web = await chat({ text: "كيف بقدر ضيف مسجد؟", surface: "web" });
@@ -351,7 +451,7 @@ describe("Rex requester workflows", () => {
 
   it("uses Fenrir with Saudi delivery metadata and submits the exact visible text", async () => {
     vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
-    const visibleText = "أنا الوكيل سِراج. الشروط والأحكام\n" + "يُرجى مراجعة شروط برنامج الخدمة. ".repeat(35) + "\nآخر بند.";
+    const visibleText = "أنا الوكيل عِمار. الشروط والأحكام\n" + "يُرجى مراجعة شروط برنامج الخدمة. ".repeat(35) + "\nآخر بند.";
     const mockFetch = vi.fn(async (url: string, init: RequestInit) => {
       const payload = JSON.parse(String(init.body));
       if (url.endsWith("/interactions")) {
@@ -360,7 +460,7 @@ describe("Rex requester workflows", () => {
           { type: "speech_metadata", style: expect.stringContaining("Saudi Arabian Arabic (ar-SA)") },
         ] });
         expect(payload.store).toBe(false);
-        expect(payload.input[0].content[0].annotations[0].style).toContain("Pronounce سِراج as Sirāj");
+        expect(payload.input[0].content[0].annotations[0].style).toContain("Pronounce عِمار as ʿImār");
         return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [
           { type: "audio", data: Buffer.alloc(2_880_000, 1).toString("base64"), sample_rate: 24000 },
         ] }] }));
@@ -401,7 +501,7 @@ describe("Rex requester workflows", () => {
       if (operation === "speech" && count === 2) throw new DOMException("Test timeout", "TimeoutError");
       if (operation === "speech") {
         const input = JSON.parse(String(init.body));
-        expect(input.input[0].content[0].text).toContain("الوكيل سِراج");
+        expect(input.input[0].content[0].text).toContain("الوكيل عِمار");
         return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "AAABAA==" }] }] });
       }
       const input = JSON.parse(String(init.body));
@@ -441,7 +541,7 @@ describe("Rex requester workflows", () => {
     const reply = await caller.turn({ text: "من أنت؟" });
     const speech = { sessionId: reply.sessionId, messageId: reply.messageId };
     await expect(caller.speech(speech)).rejects.toMatchObject({
-      code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/تشغيل صوت الوكيل سِراج.*حدّ الاستخدام/),
+      code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/تشغيل صوت الوكيل عِمار.*حدّ الاستخدام/),
     });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     mockFetch.mockImplementationOnce(async () => Response.json({ error: { details: [{
@@ -470,7 +570,7 @@ describe("Rex requester workflows", () => {
       const payload = JSON.parse(String(init.body));
       expect(payload.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Fenrir");
       expect(payload.contents[0].parts[0]).toMatchObject({
-        text: "أنا الوكيل سِراج.",
+        text: "أنا الوكيل عِمار.",
         speechMetadata: { style: expect.stringContaining("Saudi Arabian Arabic (ar-SA)") },
       });
       return Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: "AAABAA==", mimeType: "audio/L16;rate=24000" } }] } }] });
@@ -557,7 +657,7 @@ describe("Rex requester workflows", () => {
     });
     vi.stubGlobal("fetch", mockFetch);
     const output = vi.fn();
-    await expect(streamRexSpeech("الوكيل سِراج", output, new AbortController().signal)).resolves.toMatchObject({ mimeType: "audio/wav" });
+    await expect(streamRexSpeech("الوكيل عِمار", output, new AbortController().signal)).resolves.toMatchObject({ mimeType: "audio/wav" });
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(output).not.toHaveBeenCalled();
 
@@ -566,7 +666,7 @@ describe("Rex requester workflows", () => {
       + 'data: {"event_type":"error"}\n\n',
       { headers: { "content-type": "text/event-stream" } },
     ));
-    const complete = await streamRexSpeech("الوكيل سِراج", output, new AbortController().signal);
+    const complete = await streamRexSpeech("الوكيل عِمار", output, new AbortController().signal);
     expect(output).toHaveBeenCalledTimes(2);
     expect(output).toHaveBeenNthCalledWith(2, complete.audio, true);
     expect(mockFetch).toHaveBeenCalledTimes(2);
@@ -581,7 +681,7 @@ describe("Rex requester workflows", () => {
       { headers: { "content-type": "text/event-stream" } },
     ));
     vi.stubGlobal("fetch", mockFetch);
-    await expect(streamRexSpeech("الوكيل سِراج", output, new AbortController().signal)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    await expect(streamRexSpeech("الوكيل عِمار", output, new AbortController().signal)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
     expect(output).toHaveBeenCalledTimes(1);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });

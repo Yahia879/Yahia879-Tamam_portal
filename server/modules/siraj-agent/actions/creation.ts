@@ -2,21 +2,11 @@ import type { TrpcContext } from "../../../_core/context";
 import { MOSQUE_TYPES, readMosqueMapPoint } from "../../../../shared/mosqueRegistration";
 import { booleanOptions, isRexFieldVisible, type RexDraft, type RexField, type RexStep, type RexValue } from "../siraj-agent.contract";
 import { ask, conditionsText, configField, missingField, select, summary } from "./fields";
-import { myApprovedMosques, sedanaAllowed, type RexApis } from "../siraj-agent.repository";
+import { myApprovedMosques, type RexApis } from "../siraj-agent.repository";
 import { namedChoice, normalize, prefillValue } from "../siraj-agent.validation";
-import { sedanaBasket } from "./sedana";
+import { sedanaRequest } from "./sedana";
+import { imamRestriction } from "./request-eligibility";
 import { mawasimRequest } from "./seasonal";
-
-export async function imamRestriction(api: RexApis, user: NonNullable<TrpcContext["user"]>) {
-  if (user.requesterType !== "imam") return false;
-  const [latest, exception] = await Promise.all([
-    api.requests.getMyRequests({ limit: 1, page: 1 }),
-    api.requests.getLatestException(),
-  ]);
-  const request = latest.requests[0];
-  return Boolean(request && !["completed", "rejected"].includes(request.status)
-    && !(exception?.status === "approved" && +new Date(exception.createdAt) > +new Date(request.createdAt)));
-}
 
 export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext["user"]>, draft: RexDraft): Promise<RexStep> {
   const values = draft.values;
@@ -50,9 +40,7 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
       ? { ...step, text: `${step.text}\n\nالشروط التي وافقت عليها:\n${conditions}` }
       : step;
   }
-  if (program.id === "sedana" && !sedanaAllowed(user.phone)) {
-    return { kind: "reply", reply: { text: "برنامج سدانة مفعّل في المنصة. التقديم عليه متاح للحسابات المؤهلة، وهذا الحساب غير مشمول حاليًا." } };
-  }
+  if (program.id === "sedana") return sedanaRequest(api, user, draft, "mosqueId");
   if (await imamRestriction(api, user)) {
     return { kind: "reply", reply: { text: "يوجد طلب سابق قيد المعالجة. يمكنك متابعته أو كتابة «اطلب استثناء» لطلب مراجعة السماح بالتقديم.", target: { name: "requests" } } };
   }
@@ -61,15 +49,6 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
     if (!mosqueChoices.length) return { kind: "reply", reply: { text: "هذا البرنامج يحتاج مسجدًا معتمدًا من مساجدك. يمكنك إضافة مسجد ومتابعة اعتماده.", target: { name: "newMosque" } } };
     return ask(mosqueField);
   }
-  if (program.id === "sedana" && mosque) {
-    const inquiry = await api.sedana.getMyInquiryStatus({ mosqueId: mosque.id });
-    if (inquiry?.status === "approved" && !inquiry.completedRequestId) return sedanaBasket(api, draft, mosque, program, inquiry.id);
-    return { kind: "reply", reply: { text: inquiry?.completedRequestId
-      ? "سبق ربط تأهيل هذا المسجد بطلب سدانة. تابع الطلب من قائمة طلباتك."
-      : "اختيار الأصناف يتطلب تأهيل المسجد لسدانة. اكتب «تأهيل سدانة» لمتابعة التأهيل.",
-    target: { name: "newRequest", program: program.id, mosqueId: mosque.id } } };
-  }
-
   if (values.terms !== true) return ask(terms);
 
   const config = await api.forms.getServiceFormConfig({ serviceId: program.id });

@@ -12,7 +12,7 @@ class ProviderFailure extends Error {
 
 const operations = {
   transcription: { label: "تفريغ التسجيل الصوتي", alternative: "يمكنك إرسال رسالتك كتابةً.", attemptMs: 16_000 },
-  speech: { label: "تشغيل صوت الوكيل سِراج", alternative: "يمكنك قراءة الرد ومتابعة المحادثة كتابةً.", attemptMs: 34_000 },
+  speech: { label: "تشغيل صوت الوكيل عِمار", alternative: "يمكنك قراءة الرد ومتابعة المحادثة كتابةً.", attemptMs: 34_000 },
   model: { label: "فهم الرسالة عبر النموذج الذكي", alternative: "يمكنك استخدام خيارات المحادثة أو إعادة صياغة رسالتك.", attemptMs: 6_000 },
 };
 

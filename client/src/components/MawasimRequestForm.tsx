@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
+  SEASONAL_PLEDGE, SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_SUBMISSION_NOTICE,
   carpetArea, getSeasonalMosqueProfileUpdates, seasonalMosqueLimit, seasonalServiceIds, seasonalServiceLimitLabel, seasonalServices,
   type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities,
   type SeasonalService, type SeasonalRequestLimits,
@@ -59,11 +60,7 @@ export function displayQuantity(service: SeasonalService, quantity: number) {
   return (quantity / seasonalServices[service].scale).toLocaleString("ar-SA", { maximumFractionDigits: 2 });
 }
 
-export const SEASONAL_PRE_SUBMIT_NOTICE =
-  "نؤكد على أن التسجيل الحالي لحصر الاحتياج فقط، وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير.";
-
-export const SEASONAL_SUBMISSION_NOTICE =
-  "تم تسجيل طلبكم ونؤكد على أن التسجيل الحالي لحصر الاحتياج فقط وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير";
+export { SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_SUBMISSION_NOTICE } from "@shared/mawasim";
 
 export function SeasonalRegistrationNotice({ className }: { className?: string }) {
   return (
@@ -839,7 +836,7 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
                 aria-describedby={showErrors && errors.pledge ? pledgeErrorId : undefined}
                 onChange={event => setPledge(event.target.checked)}
               />
-              <span>أتعهد بصحة البيانات والالتزام بالإجراءات والتصاريح بالتنسيق مع الجمعية.</span>
+              <span>{SEASONAL_PLEDGE}</span>
             </label>
             <FieldError id={pledgeErrorId} message={showErrors ? errors.pledge : undefined} />
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

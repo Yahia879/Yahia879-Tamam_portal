@@ -17,8 +17,8 @@ export function conversationDate(date: number, today = new Date()) {
 
 const searchable = (text: string) => text.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/[ً-ٟـ]/g, '').trim();
 const archiveBrand = (text: string) => text
-  .replace(/((?:ال|لل)وكيل )سراج(?![ء-يً-ْٰ])/g, '$1سِراج')
-  .replace(/(معك |أنا |التعرّف على |محادثة مع |صوت )(?:الوكيل الذكي|سِ?راج|ريكس)(?=$|[\s.،!؟])/g, '$1الوكيل سِراج');
+  .replace(/((?:ال|لل)وكيل )(?:سِ?راج|عِ?مار)(?![ء-يً-ْٰ])/g, '$1عِمار')
+  .replace(/(معك |أنا |التعرّف على |محادثة مع |صوت )(?:الوكيل الذكي|سِ?راج|عِ?مار|ريكس)(?=$|[\s.،!؟])/g, '$1الوكيل عِمار');
 
 export function loadHistory<T>(raw: string | null): Conversation<T>[] {
   try {
@@ -29,7 +29,7 @@ export function loadHistory<T>(raw: string | null): Conversation<T>[] {
         const timestamp = Number(item.updatedAt) || Number(item.id.split('-')[0]);
         return { ...item, title: item.userNamed ? item.title : archiveBrand(item.title), updatedAt: timestamp > 0 && timestamp <= 8.64e15 ? timestamp : 0,
           entries: item.entries.filter((entry: Entry<T>) => typeof entry?.text === 'string')
-            .map((entry: Entry<T>) => entry.turn ? { ...entry, text: archiveBrand(entry.text) } : entry) };
+            .map((entry: Entry<T>) => entry.turn || entry.role === 'assistant' ? { ...entry, text: archiveBrand(entry.text) } : entry) };
       });
   } catch { return []; }
 }
@@ -49,9 +49,9 @@ export function groupHistory<T>(items: Conversation<T>[], query: string) {
 
 export function saveConversation<T extends { topic?: string }>(items: Conversation<T>[], id: string, entries: Entry<T>[]) {
   const current = items.find(item => item.id === id);
-  const topic = entries.find(entry => entry.turn?.topic && archiveBrand(entry.turn.topic) !== 'التعرّف على الوكيل سِراج')?.turn?.topic;
+  const topic = entries.find(entry => entry.turn?.topic && archiveBrand(entry.turn.topic) !== 'التعرّف على الوكيل عِمار')?.turn?.topic;
   const fallback = entries.find(entry => entry.turn?.topic)?.turn?.topic ?? entries.find(entry => !entry.turn)?.text;
-  const title = current?.userNamed ? current.title : (topic || current?.title || fallback || 'محادثة مع الوكيل سِراج');
+  const title = current?.userNamed ? current.title : (topic || current?.title || fallback || 'محادثة مع الوكيل عِمار');
   return [{ id, title: title.replace(/\s+/g, ' ').slice(0, titleLimit), updatedAt: Date.now(), userNamed: current?.userNamed,
     entries: entries.slice(-100) }, ...items.filter(item => item.id !== id)].slice(0, 30);
 }
@@ -105,8 +105,8 @@ export function mergeHistory<T>(items: Conversation<T>[], before: Conversation<T
 }
 
 export function replyProgress(input: object, drafting: boolean) {
-  if ('confirmation' in input || ('text' in input && typeof input.text === 'string' && /^(?:أكّد|أكد|نفّذ|نفذ)/.test(input.text))) return 'الوكيل سِراج يعيد التحقق قبل التنفيذ…';
-  if ('attachment' in input) return 'الوكيل سِراج يتحقق من المرفق…';
-  if ('answers' in input || (drafting && !('cancel' in input) && !('back' in input) && !('text' in input && typeof input.text === 'string' && /^(?:كيف|وين|أين|من أنت)/.test(input.text)))) return 'الوكيل سِراج يتحقق من البيانات…';
-  return 'الوكيل سِراج يفكر…';
+  if ('confirmation' in input || ('text' in input && typeof input.text === 'string' && /^(?:أكّد|أكد|نفّذ|نفذ)/.test(input.text))) return 'الوكيل عِمار يعيد التحقق قبل التنفيذ…';
+  if ('attachment' in input) return 'الوكيل عِمار يتحقق من المرفق…';
+  if ('answers' in input || (drafting && !('cancel' in input) && !('back' in input) && !('text' in input && typeof input.text === 'string' && /^(?:كيف|وين|أين|من أنت)/.test(input.text)))) return 'الوكيل عِمار يتحقق من البيانات…';
+  return 'الوكيل عِمار يفكر…';
 }

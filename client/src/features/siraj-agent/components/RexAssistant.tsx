@@ -107,10 +107,10 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
   return (
     <>
       <button ref={launcher} hidden={!available} inert={visible} data-panel-open={visible} dir="rtl" type="button" className="siraj-launch"
-        aria-label="افتح الوكيل سِراج" aria-controls="siraj-panel" aria-expanded={visible}
+        aria-label="افتح الوكيل عِمار" aria-controls="siraj-panel" aria-expanded={visible}
         data-pulse={animateLaunch && !visible} onClick={openPanel}>
         <span className="siraj-launch-mark"><SirajIcon name="chat" /></span>
-        الوكيل سِراج
+        الوكيل عِمار
       </button>
 
       <aside id="siraj-panel" dir="rtl" className="siraj-panel" data-open={visible} data-wide={wide}
@@ -124,7 +124,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
           <div className="siraj-identity">
             <span className="siraj-mark"><SirajIcon name="chat" /></span>
             <div>
-              <h2 id="siraj-heading" tabIndex={-1} ref={panelTitle}>الوكيل سِراج</h2>
+              <h2 id="siraj-heading" tabIndex={-1} ref={panelTitle}>الوكيل عِمار</h2>
               <p>جمعية منارة</p>
             </div>
           </div>
@@ -139,7 +139,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
             <button type="button" className="siraj-icon-button" aria-label={wide ? "تصغير اللوحة" : "تكبير اللوحة"}
               title={wide ? "تصغير اللوحة" : "تكبير اللوحة"} aria-pressed={wide}
               onClick={() => setWide(value => !value)}><SirajIcon name={wide ? "contract" : "expand"} /></button>
-            <button type="button" className="siraj-icon-button" aria-label="إغلاق الوكيل سِراج" title="إغلاق"
+            <button type="button" className="siraj-icon-button" aria-label="إغلاق الوكيل عِمار" title="إغلاق"
               onClick={closePanel}><SirajIcon name="close" /></button>
           </div>
         </header>
@@ -150,14 +150,14 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
             onOpen={switchConversation} onNew={() => switchConversation()} onDelete={deleteConversation}
             onRename={(id, title) => void renameStoredConversation(id, title)} />
         ) : (
-          <div ref={log} className="siraj-feed siraj-scroll" role="log" aria-label="محادثة الوكيل سِراج">
+          <div ref={log} className="siraj-feed siraj-scroll" role="log" aria-label="محادثة الوكيل عِمار">
             <div className="siraj-conversation">
               {!entries.length && !pending && (
                 <div className="siraj-welcome">
                   <div className="siraj-welcome-emblem">
                     <span className="siraj-mark"><SirajIcon name="sparkle" /></span>
                   </div>
-                  <h3>أنا الوكيل سِراج،<br />كيف أقدر أساعدك؟</h3>
+                  <h3>أنا الوكيل عِمار،<br />كيف أقدر أساعدك؟</h3>
                   <div className="siraj-shortcuts">
                     {shortcuts.map(({ label, icon }) => (
                       <button type="button" key={label} disabled={busy} onClick={() => void send({ text: label }, label)}>
@@ -230,7 +230,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
               )}
 
               {pending?.label && <div className="siraj-message" data-speaker="user"><div className="siraj-bubble"><SirajMessageText text={pending.label} /></div></div>}
-              {(pending || transcribing || attaching) && <SirajActivity text={pending?.status ?? (transcribing ? "الوكيل سِراج يفرّغ التسجيل…" : "الوكيل سِراج يجهّز المرفق…")} />}
+              {(pending || transcribing || attaching) && <SirajActivity text={pending?.status ?? (transcribing ? "الوكيل عِمار يفرّغ التسجيل…" : "الوكيل عِمار يجهّز المرفق…")} />}
             </div>
           </div>
         )}
@@ -247,7 +247,7 @@ function RexAssistant({ userId, available, animateLaunch }: { userId: number; av
             if (!busy && text.trim()) void send({ text: text.trim() }, text.trim());
           }}>
             <div className="siraj-composer">
-              <textarea dir="rtl" rows={1} maxLength={900} aria-label="رسالتك إلى الوكيل سِراج" placeholder="اكتب رسالتك"
+              <textarea dir="rtl" rows={1} maxLength={900} aria-label="رسالتك إلى الوكيل عِمار" placeholder="اكتب رسالتك"
                 value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                   event.preventDefault();

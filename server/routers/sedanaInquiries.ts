@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { router, protectedProcedure } from "../_core/trpc";
 import { getDb } from "../db";
-import { sedanaInquiries, users, mosques } from "../../drizzle/schema";
+import { sedanaInquiries, users, mosques, mosqueRequests } from "../../drizzle/schema";
 import { eq, desc, and, or, sql, like } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { latestSedanaQualification, lockRequesterSubmission, requireSedanaMosque, type RequesterSubmissionTx } from "../modules/sedana/requester-submission";
 import { createNotification, notifySedanaEvent } from "./notifications";
 
 export const sedanaInquiriesRouter = router({
@@ -26,54 +27,54 @@ export const sedanaInquiriesRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر الاتصال بقاعدة البيانات" });
       }
 
-      // التحقق من أن المسجد معتمد إذا كان المستخدم service_requester
-      if (ctx.user.role === "service_requester") {
-        const [mosque] = await db
-          .select({ id: mosques.id, approvalStatus: mosques.approvalStatus })
-          .from(mosques)
-          .where(eq(mosques.id, input.mosqueId))
+      const createInquiry = async (store: typeof db | RequesterSubmissionTx) => {
+        // التحقق من وجود استبيان معلق مسبقاً لهذا المسجد من نفس المستخدم
+        const [existingPending] = await store
+          .select()
+          .from(sedanaInquiries)
+          .where(
+            and(
+              eq(sedanaInquiries.userId, ctx.user.id),
+              eq(sedanaInquiries.mosqueId, input.mosqueId),
+              eq(sedanaInquiries.status, "pending")
+            )
+          )
           .limit(1);
 
-        if (!mosque || mosque.approvalStatus !== "approved") {
+        if (existingPending) {
           throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "لا يمكن تقديم استبيان تأهيل سدانة إلا لمسجد معتمد رسمياً من قِبل الجمعية.",
+            code: "BAD_REQUEST",
+            message: "لديك استبيان تأهيل قيد المراجعة والتواصل بالفعل لهذا المسجد، سيتم التواصل معك قريباً من قِبل الفريق.",
           });
         }
-      }
 
-      // التحقق من وجود استبيان معلق مسبقاً لهذا المسجد من نفس المستخدم
-      const [existingPending] = await db
-        .select()
-        .from(sedanaInquiries)
-        .where(
-          and(
-            eq(sedanaInquiries.userId, ctx.user.id),
-            eq(sedanaInquiries.mosqueId, input.mosqueId),
-            eq(sedanaInquiries.status, "pending")
-          )
-        )
-        .limit(1);
-
-      if (existingPending) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "لديك استبيان تأهيل قيد المراجعة والتواصل بالفعل لهذا المسجد، سيتم التواصل معك قريباً من قِبل الفريق.",
+        // إضافة الاستبيان الجديد
+        return store.insert(sedanaInquiries).values({
+          userId: ctx.user.id,
+          mosqueId: input.mosqueId,
+          specificNeeds: input.specificNeeds,
+          hasCleaningWarehouse: input.hasCleaningWarehouse,
+          warehouseDetails: input.warehouseDetails || null,
+          hasOperationalPlan: input.hasOperationalPlan,
+          operationalPlanDetails: input.operationalPlanDetails || null,
+          additionalNotes: input.additionalNotes || null,
+          status: "pending",
         });
-      }
-
-      // إضافة الاستبيان الجديد
-      const [result] = await db.insert(sedanaInquiries).values({
-        userId: ctx.user.id,
-        mosqueId: input.mosqueId,
-        specificNeeds: input.specificNeeds,
-        hasCleaningWarehouse: input.hasCleaningWarehouse,
-        warehouseDetails: input.warehouseDetails || null,
-        hasOperationalPlan: input.hasOperationalPlan,
-        operationalPlanDetails: input.operationalPlanDetails || null,
-        additionalNotes: input.additionalNotes || null,
-        status: "pending",
-      });
+      };
+      const [result] = ctx.user.role === "service_requester"
+        ? await db.transaction(async tx => {
+          const account = await lockRequesterSubmission(tx, ctx.user.id);
+          if (account?.status !== "active" || account.deletedAt) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "تأهيل سدانة متاح لحسابات المستفيدين النشطة." });
+          }
+          await requireSedanaMosque(tx, ctx.user.id, input.mosqueId);
+          const latest = await latestSedanaQualification(tx, ctx.user.id, input.mosqueId);
+          if (latest?.status === "approved") {
+            throw new TRPCError({ code: "CONFLICT", message: "سبق اعتماد تأهيل سدانة لهذا المسجد." });
+          }
+          return createInquiry(tx);
+        })
+        : await createInquiry(db);
 
       // إرسال إشعار لمسؤولي ومكتب المشاريع
       try {
@@ -139,7 +140,7 @@ export const sedanaInquiriesRouter = router({
         .from(sedanaInquiries)
         .leftJoin(mosques, eq(sedanaInquiries.mosqueId, mosques.id))
         .where(and(...conditions))
-        .orderBy(desc(sedanaInquiries.createdAt))
+        .orderBy(desc(sedanaInquiries.createdAt), desc(sedanaInquiries.id))
         .limit(1);
 
       return inquiry || null;
@@ -327,15 +328,27 @@ export const sedanaInquiriesRouter = router({
         requestId: z.number(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) return { success: false };
 
-      await db
-        .update(sedanaInquiries)
-        .set({ completedRequestId: input.requestId })
-        .where(eq(sedanaInquiries.id, input.inquiryId));
-
-      return { success: true };
+      // Older clients still call this after creation.
+      return db.transaction(async tx => {
+        const [inquiry] = await tx.select().from(sedanaInquiries).where(and(
+          eq(sedanaInquiries.id, input.inquiryId), eq(sedanaInquiries.userId, ctx.user.id),
+          eq(sedanaInquiries.status, "approved"),
+        )).limit(1).for("update");
+        const [request] = await tx.select({ id: mosqueRequests.id }).from(mosqueRequests).where(and(
+          eq(mosqueRequests.id, input.requestId), eq(mosqueRequests.userId, ctx.user.id),
+          eq(mosqueRequests.programType, "sedana"), eq(mosqueRequests.mosqueId, inquiry?.mosqueId ?? 0),
+        )).limit(1);
+        if (!inquiry || !request || (inquiry.completedRequestId && inquiry.completedRequestId !== request.id)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تعذّر ربط هذا الطلب بتأهيل سدانة." });
+        }
+        if (!inquiry.completedRequestId) {
+          await tx.update(sedanaInquiries).set({ completedRequestId: request.id }).where(eq(sedanaInquiries.id, inquiry.id));
+        }
+        return { success: true };
+      });
     }),
 });

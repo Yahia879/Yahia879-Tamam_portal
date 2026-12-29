@@ -1,12 +1,13 @@
 import type { TrpcContext } from "../../../_core/context";
 import { storeAttachment } from "./attachments";
 import { sirajIdentity, unsupportedReply, yesNo, type Intent, type RexDraft, type RexField, type RexStep } from "../siraj-agent.contract";
-import { imamRestriction, mosqueRegistration, serviceRequest } from "./creation";
+import { mosqueRegistration, serviceRequest } from "./creation";
 import { ask, conditionsText, configField, missingField, select, summary } from "./fields";
-import { myApprovedMosques, ownRequest, sedanaAllowed, statusLabel, type RexApis } from "../siraj-agent.repository";
+import { myApprovedMosques, ownRequest, statusLabel, type RexApis } from "../siraj-agent.repository";
 import { digits, namedChoice, normalize, prefillValue, stripAgentAddress } from "../siraj-agent.validation";
 import { mawasimRequest } from "./seasonal";
-import { sedanaBasket } from "./sedana";
+import { sedanaRequest } from "./sedana";
+import { imamRestriction } from "./request-eligibility";
 
 const commands: [RegExp, Intent][] = [
   [/^(?:[صغت]ير |تغيير |غير |عدل )?(?:كلمه المرور|الباسورد|التوقيع|الايبان)/, "password"],
@@ -41,7 +42,7 @@ function requestHint(text: string) {
   return text.match(/(?:[A-Za-z]+[\d-]*-)?[\d٠-٩۰-۹]+[A-Za-z\d-]*/)?.[0];
 }
 
-export const isIdentityQuestion = (raw: string) => /^(?:(?:(?:من|مين) (?:انت|تكون)|انت مين|معك مين|مع مين احكي|مع من اتحدث|(?:شو|وش|ايش|شنو|ما|ماذا) (?:هو )?(?:اسمك|هويتك|اسم الوكيل)|اسمك ايه|كيف اناديك|عرفني (?:عن|علي) نفسك|عرف(?:ني)? بنفسك)(?: |$)|(?:هل انت (?:الوكيل )?سراج|اسمك|هويتك|who are you|what is your name)$)/.test(stripAgentAddress(normalize(raw)));
+export const isIdentityQuestion = (raw: string) => /^(?:(?:(?:من|مين) (?:انت|تكون)|انت مين|معك مين|مع مين احكي|مع من اتحدث|(?:شو|وش|ايش|شنو|ما|ماذا) (?:هو )?(?:اسمك|هويتك|اسم الوكيل)|اسمك ايه|كيف اناديك|عرفني (?:عن|علي) نفسك|عرف(?:ني)? بنفسك)(?: |$)|(?:هل انت (?:الوكيل )?(?:عمار|سراج)|اسمك|هويتك|who are you|what is your name)$)/.test(stripAgentAddress(normalize(raw)));
 
 export function contextHint(intent: Intent, text: string) {
   const hint = ["requests", "evaluation", "requestComment", "replyTicket"].includes(intent) ? requestHint(text) : undefined;
@@ -57,7 +58,9 @@ export function recognizeLocalAction(raw: string): { intent: Intent; hint?: stri
   const text = stripAgentAddress(normalize(raw)).replace(/^(?:(?:نعم|ايه) )?(?:تقدر |بتقدر |فيني اطلب منك )?/, "");
   // Credentials belong in the profile form and are never sent to the model.
   if (/كلمه (?:المرور|السر)|باسورد|رمز التحقق|رقم الهويه|ايبان|password|otp|iban/.test(text)) return { intent: "password" };
-  if (/^(?:(?:ابي|بدي|قدم|انشئ) (?:لي )?)?طلب (?:برنامج )?مواسم(?: |$)/.test(text)) return { intent: "mawasim" };
+  if (/^(?:(?:ابي|ابغي|بدي|اريد) )?(?:(?:قدم|اقدم|تقديم|انشئ|انشاء) (?:لي )?)?طلب(?:ا)? (?:برنامج )?مواسم(?: |$)/.test(text)) return { intent: "mawasim" };
+  if (/^(?:(?:ابي|ابغي|بدي|اريد) )?(?:(?:قدم|اقدم|تقديم|انشئ|انشاء|تاهيل|استبيان|عرض) (?:لي )?)?(?:طلب(?:ا)? |طلبات |برنامج )?سدانه(?: |$)/.test(text)) return { intent: "sedana" };
+  if (/^(?:المواسم المتاحه|(?:اعرض|عرض) (?:لي )?(?:المواسم|مواسم|خدمات مواسم)|طلبات مواسم)(?: |$)/.test(text)) return { intent: "mawasim" };
   const local = commands.find(([pattern]) => pattern.test(text))?.[1];
   if (local) {
     const program = /^.+? طلب(?: خدمه)?(?: جديد)?(?: (?:برنامج|لبرنامج))? (.+)$/.exec(text)?.[1];
@@ -256,50 +259,6 @@ async function shipmentAction(api: RexApis, draft: RexDraft): Promise<RexStep> {
   });
 }
 
-async function sedanaInquiry(api: RexApis, user: NonNullable<TrpcContext["user"]>, draft: RexDraft): Promise<RexStep> {
-  if (!sedanaAllowed(user.phone)) return reply("مسار سدانة غير متاح لهذا الحساب.");
-  const mosques = await myApprovedMosques(api);
-  const mosque = mosques.find(row => row.id === draft.values.mosque);
-  if (!mosques.length) return reply("يحتاج تأهيل سدانة مسجدًا معتمدًا.", { name: "mosques" });
-  if (!mosque) return ask(select("mosque", "اختر المسجد لتأهيل سدانة", mosques.map(row => ({ value: row.id, label: `${row.name} – ${row.city}` }))));
-  const inquiry = await api.sedana.getMyInquiryStatus({ mosqueId: mosque.id });
-  const target = { name: "newRequest" as const, program: "sedana", mosqueId: mosque.id };
-  if (inquiry?.status === "pending") return reply("استبيان تأهيل هذا المسجد قيد المراجعة.", target);
-  if (inquiry?.status === "approved") {
-    if (inquiry.completedRequestId) {
-      const request = await ownRequest(user.id, inquiry.completedRequestId);
-      return reply("سبق ربط تأهيل هذا المسجد بطلب سدانة. يمكنك متابعة الطلب من طلباتك.",
-        request ? { name: "requestDetails", id: request.id } : { name: "requests" });
-    }
-    if (await imamRestriction(api, user)) return reply("لديك طلب سابق قيد المعالجة. يمكنك متابعته أو طلب استثناء.", { name: "requests" });
-    const program = (await api.programs.getActive()).find(item => item.id === "sedana");
-    if (!program) return reply("التقديم على سدانة غير مفعّل حاليًا.");
-    return sedanaBasket(api, draft, mosque, program, inquiry.id);
-  }
-  const v = draft.values;
-  const fields: RexField[] = [
-    { key: "needs", label: "الاحتياجات الخاصة بالمسجد", min: 5 },
-    select("warehouse", "هل يتوفر مستودع نظافة؟", [...yesNo, { value: "partial", label: "جزئيًا" }]),
-    ...(v.warehouse === "yes" || v.warehouse === "partial" ? [{ key: "warehouseDetails", label: "تفاصيل المستودع", optional: true }] : []),
-    select("plan", "هل توجد خطة تشغيلية؟", yesNo),
-    ...(v.plan === "yes" ? [{ key: "planDetails", label: "تفاصيل الخطة التشغيلية", optional: true }] : []),
-    { key: "notes", label: "ملاحظات إضافية", optional: true },
-  ];
-  const missing = missingField(fields.filter(field => !field.optional), v);
-  if (missing) return ask(missing, fields);
-  return review(`إرسال تأهيل سدانة لمسجد ${mosque.name}\n${summary(fields, v)}`, async () => {
-    await api.sedana.submitInquiry({
-      mosqueId: mosque.id, specificNeeds: String(v.needs),
-      hasCleaningWarehouse: v.warehouse as "yes" | "no" | "partial",
-      hasOperationalPlan: v.plan as "yes" | "no",
-      warehouseDetails: String(v.warehouseDetails || "") || null,
-      operationalPlanDetails: String(v.planDetails || "") || null,
-      additionalNotes: String(v.notes || "") || null,
-    });
-    return { ...showsChange("تم إرسال استبيان التأهيل للمراجعة."), target };
-  });
-}
-
 export async function actionStep(api: RexApis, user: NonNullable<TrpcContext["user"]>, draft: RexDraft): Promise<RexStep> {
   switch (draft.intent) {
     case "newRequest": return serviceRequest(api, user, draft);
@@ -309,7 +268,7 @@ export async function actionStep(api: RexApis, user: NonNullable<TrpcContext["us
     case "editProfile": return editProfile(api, draft);
     case "notifications": case "readNotifications": case "readNotification": return notificationAction(api, draft);
     case "shipments": case "receive": case "rejectReceipt": return shipmentAction(api, draft);
-    case "sedana": return sedanaInquiry(api, user, draft);
+    case "sedana": return sedanaRequest(api, user, draft);
     case "mawasim": return mawasimRequest(api, draft);
     case "requests": {
       const hint = draft.hint?.trim();

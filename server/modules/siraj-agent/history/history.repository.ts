@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { getDbPool } from "../../../db";
-import type { RexAttachment, RexConversation, RexHistoryEntry } from "../siraj-agent.contract";
+import { formatAgentBrand, type RexAttachment, type RexConversation, type RexHistoryEntry, type RexTurn } from "../siraj-agent.contract";
 import type { RexSession } from "../siraj-agent.service";
 
 type Checkpoint = Omit<RexSession, "fields" | "speech" | "draft"> & {
@@ -22,13 +22,20 @@ const keys = (userId: number, id: string) => [userId, id];
 
 export async function historyDatabase() {
   const db = await getDbPool();
-  if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "سجل سِراج غير متاح حاليًا." });
+  if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "سجل عِمار غير متاح حاليًا." });
   return db;
 }
 
+function brandedTurn(turn: RexTurn): RexTurn {
+  return { ...turn, text: formatAgentBrand(turn.text),
+    promptText: turn.promptText && formatAgentBrand(turn.promptText), topic: turn.topic && formatAgentBrand(turn.topic) };
+}
+
 function view(row: HistoryRow): RexConversation {
-  return { id: row.id, title: row.title, userNamed: Boolean(row.userNamed), updatedAt: Number(row.updatedAt),
-    revision: Number(row.revision), entries: json(row.entries) };
+  return { id: row.id, title: row.userNamed ? row.title : formatAgentBrand(row.title),
+    userNamed: Boolean(row.userNamed), updatedAt: Number(row.updatedAt), revision: Number(row.revision),
+    entries: json(row.entries).map(entry => entry.role === "assistant"
+      ? { ...entry, text: formatAgentBrand(entry.text), turn: entry.turn && brandedTurn(entry.turn) } : entry) };
 }
 
 async function find(db: Pool, userId: number, id: string) {
@@ -89,7 +96,7 @@ async function restore(db: Pool, row: HistoryRow, userId: number): Promise<RexSe
       "SELECT fieldKey,name,mimeType,contents FROM rex_conversation_files WHERE userId=? AND conversationId=?", keys(userId, row.id));
     for (const file of files) attachments.set(file.fieldKey, { name: file.name, mimeType: file.mimeType, bytes: file.contents });
   }
-  return { ...state, fields: new Map(state.fields), speech: new Map(),
+  return { ...state, last: state.last && brandedTurn(state.last), fields: new Map(state.fields), speech: new Map(),
     draft: state.draft ? { ...state.draft, values: Object.assign(Object.create(null), state.draft.values), attachments } : undefined };
 }
 

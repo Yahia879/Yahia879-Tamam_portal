@@ -25,7 +25,7 @@ export function missingField(fields: RexField[], values: RexDraft["values"]) {
     if (field.optional && value === (field.skipValue ?? "")) return false;
     if (field.choices) return !field.choices.some(option => option.value === value);
     if (field.kind === "number") {
-      return typeof value !== "number" || value < (field.min ?? -1e9) || value > (field.max ?? 1e9)
+      return typeof value !== "number" || (field.positive && value <= 0) || value < (field.min ?? -1e9) || value > (field.max ?? 1e9)
         || Boolean(field.integer && !Number.isSafeInteger(value));
     }
     return typeof value !== "string" || value.length < (field.min ?? 1) || value.length > (field.max ?? 900);

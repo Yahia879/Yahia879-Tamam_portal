@@ -24,13 +24,19 @@ export const intents = {
   newTicket: "فتح تذكرة دعم فني أو إرسال اقتراح",
   replyTicket: "إرسال رد على تذكرة دعم تخص المستفيد",
   unsupported: "استفسار خارج خدمات منارة أو عملية غير موجودة",
-  identity: "سؤال عن اسم سراج أو هويته أو من يمثّل",
-  help: "تحية أو سؤال عام عن خدمات سراج",
+  identity: "سؤال عن اسم عِمار أو هويته أو من يمثّل",
+  help: "تحية أو سؤال عام عن خدمات عِمار",
 } as const;
 
 export type Intent = keyof typeof intents;
-export const sirajName = "الوكيل سِراج";
-export const sirajIdentity = `أنا ${sirajName}، مساعدك الذكي في جمعية منارة.`;
+export const sirajName = "الوكيل عِمار";
+export const sirajIdentity = `أنا ${sirajName}، مساعدك الذكي في جمعية منارة`;
+
+export function formatAgentBrand(text: string) {
+  return text
+    .replace(/((?:ال|لل)وكيل )(?:سِ?راج|عِ?مار)(?![ء-يً-ْٰ])/g, "$1عِمار")
+    .replace(/(معك |أنا |التعرّف على |محادثة مع |صوت )(?:الوكيل الذكي|سِ?راج|عِ?مار|ريكس)(?=$|[\s.،!؟])/g, "$1الوكيل عِمار");
+}
 export const conversationTitles: Partial<Record<Intent, string>> = {
   newRequest: "تقديم طلب خدمة", newMosque: "تسجيل مسجد", requests: "متابعة الطلبات", requestComment: "التعليق على طلب",
   mosques: "متابعة اعتماد المساجد", programs: "برامج وخدمات منارة", evaluation: "تقييم الخدمة", evaluations: "التقييمات الميدانية",
@@ -79,6 +85,7 @@ export type RexField = {
   min?: number;
   max?: number;
   integer?: boolean;
+  positive?: boolean;
   optional?: boolean;
   skipValue?: RexValue;
   question?: string;

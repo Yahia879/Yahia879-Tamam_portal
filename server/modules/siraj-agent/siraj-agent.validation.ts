@@ -59,7 +59,7 @@ export const normalize = (value: string) => digits(value).toLowerCase()
   .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .replace(/[ً-ٟـ]/g, "").replace(/[^a-z0-9\u0621-\u063a\u0641-\u064a\u0671-\u06d3]+/g, " ").trim();
 
-export const stripAgentAddress = (text: string) => text.replace(/^(?:(?:لو سمحت|ممكن|(?:يا )?(?:الوكيل سراج|سراج|الوكيل الذكي|ريكس))(?: |$))+/, "");
+export const stripAgentAddress = (text: string) => text.replace(/^(?:(?:لو سمحت|ممكن|(?:يا )?(?:(?:الوكيل )?(?:عمار|سراج)|الوكيل الذكي|ريكس))(?: |$))+/, "");
 
 export function namedChoice<T>(raw: string, options: { value: T; labels: string[] }[]): T | undefined {
   const text = normalize(raw);
@@ -105,10 +105,16 @@ export function readValue(field: RexField, text: string, choice?: string): RexVa
   }
   if (choice) return;
   if (field.kind === "number") {
-    const numeric = digits(text).replace(/[٬,]/g, "").replace("٫", ".");
+    const unit = /\(([^)]+)\)$/.exec(field.label)?.[1];
+    const valueWithUnit = /^([+-]?[\d٬,٫.]+)\s+(.+)$/.exec(digits(text.trim()));
+    const suppliedUnit = valueWithUnit && normalize(valueWithUnit[2]);
+    const matchesUnit = suppliedUnit && (unit && suppliedUnit === normalize(unit)
+      || (unit === "كرتون" && suppliedUnit === "كراتين")
+      || (field.label.endsWith("بالمتر") && /^(?:م|متر|مترا)$/.test(suppliedUnit)));
+    const numeric = (valueWithUnit && matchesUnit ? valueWithUnit[1] : digits(text)).replace(/[٬,]/g, "").replace("٫", ".");
     if (!/^[+-]?\d+(?:\.\d+)?$/.test(numeric)) return;
     const value = Number(numeric);
-    if (!Number.isFinite(value) || (field.integer && !Number.isSafeInteger(value))) return;
+    if (!Number.isFinite(value) || (field.integer && !Number.isSafeInteger(value)) || (field.positive && value <= 0)) return;
     return value >= (field.min ?? -1e9) && value <= (field.max ?? 1e9) ? value : undefined;
   }
   if (field.kind === "email") {

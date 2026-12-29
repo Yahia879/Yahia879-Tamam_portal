@@ -3,7 +3,9 @@ import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import type { TrpcContext } from "../../_core/context";
 import { readMosqueMapPoint } from "../../../shared/mosqueRegistration";
+import { SEASONAL_PLEDGE, SEASONAL_PRE_SUBMIT_NOTICE, seasonalServiceIds, seasonalServices } from "../../../shared/mawasim";
 import { actionStep, contextHint } from "./actions/actions";
+import { conditionsText } from "./actions/fields";
 import { rexAttachmentInfo, validateAttachment } from "./actions/attachments";
 import { collectAnswers, hasCombinedAnswer } from "./conversation/answers";
 import { conversationTitles, isRexFieldVisible, sirajIdentity, type Intent, type RexDraft, type RexField, type RexReply, type RexStep, type RexTurn, type RexValue } from "./siraj-agent.contract";
@@ -92,9 +94,25 @@ function aside(session: Session, reply: RexReply, includeReview = true): RexTurn
 }
 
 async function programGuideDetails(api: RexApis, topic: string | undefined, focus: GuideFocus, context: string) {
-  if (topic !== "newRequest" && topic !== "programs") return undefined;
   try {
+    if (topic === "mawasim") {
+      const portal = await api.mawasim.portal();
+      const open = portal.seasons.filter(item => item.isOpen);
+      if (!open.length) return "التسجيل في مواسم مغلق حاليًا.";
+      const details = await Promise.all(open.map(item => item.id === portal.season?.id ? portal : api.mawasim.portal({ seasonId: item.id })));
+      return [...details.map(item => {
+        const season = item.season!;
+        const services = seasonalServiceIds.filter(service => season.settings.services[service].enabled);
+        return `${season.title}: ${services.map(service => seasonalServices[service].label).join("، ") || "لا توجد خدمات مفعّلة"} — ${item.eligible.length} من المساجد المؤهلة في حسابك.`;
+      }), SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_PLEDGE].join("\n");
+    }
+    if (topic !== "newRequest" && topic !== "programs" && topic !== "sedana") return undefined;
     const programs = await api.programs.getActive();
+    if (topic === "sedana") {
+      const sedana = programs.find(program => program.id === "sedana");
+      return sedana ? [sedana.description, conditionsText(sedana.conditions)].filter(Boolean).join("\n")
+        : "التقديم على سدانة غير مفعّل حاليًا.";
+    }
     const program = namedChoice(context, programs.map(row => ({ value: row, labels: [row.name] })));
     if (!program) return topic === "programs" && programs.length ? `البرامج المفعّلة حاليًا: ${programs.map(row => row.name).join("، ")}.` : undefined;
     if (focus !== "all" && focus !== "data") return undefined;
@@ -181,7 +199,7 @@ function isExplicitConsent(field: string, raw: string) {
   const words = normalize(raw);
   return field === "terms"
     ? /^(?:اوافق|اوافق علي الشروط|نعم اوافق)$/.test(words)
-    : /^(?:اتعهد|اتعهد بصحه البيانات|نعم اتعهد)$/.test(words);
+    : /^(?:اتعهد|اتعهد بصحه البيانات(?: والالتزام بالاجراءات والتصاريح بالتنسيق مع الجمعيه)?|نعم اتعهد)$/.test(words);
 }
 
 function updateAnswers(session: Session, answers: Record<string, RexValue>) {
@@ -233,6 +251,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
   if (busy.has(userId)) throw new TRPCError({ code: "CONFLICT", message: "لحظة، ما زلت أعالج الرسالة السابقة." });
   busy.add(userId);
   let sending = false;
+  let sendingSeasonalService = false;
   let session = runtime ? runtime.session : input.sessionId ? sessions.get(input.sessionId) : undefined;
   const expired = Boolean(session && session.expires <= Date.now());
   if (!session || session.userId !== userId || (!runtime && expired)) {
@@ -244,7 +263,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
   if (runtime) runtime.session = session;
   try {
     if (input.sessionId && input.sessionId !== session.id && (!input.text || isConfirmation(input.text))) {
-      return publish(session, { text: "انتهت صلاحية الخطوة السابقة. اكتب ما تبي تسويه عشان تتابع مع الوكيل سِراج في نفس المحادثة." });
+      return publish(session, { text: "انتهت صلاحية الخطوة السابقة. اكتب ما تبي تسويه عشان تتابع مع الوكيل عِمار في نفس المحادثة." });
     }
     if (session.last && input.messageId !== session.last.messageId) return session.last;
     const api = rexApis(ctx);
@@ -255,7 +274,8 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       session.guide = undefined;
       return publish(session, { text: "تم إلغاء المسودة. كيف أقدر أساعدك؟" });
     }
-    const decision = input.text && !/^(?:ارجع|رجوع|الخطوه السابقه|ارجع للخطوه السابقه)$/.test(words)
+    const requestedEdit = /^(?:ارجع|رجوع|الخطوه السابقه|ارجع للخطوه السابقه|(?:عدل|تعديل) (?:البيانات|القياسات|الابعاد|ابعاد المسجد|الكميه|الكميات)|تعديل)$/.test(words);
+    const decision = input.text && !requestedEdit
       ? await interpretSiraj({
         text: input.text,
         previousMessages: session.recentMessages,
@@ -297,7 +317,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       choices: session.offer && session.last?.choices,
     }, false);
     const draft = session.draft;
-    const editing = input.edit || input.back || /^(?:تعديل البيانات|عدل البيانات|تعديل|ارجع|رجوع|الخطوه السابقه|ارجع للخطوه السابقه)$/.test(words);
+    const editing = input.edit || input.back || requestedEdit;
     if (draft && editing) {
       const fields = Array.from(session.fields.values()).filter(field =>
         !["terms", "pledge", "start", "rex-edit-field"].includes(field.key) && isRexFieldVisible(field, draft.values));
@@ -326,6 +346,8 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
         await runtime.beforeExecute(session, pending);
       }
       sending = true;
+      sendingSeasonalService = ["mawasim", "sedana"].includes(draft.intent)
+        || ["mawasim", "mwasim", "sedana"].includes(String(draft.values.program));
       return publish(session, await step.execute());
     }
     if (input.confirmation) return publish(session, { text: "انتهت صلاحية التأكيد. ابدأ الإجراء من جديد." });
@@ -369,7 +391,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       session.offer = undefined;
       const accept = offer && (input.choice === "start-offer" || decision?.mode === "accept");
       const recognized = accept ? { intent: offer.intent, hint: undefined } : decision?.mode === "action" ? decision : undefined;
-      if (!recognized) return publish(session, { text: "حدّد الإجراء اللي تبي تبدأه مع الوكيل سِراج." });
+      if (!recognized) return publish(session, { text: "حدّد الإجراء اللي تبي تبدأه مع الوكيل عِمار." });
       const context = offer?.intent === recognized.intent ? [offer.context, input.text].filter(Boolean).join("\n") : input.text!;
       session.topic = conversationTitles[recognized.intent];
       session.draft = {
@@ -384,7 +406,8 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
     if (error instanceof TRPCError && error.code === "CONFLICT" && !sending) throw error;
     if (sending) {
       const text = error instanceof TRPCError && ["BAD_REQUEST", "FORBIDDEN", "NOT_FOUND", "CONFLICT"].includes(error.code)
-        ? "لم يُقبل الإجراء وفق شروط الخدمة الحالية. راجع حالة السجل في التطبيق قبل المحاولة مرة أخرى."
+        ? (sendingSeasonalService && !error.message.startsWith("[") ? error.message
+          : "لم يُقبل الإجراء وفق شروط الخدمة الحالية. راجع حالة السجل في التطبيق قبل المحاولة مرة أخرى.")
         : "تعذّر التحقق من نتيجة التنفيذ. راجع قائمة طلباتك أو حالة السجل قبل أن تعيد الإرسال.";
       return publish(session, { text, refresh: true });
     }
