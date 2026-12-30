@@ -162,8 +162,8 @@ export default function Login() {
     });
   };
 
-  const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
-  const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
+  const primaryColor = orgSettings?.colorPrimary1 || "#078091";
+  const secondaryColor = orgSettings?.colorPrimary2 || "#14406D";
 
   return (
     <div 
