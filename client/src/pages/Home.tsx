@@ -99,7 +99,7 @@ export default function Home() {
       </header>
 
       {/* قسم البطل */}
-      <section className="relative py-20 lg:py-32" style={{ background: `linear-gradient(135deg, ${(orgSettings as any)?.colorPrimary1 || '#09707e'} 0%, ${(orgSettings as any)?.colorPrimary2 || '#0891b2'} 100%)` }}>
+      <section className="relative py-20 lg:py-32" style={{ background: `var(--brand-gradient-hero, linear-gradient(135deg, ${(orgSettings as any)?.colorPrimary1 || '#078091'} 0%, ${(orgSettings as any)?.colorSecondary3 || '#14406D'} 100%))` }}>
         {/* صورة المسجد المدمجة بالخلفية مع قناع شعاعي لإخفاء العمود من الوسط وتوفير مساحة تنفس للنصوص */}
         <div 
           className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-30 mix-blend-overlay pointer-events-none"
