@@ -89,10 +89,10 @@ export function BrandLivePreview({
           <div>
             <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
               <Eye className="w-5 h-5 text-primary" />
-              المعاينة الحية للهوية البصرية
+              معاينة توضيحية للهوية البصرية
             </CardTitle>
             <CardDescription className="text-xs sm:text-sm">
-              اختبر شكل البوابة والتقارير وبطاقات الهوية بالوضع الفاتح أو الداكن وعلى الحاسوب والجوال
+              نموذج يوضح كيف تُطبَّق اختياراتك (الألوان، الزخرفة، الخطوط، القائمة الجانبية، وترويسة التقارير) على البوابة الفعلية
             </CardDescription>
           </div>
           <div className="flex items-center gap-2 shrink-0">
