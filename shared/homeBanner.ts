@@ -1,37 +1,9 @@
 import { z } from "zod";
 
-export const HOME_BANNER_VARIANTS = ["emerald", "teal", "amber", "rose", "navy", "mauve", "custom"] as const;
+export const HOME_BANNER_VARIANTS = ["emerald", "navy", "purple", "rose", "custom"] as const;
 export type HomeBannerVariant = (typeof HOME_BANNER_VARIANTS)[number];
-export const DEFAULT_HOME_BANNER_CUSTOM_COLOR = "#0f4c5c";
-export const HOME_BANNER_HEIGHT_RANGE = { min: 110, max: 480, default: 168 } as const;
-export const HOME_BANNER_WIDTH_RANGE = { min: 480, max: 1440, default: 1024 } as const;
-export const HOME_BANNER_RADIUS_RANGE = { min: 0, max: 48, default: 16 } as const;
-
-const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-
-export function normalizeHexColor(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!HEX_COLOR_RE.test(trimmed)) return null;
-  if (trimmed.length === 4) {
-    const r = trimmed[1];
-    const g = trimmed[2];
-    const b = trimmed[3];
-    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
-  }
-  return trimmed.toLowerCase();
-}
-
-export function getHexContrastColor(hex: string): "#ffffff" | "#0f172a" {
-  const normalized = normalizeHexColor(hex);
-  if (!normalized) return "#ffffff";
-  const channels = [0, 2, 4].map((offset) => {
-    const val = parseInt(normalized.slice(1 + offset, 3 + offset), 16) / 255;
-    return val <= 0.03928 ? val / 12.92 : Math.pow((val + 0.055) / 1.055, 2.4);
-  });
-  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-  return luminance < 0.42 ? "#ffffff" : "#0f172a";
-}
+export const DEFAULT_HOME_BANNER_CUSTOM_COLOR = "#0f766e";
+export const homeBannerCustomColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "أدخل كود لون صالحاً بصيغة #RRGGBB.");
 
 export const HOME_BANNER_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const HOME_BANNER_IMAGE_MAX_MB = 5;
@@ -44,6 +16,25 @@ export const homeBannerImageSchema = z.object({
   focus: z.enum(["left", "center", "right"]),
 });
 export type HomeBannerImage = z.infer<typeof homeBannerImageSchema>;
+
+export const homeBannerDimensionsSchema = z.object({
+  widthPx: z.number().finite().nonnegative(),
+  minHeightPx: z.number().finite().nonnegative(),
+  mobileMinHeightPx: z.number().finite().nonnegative().optional(),
+  maxHeightPx: z.number().finite().nonnegative().optional(),
+  radiusPx: z.number().finite().nonnegative(),
+});
+export const DEFAULT_HOME_BANNER_DIMENSIONS: z.infer<typeof homeBannerDimensionsSchema> = {
+  widthPx: 960,
+  minHeightPx: 0,
+  maxHeightPx: 0,
+  radiusPx: 20,
+};
+
+export const HOME_BANNER_FONT_FIELDS = ["title", "description", "badgeText", "buttonText", "secondaryNote"] as const;
+export type HomeBannerFontField = (typeof HOME_BANNER_FONT_FIELDS)[number];
+export const homeBannerFontSizeSchema = z.number().int().min(10).max(72);
+const homeBannerFontSizesSchema = z.partialRecord(z.enum(HOME_BANNER_FONT_FIELDS), homeBannerFontSizeSchema);
 
 export function isValidHomeBannerUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -60,12 +51,7 @@ export function isValidHomeBannerUrl(value: string): boolean {
 export const homeBannerSettingsSchema = z.object({
   enabled: z.boolean(),
   variant: z.enum(HOME_BANNER_VARIANTS),
-  customColor: z
-    .string()
-    .trim()
-    .refine(val => val === "" || normalizeHexColor(val) !== null, "أدخل كود لون Hex صحيح مثل #1E3A5F.")
-    .nullable()
-    .optional(),
+  customColor: homeBannerCustomColorSchema.optional(),
   badgeText: z.string().trim().min(1, "أدخل نص الشارة.").max(60, "الحد الأقصى للشارة ٦٠ حرفاً."),
   title: z.string().trim().min(2, "أدخل العنوان الرئيسي للبانر.").max(140, "الحد الأقصى للعنوان ١٤٠ حرفاً."),
   description: z.string().trim().min(4, "أدخل وصف الإعلان أو الخدمة.").max(400, "الحد الأقصى للوصف ٤٠٠ حرف."),
@@ -95,14 +81,8 @@ export const homeBannerSettingsSchema = z.object({
     .max(HOME_BANNER_RADIUS_RANGE.max, `الحد الأقصى لتدوير الحواف ${HOME_BANNER_RADIUS_RANGE.max} بكسل.`)
     .default(HOME_BANNER_RADIUS_RANGE.default),
   image: homeBannerImageSchema.nullable().optional(),
-}).superRefine((data, ctx) => {
-  if (data.variant === "custom" && !normalizeHexColor(data.customColor)) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["customColor"],
-      message: "اختر لوناً مخصصاً أو أدخل كود Hex صحيح مثل #1E3A5F.",
-    });
-  }
+  dimensions: homeBannerDimensionsSchema.optional(),
+  fontSizes: homeBannerFontSizesSchema.optional(),
 });
 
 export type HomeBannerSettings = z.infer<typeof homeBannerSettingsSchema>;
@@ -124,6 +104,7 @@ export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
   borderRadius: HOME_BANNER_RADIUS_RANGE.default,
   image: null,
+  dimensions: DEFAULT_HOME_BANNER_DIMENSIONS,
 };
 
 export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeBannerSettings }> = [
@@ -171,9 +152,9 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   if (!record) return { state: "default", banner: { ...DEFAULT_HOME_BANNER } };
   if (record.deleted === true) return { state: "deleted", banner: { ...DEFAULT_HOME_BANNER, enabled: false } };
 
-  const customColor = normalizeHexColor(record.customColor);
-  const rawVariant = HOME_BANNER_VARIANTS.includes(record.variant as HomeBannerVariant)
-    ? (record.variant as HomeBannerVariant)
+  const rawVariant = record.variant === "teal" ? "navy" : record.variant === "amber" ? "purple" : record.variant;
+  const variant = HOME_BANNER_VARIANTS.includes(rawVariant as HomeBannerVariant)
+    ? (rawVariant as HomeBannerVariant)
     : DEFAULT_HOME_BANNER.variant;
   const variant = rawVariant === "custom" && !customColor ? DEFAULT_HOME_BANNER.variant : rawVariant;
   const pickString = (key: keyof HomeBannerSettings, fallback: string) => {
@@ -187,11 +168,18 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   };
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
   const image = homeBannerImageSchema.safeParse(record.image);
+  const dimensions = homeBannerDimensionsSchema.safeParse(record.dimensions);
+  const fontSizes = homeBannerFontSizesSchema.safeParse(record.fontSizes);
+  const customColor = homeBannerCustomColorSchema.safeParse(record.customColor);
 
   const banner = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_HOME_BANNER.enabled,
     variant,
-    customColor,
+    ...(customColor.success
+      ? { customColor: customColor.data }
+      : variant === "custom"
+        ? { customColor: DEFAULT_HOME_BANNER_CUSTOM_COLOR }
+        : {}),
     badgeText: pickString("badgeText", DEFAULT_HOME_BANNER.badgeText),
     title: pickString("title", DEFAULT_HOME_BANNER.title),
     description: pickString("description", DEFAULT_HOME_BANNER.description),
@@ -203,6 +191,8 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
     bannerWidth: pickInt(record.bannerWidth, HOME_BANNER_WIDTH_RANGE),
     borderRadius: pickInt(record.borderRadius, HOME_BANNER_RADIUS_RANGE),
     image: image.success && image.data.url ? image.data : null,
+    dimensions: dimensions.success ? dimensions.data : DEFAULT_HOME_BANNER_DIMENSIONS,
+    ...(fontSizes.success && { fontSizes: fontSizes.data }),
   };
   return { state: "configured", banner };
 }

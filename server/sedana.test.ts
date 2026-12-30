@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { evaluateSedanaNeeds } from '../client/src/components/sedana/sedanaBenchmarks';
 import { getDefaultBasketItems } from '../client/src/components/sedana/sedanaTypes';
-import { getWorkflowForRequest, getNextStage, getPrerequisites, getStageLabel, SEDANA_WORKFLOW, WORKFLOW_STEPS } from '../shared/constants';
+import { getWorkflowForRequest, getNextStage, getPrerequisites, getStageLabel, isStageRevertable, SEDANA_WORKFLOW, WORKFLOW_STEPS } from '../shared/constants';
 
 describe('Sedana Program - Benchmarks & Office Evaluation Engine', () => {
   it('should detect excess waste when quantities exceed fair standard (e.g. 150 worshippers requesting 1000 cartons)', () => {
@@ -210,6 +210,22 @@ describe('Sedana Workflow - Simplified Direct Evaluation', () => {
     expect(getStageLabel('submitted')).toBe('تقديم الطلب');
     expect(getStageLabel('initial_review')).toBe('المراجعة الأولية');
     expect(getStageLabel('execution')).toBe('التنفيذ');
+  });
+
+  it('should allow revert in contracting (اعتماد نوع التوريد) and lock at execution (التشغيل والتنفيذ) for Sedana only', () => {
+    // Sedana: allowed in financial_eval_and_approval & contracting; locked in submitted, execution, handover, closed
+    expect(isStageRevertable({ currentStage: 'submitted', programType: 'sedana' })).toBe(false);
+    expect(isStageRevertable({ currentStage: 'financial_eval_and_approval', programType: 'sedana' })).toBe(true);
+    expect(isStageRevertable({ currentStage: 'contracting', programType: 'sedana' })).toBe(true);
+    expect(isStageRevertable({ currentStage: 'execution', programType: 'sedana' })).toBe(false);
+    expect(isStageRevertable({ currentStage: 'handover', programType: 'sedana' })).toBe(false);
+    expect(isStageRevertable({ currentStage: 'closed', programType: 'sedana' })).toBe(false);
+
+    // Non-Sedana: still locked at contracting and execution (unless quick_response / donation without disbursement)
+    expect(isStageRevertable({ currentStage: 'financial_eval_and_approval', programType: 'enaya' })).toBe(true);
+    expect(isStageRevertable({ currentStage: 'contracting', programType: 'enaya' })).toBe(false);
+    expect(isStageRevertable({ currentStage: 'execution', programType: 'enaya' })).toBe(false);
+    expect(isStageRevertable({ currentStage: 'execution', programType: 'enaya', requestTrack: 'quick_response' })).toBe(true);
   });
 });
 

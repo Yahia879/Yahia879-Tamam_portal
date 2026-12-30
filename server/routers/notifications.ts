@@ -14,6 +14,7 @@ import { notifyOwner } from "../_core/notification";
 import { TRPCError } from "@trpc/server";
 import { calculateUserPermissions } from "../permissions";
 import { sendSms } from "../services/sms";
+import { recordHandledException } from "../_core/runtime-log";
 
 // أنواع الإشعارات (مطابقة للـ schema)
 export const NOTIFICATION_TYPES = {
@@ -155,6 +156,7 @@ export async function sendEmailNotification(
     console.log(`Email sent successfully to ${to}: ${info?.messageId || "ok"}`);
     return true;
   } catch (error) {
+    recordHandledException("notification.email", "NOTIFICATION_PROVIDER_FAILED", undefined, error);
     console.error("Error sending email notification:", error);
     return false;
   }
@@ -200,6 +202,7 @@ async function sendWhatsApp(phone: string, title: string, message: string): Prom
 
     const resText = await response.text();
     if (!response.ok) {
+      recordHandledException("notification.whatsapp", "NOTIFICATION_PROVIDER_REJECTED", response.status);
       console.error(`Failed to send WhatsApp message. Status: ${response.status}, Response: ${resText}`);
       return false;
     } else {
@@ -207,6 +210,7 @@ async function sendWhatsApp(phone: string, title: string, message: string): Prom
       return true;
     }
   } catch (error) {
+    recordHandledException("notification.whatsapp", "NOTIFICATION_PROVIDER_FAILED", undefined, error);
     console.error("Error sending WhatsApp message:", error);
     return false;
   }
@@ -310,7 +314,7 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
   // مشغلات إشعارات برنامج مواسم (الأدوار والمستفيد)
   mawasim_request_submitted: "وصل طلب جديد في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) من {اسم_المستفيد} وهو بانتظار المراجعة.",
   beneficiary_mawasim_request_submitted: "تم استلام طلبك في برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} ({اسم_الموسم}) وهو قيد المراجعة.",
-  beneficiary_mawasim_request_approved: "يسرنا إبلاغك باعتماد طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} وموعد التنفيذ المجدول {موعد_التنفيذ}. الملاحظات: {السبب}",
+  beneficiary_mawasim_request_scheduled: "تم تحديد موعد تنفيذ خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بتاريخ {موعد_التنفيذ} — {الفترة_الزمنية}.",
   beneficiary_mawasim_request_rejected: "نعتذر عن عدم إمكانية تنفيذ طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بسبب: {السبب}.",
 };
 
@@ -510,6 +514,7 @@ export async function createNotification(data: {
   relatedType?: string;
   relatedId?: number;
   triggerId?: string;
+  renderTemplate?: (template: string) => string;
 }) {
   const db = await getDb();
   if (!db) return null;
@@ -870,9 +875,11 @@ export async function createNotification(data: {
         .limit(1);
 
       if (template && template.length > 0 && template[0].templateMessage) {
-        const defaultTpl = DEFAULT_TEMPLATES[triggerId];
-        if (defaultTpl) {
-          customizedMessage = formatCustomMessage(defaultTpl, template[0].templateMessage, data.message, triggerId);
+        const customTemplate = template[0].templateMessage;
+        if (data.renderTemplate) {
+          customizedMessage = data.renderTemplate(customTemplate);
+        } else if (DEFAULT_TEMPLATES[triggerId]) {
+          customizedMessage = formatCustomMessage(DEFAULT_TEMPLATES[triggerId], customTemplate, data.message, triggerId);
         }
       }
     }
@@ -2074,6 +2081,7 @@ async function runNotificationJobInBackground(
             }
           } catch (err) {
             job.failureCount++;
+            recordHandledException("notification.job.recipient", "NOTIFICATION_JOB_FAILED", undefined, err);
             console.error(`[NotificationJob ${jobId}] Error processing recipient ${user.id}:`, err);
           } finally {
             job.processedCount++;
@@ -2091,6 +2099,7 @@ async function runNotificationJobInBackground(
     job.completedAt = new Date();
     console.log(`[NotificationJob ${jobId}] Finished: ${job.successCount}/${job.totalRecipients} succeeded`);
   } catch (err: any) {
+    recordHandledException("notification.job", "NOTIFICATION_JOB_FAILED", undefined, err);
     console.error(`[NotificationJob ${jobId}] Fatal background job error:`, err);
     job.status = "failed";
     job.warnings.push(`خطأ غير متوقع: ${err?.message || err}`);

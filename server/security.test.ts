@@ -64,7 +64,8 @@ describe("Security and CORS Middleware", () => {
 
     expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Origin", "http://allowed.com");
     expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Manara-Client");
+    expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Expose-Headers", "X-Request-Id");
     expect(res.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Credentials", "true");
     expect(next).toHaveBeenCalled();
     expect(res.status).not.toHaveBeenCalled();

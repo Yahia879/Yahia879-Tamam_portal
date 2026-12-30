@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { displayQuantity, MawasimField } from "@/components/MawasimRequestForm";
+import { MawasimWorkOrdersSection } from "@/components/MawasimWorkflowModals";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -24,8 +26,13 @@ import {
   defaultSeasonalSettings,
   filterAndSortSeasonalRequests,
   formatSeasonalRequesterType,
+  getApprovedServicesSummary,
+  getExtraServiceApprovalStatus,
+  getPendingApprovalSummary,
   getSeasonalCity,
   getSeasonalGovernorate,
+  getServiceApprovalStatus,
+  isSeasonalCapacityExhausted,
   normalizeSeasonalReviewStatus,
   seasonalCapacity,
   seasonalMosqueLimit,
@@ -82,7 +89,7 @@ type Dashboard = inferRouterOutputs<AppRouter>["mawasim"]["staff"];
 type Season = NonNullable<Dashboard["season"]>;
 type CompanyEmployee = Dashboard["employees"][number];
 type SeasonRequest = Dashboard["requests"][number];
-type RequestStatus = Exclude<SeasonRequest["status"], "completed">;
+type RequestStatus = SeasonRequest["status"];
 type RequestSort = SeasonalRequestSort;
 
 const reviewStatus = normalizeSeasonalReviewStatus;
@@ -182,7 +189,7 @@ const SERVICE_VISUALS: Record<
   {
     icon: typeof Sparkles;
     iconBg: string;
-    darkCard: string;
+    capacityCardBg: string;
     activeBorder: string;
     activeBg: string;
     badgeBg: string;
@@ -192,7 +199,7 @@ const SERVICE_VISUALS: Record<
   carpet: {
     icon: Sparkles,
     iconBg: "bg-teal-500/12 text-teal-700 dark:text-teal-300",
-    darkCard: "bg-teal-800 border-teal-700/80",
+    capacityCardBg: "bg-teal-700",
     activeBorder: "border-teal-500/40 dark:border-teal-500/50",
     activeBg: "bg-teal-50/40 dark:bg-teal-950/20",
     badgeBg: "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20",
@@ -201,7 +208,7 @@ const SERVICE_VISUALS: Record<
   water: {
     icon: Droplets,
     iconBg: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-    darkCard: "bg-sky-800 border-sky-700/80",
+    capacityCardBg: "bg-sky-700",
     activeBorder: "border-sky-500/40 dark:border-sky-500/50",
     activeBg: "bg-sky-50/40 dark:bg-sky-950/20",
     badgeBg: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
@@ -210,7 +217,7 @@ const SERVICE_VISUALS: Record<
   maintenance: {
     icon: Wrench,
     iconBg: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
-    darkCard: "bg-amber-700 border-amber-600/80",
+    capacityCardBg: "bg-amber-700",
     activeBorder: "border-amber-500/40 dark:border-amber-500/50",
     activeBg: "bg-amber-50/40 dark:bg-amber-950/20",
     badgeBg: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20",
@@ -219,7 +226,7 @@ const SERVICE_VISUALS: Record<
   audio: {
     icon: Volume2,
     iconBg: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
-    darkCard: "bg-indigo-800 border-indigo-700/80",
+    capacityCardBg: "bg-indigo-700",
     activeBorder: "border-indigo-500/40 dark:border-indigo-500/50",
     activeBg: "bg-indigo-50/40 dark:bg-indigo-950/20",
     badgeBg: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20",
@@ -228,7 +235,7 @@ const SERVICE_VISUALS: Record<
   fragrance: {
     icon: Wind,
     iconBg: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-    darkCard: "bg-emerald-800 border-emerald-700/80",
+    capacityCardBg: "bg-emerald-700",
     activeBorder: "border-emerald-500/40 dark:border-emerald-500/50",
     activeBg: "bg-emerald-50/40 dark:bg-emerald-950/20",
     badgeBg: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20",
@@ -249,6 +256,10 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
     badge: "bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800",
     dot: "bg-sky-500",
   },
+  completed: {
+    badge: "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
+    dot: "bg-emerald-500",
+  },
   rejected: {
     badge: "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800",
     dot: "bg-rose-500",
@@ -256,6 +267,9 @@ const STATUS_STYLES: Record<RequestStatus, { badge: string; dot: string }> = {
 };
 
 export default function MawasimStaff() {
+  const [, navigate] = useLocation();
+  const linkedSeasonId = Number(new URLSearchParams(useSearch()).get("seasonId"));
+  const seasonId = Number.isSafeInteger(linkedSeasonId) && linkedSeasonId > 0 ? linkedSeasonId : undefined;
   const hasViewPerm = usePermission("mawasim.view");
   const hasViewAssignedPerm = usePermission("mawasim.view_assigned");
   const hasCreatePerm = usePermission("mawasim.create");
@@ -263,13 +277,15 @@ export default function MawasimStaff() {
   const hasViewRequestsPerm = usePermission("mawasim.view_requests");
   const hasApproveRequestsPerm = usePermission("mawasim.approve_requests");
   const hasDeleteRequestsPerm = usePermission("mawasim.delete_requests");
+  const canCreateDirectOrder = usePermission("disbursement_orders.create_direct");
+  const canViewDisbursementOrders = usePermission("disbursement_orders.view");
   const canView = hasViewPerm || hasViewAssignedPerm || hasCreatePerm || hasManagePerm || hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canCreate = hasCreatePerm;
   const canManage = hasManagePerm;
   const canViewRequests = hasViewRequestsPerm || hasApproveRequestsPerm || hasDeleteRequestsPerm;
   const canApproveRequests = hasApproveRequestsPerm;
   const canDeleteRequests = hasDeleteRequestsPerm;
-  const [seasonId, setSeasonId] = useState<number>();
+  const canIssueDisbursement = canCreateDirectOrder && canViewDisbursementOrders;
   const [edit, setEdit] = useState<"new" | "saved">();
   const [expanded, setExpanded] = useState<number>();
   const [statusFilter, setStatusFilter] = useState<"all" | RequestStatus>("all");
@@ -313,6 +329,7 @@ export default function MawasimStaff() {
   );
   const data = dashboard.data;
   const season = data?.season;
+  const capacityExhausted = data?.season && isSeasonalCapacityExhausted(data.season.settings, data.capacity);
   const refresh = () => { void dashboard.refetch(); };
 
   const governorateOptions = useMemo(() => {
@@ -356,13 +373,19 @@ export default function MawasimStaff() {
   );
 
   const requestStats = useMemo(() => {
-    if (data?.stats) return data.stats;
+    if (data?.stats) {
+      return {
+        ...data.stats,
+        completed: data.stats.completed ?? 0,
+      };
+    }
     const list = data?.requests ?? [];
     return {
       total: list.length,
       submitted: list.filter(row => row.status === "submitted").length,
       scheduled: list.filter(row => row.status === "scheduled").length,
-      approved: list.filter(row => reviewStatus(row.status) === "approved").length,
+      approved: list.filter(row => row.status === "approved").length,
+      completed: list.filter(row => row.status === "completed").length,
       rejected: list.filter(row => row.status === "rejected").length,
     };
   }, [data?.requests, data?.stats]);
@@ -464,7 +487,7 @@ export default function MawasimStaff() {
                   </Badge>
                 </div>
                 <p className="mt-1 text-xs text-white/85 sm:text-sm">
-                  فتح الموسم ← تقديم الطلب وتأكيد بيانات المسجد ← المراجعة والاعتماد وحجز السعة
+                  فتح الموسم ← تقديم الطلب ← الاعتماد (كلي أو جزئي) ← التكليف وأمر العمل ← الإغلاق الفعلي ← أمر الصرف
                 </p>
               </div>
             </div>
@@ -510,7 +533,7 @@ export default function MawasimStaff() {
             employees={data?.employees ?? []}
             onCancel={() => setEdit(undefined)}
             onSave={id => {
-              setSeasonId(id);
+              navigate(`/mawasim?seasonId=${id}`);
               setEdit(undefined);
               refresh();
             }}
@@ -559,7 +582,7 @@ export default function MawasimStaff() {
                       <Select
                         value={String(season.id)}
                         onValueChange={val => {
-                          setSeasonId(Number(val));
+                          navigate(`/mawasim?seasonId=${val}`);
                           setEdit(undefined);
                           setExpanded(undefined);
                           setStatusFilter("all");
@@ -584,18 +607,20 @@ export default function MawasimStaff() {
                       variant="outline"
                       className={cn(
                         "h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold",
-                        season.isOpen
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                          : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
+                        capacityExhausted
+                          ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                          : season.isOpen
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
                       )}
                     >
                       <span
                         className={cn(
                           "size-2 rounded-full",
-                          season.isOpen ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                          capacityExhausted ? "bg-rose-500" : season.isOpen ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
                         )}
                       />
-                      {season.isOpen ? "التسجيل مفتوح" : "التسجيل مغلق"}
+                      {capacityExhausted ? "نفدت كل كميات الموسم" : season.isOpen ? "التسجيل مفتوح" : "التسجيل مغلق"}
                     </Badge>
 
                     <Badge variant="outline" className="h-8 gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground">
@@ -646,8 +671,8 @@ export default function MawasimStaff() {
               />
             )}
 
-            {/* KPI Overview Cards + Capacity Table */}
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            {/* KPI Overview */}
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
               <StatCard
                 label="المساجد المسجّلة"
                 value={requestStats.total}
@@ -662,11 +687,18 @@ export default function MawasimStaff() {
                 valueClass="text-amber-600 dark:text-amber-400"
               />
               <StatCard
-                label="الطلبات المعتمدة"
-                value={requestStats.approved}
+                label="الطلبات المعتمدة والمجدولة"
+                value={(requestStats.approved ?? 0) + (requestStats.scheduled ?? 0)}
                 icon={CheckCircle2}
                 iconClass="bg-sky-500/12 text-sky-700 dark:text-sky-300"
                 valueClass="text-sky-600 dark:text-sky-400"
+              />
+              <StatCard
+                label="المغلقة والمنفّذة"
+                value={requestStats.completed ?? 0}
+                icon={CheckCircle2}
+                iconClass="bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                valueClass="text-emerald-600 dark:text-emerald-400"
               />
               <StatCard
                 label="الطلبات المعتذر عنها"
@@ -677,11 +709,21 @@ export default function MawasimStaff() {
               />
             </div>
 
-            {/* Capacity & Tracking Cards */}
-            <section className="space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <BarChart3 className="size-4" />
+            {/* Capacity & Tracking */}
+            <Card className="overflow-hidden border-border/60 shadow-xs">
+              <CardHeader className="border-b border-border/50 bg-muted/25 px-5 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <BarChart3 className="size-4" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base font-bold">السعة والمتابعة</CardTitle>
+                      <CardDescription className="text-xs">
+                        متابعة السعة المتاحة والمحجوزة لكل خدمة في الموسم
+                      </CardDescription>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-foreground">السعة والمتابعة</h2>
@@ -701,105 +743,79 @@ export default function MawasimStaff() {
                         {canManage
                           ? "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد. افتح «إعدادات الموسم» لضبط السعات."
                           : "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد."}
-                      </CardContent>
-                    </Card>
-                  );
-                }
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3 px-4 pb-4 sm:gap-4 sm:px-5 sm:pb-5">
+                      {rows.map(row => {
+                        const meta = seasonalServices[row.service];
+                        const visual = SERVICE_VISUALS[row.service];
+                        const Icon = visual.icon;
+                        const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
+                        const serviceExhausted = season.settings.services[row.service].enabled && row.available === 0;
+                        const remainingTone =
+                          row.available === 0
+                            ? "border-rose-200"
+                            : pct >= 80
+                              ? "border-amber-200"
+                              : "border-emerald-200";
 
-                return (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {rows.map(row => {
-                      const meta = seasonalServices[row.service];
-                      const visual = SERVICE_VISUALS[row.service];
-                      const Icon = visual.icon;
-                      const pct = row.limit > 0 ? Math.min(100, Math.round((row.reserved / row.limit) * 100)) : 0;
-
-                      return (
-                        <Card
-                          key={row.service}
-                          className={cn(
-                            "overflow-hidden text-white shadow-sm transition-all hover:shadow-md",
-                            visual.darkCard
-                          )}
-                        >
-                          <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white ring-1 ring-white/20">
-                                  <Icon className="size-5" />
-                                </div>
-                                <div className="min-w-0">
-                                  <h3 className="text-base font-bold leading-snug text-white">
-                                    {meta.label}
-                                  </h3>
-                                  <p className="text-xs text-white/75">الوحدة: {meta.unit}</p>
-                                </div>
-                              </div>
-                              <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold tabular-nums text-white ring-1 ring-white/20">
-                                {pct}% محجوز
+                        return (
+                          <Card key={row.service} className={cn("gap-4 border-transparent p-4 text-white shadow-xs", visual.capacityCardBg)}>
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/15">
+                                <Icon className="size-4" />
                               </span>
-                            </div>
-
-                            <div>
-                              <p className="text-xs font-medium text-white/80">
-                                وصل التسجيل (المطلوب القائم)
-                              </p>
-                              <div className="mt-1 flex items-baseline gap-2">
-                                <span className="text-3xl font-extrabold tracking-tight tabular-nums text-white">
-                                  {displayQuantity(row.service, row.requested)}
-                                </span>
-                                <span className="text-xs font-semibold text-white/80">
-                                  {meta.unit}
-                                </span>
+                              <div>
+                                <CardTitle className="text-sm leading-snug">{meta.label}</CardTitle>
+                                <CardDescription className="text-[11px] text-white">الوحدة: {meta.unit}</CardDescription>
                               </div>
                             </div>
-
-                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/10 p-3 ring-1 ring-white/15">
-                              <div className="min-w-0">
-                                <span className="block text-[11px] font-medium text-white/75">
-                                  السعة
-                                </span>
-                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
-                                  {displayQuantity(row.service, row.limit)}
-                                </span>
+                            <dl className="grid grid-cols-2 gap-3 rounded-lg bg-black/10 p-3 text-xs tabular-nums [&_dd]:mt-1 [&_dd]:text-sm [&_dd]:font-semibold">
+                              <div>
+                                <dt>السعة</dt>
+                                <dd>{displayQuantity(row.service, row.limit)}</dd>
                               </div>
-                              <div className="min-w-0 border-s border-white/15 ps-2">
-                                <span className="block text-[11px] font-medium text-white/75">
-                                  المعتمد
-                                </span>
-                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
-                                  {displayQuantity(row.service, row.approved)}
-                                </span>
+                              <div>
+                                <dt>المطلوب القائم</dt>
+                                <dd>{displayQuantity(row.service, row.requested)}</dd>
                               </div>
-                              <div className="min-w-0 border-s border-white/15 ps-2">
-                                <span className="block text-[11px] font-medium text-white/75">
-                                  المتبقي
-                                </span>
-                                <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-white">
-                                  {displayQuantity(row.service, row.available)}
-                                </span>
+                              <div>
+                                <dt>المعتمد</dt>
+                                <dd>{displayQuantity(row.service, row.approved)}</dd>
                               </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between text-xs text-white/85">
+                              <div>
+                                <dt>المتبقي</dt>
+                                <dd>
+                                  <Badge variant="outline" className={cn("rounded-lg bg-black/10 font-bold text-white", remainingTone)}>
+                                    {displayQuantity(row.service, row.available)}
+                                  </Badge>
+                                </dd>
+                              </div>
+                            </dl>
+                            <div className="mt-auto space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
                                 <span>الاستهلاك</span>
-                                <span className="font-bold tabular-nums text-white">{pct}%</span>
+                                <span className="font-semibold tabular-nums">
+                                  {serviceExhausted ? "نفدت الكمية" : `${pct}% محجوز`}
+                                </span>
                               </div>
                               <Progress
                                 value={pct}
-                                aria-label={`استهلاك ${meta.label}`}
-                                className="h-2 bg-white/20 [&>[data-slot=progress-indicator]]:bg-white"
+                                aria-valuenow={pct}
+                                aria-label={`الاستهلاك - ${meta.label}`}
+                                className="h-1.5 bg-white/25 dark:bg-white/25 [&_[data-slot=progress-indicator]]:bg-white"
                               />
                             </div>
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </section>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </CardContent>
+            </Card>
 
             {/* Season Extra Services Expenses Card */}
             {canViewRequests && (() => {
@@ -964,8 +980,9 @@ export default function MawasimStaff() {
                       {([
                         ["all", "الكل", requestStats.total],
                         ["submitted", seasonalStatusLabels.submitted, requestStats.submitted],
-                        ["scheduled", seasonalStatusLabels.scheduled, requestStats.scheduled ?? 0],
                         ["approved", seasonalStatusLabels.approved, requestStats.approved],
+                        ["scheduled", seasonalStatusLabels.scheduled, requestStats.scheduled ?? 0],
+                        ["completed", seasonalStatusLabels.completed, requestStats.completed ?? 0],
                         ["rejected", seasonalStatusLabels.rejected, requestStats.rejected],
                       ] as const).map(([key, label, count]) => (
                         <button
@@ -1153,6 +1170,23 @@ export default function MawasimStaff() {
                                     <span className={cn("size-1.5 rounded-full", statusStyle.dot)} />
                                     {seasonalStatusLabels[status]}
                                   </Badge>
+                                  {(() => {
+                                    const pendingInfo = getPendingApprovalSummary(request);
+                                    const approvedInfo = getApprovedServicesSummary(request);
+                                    if (approvedInfo.hasApproved && pendingInfo.hasPending) {
+                                      return (
+                                        <Badge variant="outline" className="rounded-full border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                                          اعتماد جزئي ({pendingInfo.pendingServices.length + pendingInfo.pendingExtras.length} مؤجل)
+                                        </Badge>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                  {(request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length > 0 && (
+                                    <Badge variant="outline" className="rounded-full border-indigo-200 bg-indigo-50/70 text-[10px] font-semibold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-300">
+                                      {(request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length} أمر عمل
+                                    </Badge>
+                                  )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                                   <span className="inline-flex items-center gap-1">
@@ -1218,11 +1252,13 @@ export default function MawasimStaff() {
 
                           {isOpen && (
                             <RequestDetails
-                              key={request.id + request.status + (request.scheduledFor ?? "")}
+                              key={request.id + request.status + (request.scheduledFor ?? "") + (request.workOrders?.length ?? 0)}
                               request={request}
                               season={season}
                               employees={data?.employees ?? []}
                               canApprove={canApproveRequests}
+                              canManage={canManage}
+                              canIssueDisbursement={canIssueDisbursement}
                               canDelete={canDeleteRequests}
                               refresh={refresh}
                             />
@@ -1636,41 +1672,13 @@ export function SeasonEditor({
   );
 }
 
-function Quantities({
-  value,
-  onChange,
-  services,
-}: {
-  value: SeasonalQuantities;
-  onChange: (value: SeasonalQuantities) => void;
-  services: SeasonalService[];
-}) {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {services.map(service => {
-        const { label, unit, scale } = seasonalServices[service];
-        return (
-          <MawasimField key={service} label={`${label} (${unit})`}>
-            <Input
-              type="number"
-              min="0"
-              step={1 / scale}
-              className="h-9 rounded-lg bg-background tabular-nums"
-              value={value[service] === undefined ? "" : value[service] / scale}
-              onChange={event => onChange({ ...value, [service]: Math.round(Number(event.target.value) * scale) })}
-            />
-          </MawasimField>
-        );
-      })}
-    </div>
-  );
-}
-
 export function RequestDetails({
   request,
   season,
   employees = [],
   canApprove,
+  canManage = false,
+  canIssueDisbursement = false,
   canDelete = false,
   refresh,
 }: {
@@ -1678,47 +1686,46 @@ export function RequestDetails({
   season: Season;
   employees?: CompanyEmployee[];
   canApprove: boolean;
+  canManage?: boolean;
+  canIssueDisbursement?: boolean;
   canDelete?: boolean;
   refresh: () => void;
 }) {
   const [showPhotos, setShowPhotos] = useState(false);
   const hasPhotos = Boolean(request.hasPhotos);
   const { men, women } = request.snapshot;
-  const defaultAssigneeId = request.assignedTo ?? season.managerId ?? null;
-  const [scheduledFor, setScheduledFor] = useState(request.scheduledFor ?? "");
-  const [assignedTo, setAssignedTo] = useState<number | null>(defaultAssigneeId);
-  const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [approved, setApproved] = useState(request.requested);
+
+  const pendingSummary = useMemo(() => getPendingApprovalSummary(request), [request]);
+  const approvedSummary = useMemo(() => getApprovedServicesSummary(request), [request]);
+
+  const reviewableServices = useMemo(
+    () =>
+      seasonalServiceIds.filter(
+        service =>
+          (service !== "carpet" || men) &&
+          ((request.requested[service] ?? 0) > 0 || Boolean(request.specialRequest)) &&
+          getServiceApprovalStatus(request, service) === "pending",
+      ),
+    [request, men],
+  );
+
+  const [selectedServices, setSelectedServices] = useState<SeasonalService[]>(() =>
+    reviewableServices.filter(s => (request.requested[s] ?? 0) > 0),
+  );
+  const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
+    pendingSummary.pendingExtras.map(ex => ex.id),
+  );
+  const [approved, setApproved] = useState<SeasonalQuantities>(() => ({ ...request.requested }));
   const [note, setNote] = useState("");
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const key = { seasonId: request.seasonId, requestId: request.id };
   const photos = trpc.mawasim.photos.useQuery(key, { enabled: hasPhotos && showPhotos });
 
-  const assigneeOptions = useMemo(() => {
-    const list = [...employees];
-    if (defaultAssigneeId && !list.some(emp => emp.id === defaultAssigneeId)) {
-      const fallbackName =
-        (request.assignedTo === defaultAssigneeId ? request.assignee : null) ??
-        (season.managerId === defaultAssigneeId ? season.managerName : null) ??
-        `موظف #${defaultAssigneeId}`;
-      list.unshift({
-        id: defaultAssigneeId,
-        name: fallbackName,
-        email: null,
-        role: "",
-        roleNameAr: null,
-        position: null,
-        department: null,
-      });
-    }
-    return list;
-  }, [employees, defaultAssigneeId, request.assignedTo, request.assignee, season.managerId, season.managerName]);
-
   const review = trpc.mawasim.review.useMutation({
     onSuccess: () => {
-      toast.success("تم تحديث حالة الطلب بنجاح.");
-      setShowScheduleModal(false);
+      toast.success("تم اعتماد الخدمات المحددة بنجاح.");
+      setNote("");
       refresh();
     },
     onError: (error: { message: string }) => toast.error(error.message),
@@ -1733,7 +1740,10 @@ export function RequestDetails({
     onError: (error: { message: string }) => toast.error(error.message),
   });
 
-  const showReviewSection = canApprove && !["approved", "completed", "rejected"].includes(request.status);
+  const showReviewSection =
+    canApprove &&
+    !["completed", "rejected"].includes(request.status) &&
+    (request.status === "submitted" || pendingSummary.hasPending);
 
   const handleDeclineClick = () => {
     if (!note.trim()) {
@@ -1744,18 +1754,96 @@ export function RequestDetails({
     review.mutate({ ...key, approved: null, note });
   };
 
+  const handleApproveSelected = () => {
+    const payloadApproved: SeasonalQuantities = {};
+    for (const service of selectedServices) {
+      const amount = approved[service] ?? request.requested[service] ?? 0;
+      if (amount > 0) {
+        payloadApproved[service] = amount;
+      }
+    }
+    if (Object.keys(payloadApproved).length === 0 && selectedExtraIds.length === 0) {
+      toast.error("حدد خدمة واحدة على الأقل (بوضع علامة صح وكمية موجبة) للاعتماد.");
+      return;
+    }
+    review.mutate({
+      ...key,
+      approved: payloadApproved,
+      approvedExtraServiceIds: selectedExtraIds,
+      note,
+    });
+  };
+
+  const toggleApprovalService = (service: SeasonalService) => {
+    setSelectedServices(prev =>
+      prev.includes(service) ? prev.filter(s => s !== service) : [...prev, service],
+    );
+  };
+
+  const toggleApprovalExtra = (extraId: string) => {
+    setSelectedExtraIds(prev =>
+      prev.includes(extraId) ? prev.filter(id => id !== extraId) : [...prev, extraId],
+    );
+  };
+
   const activeServices = seasonalServiceIds.filter(
     service => request.requested[service] || request.approved?.[service]
   );
 
-  const openScheduleApproveModal = () => {
-    setScheduledFor(request.scheduledFor ?? "");
-    setAssignedTo(request.assignedTo ?? season.managerId ?? null);
-    setShowScheduleModal(true);
-  };
+  const activeOrdersCount = (request.workOrders ?? []).filter(wo => wo.status !== "cancelled").length;
+  const closedOrdersCount = (request.workOrders ?? []).filter(wo => wo.status === "completed").length;
+  const disbursedOrdersCount = (request.workOrders ?? []).filter(wo => wo.closure?.disbursementOrderId).length;
 
   return (
     <div className="mt-4 space-y-4 border-t border-border/60 pt-4">
+      {/* 3-Stage Workflow Tracker */}
+      {request.status !== "rejected" && (
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className={cn(
+            "rounded-xl border px-3 py-2 text-xs",
+            approvedSummary.hasApproved
+              ? "border-sky-200 bg-sky-50/60 dark:border-sky-900/50 dark:bg-sky-950/20"
+              : "border-border/60 bg-muted/20",
+          )}>
+            <div className="font-bold text-foreground">1. نقطة الاعتماد</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
+              {approvedSummary.hasApproved
+                ? pendingSummary.hasPending
+                  ? `اعتماد جزئي (${approvedSummary.approvedServices.length + approvedSummary.approvedExtras.length} معتمد · ${pendingSummary.pendingServices.length + pendingSummary.pendingExtras.length} مؤجل)`
+                  : "تم اعتماد جميع الخدمات (بدون إلزام تاريخ)"
+                : "بانتظار مراجعة واعتماد الخدمات"}
+            </div>
+          </div>
+          <div className={cn(
+            "rounded-xl border px-3 py-2 text-xs",
+            activeOrdersCount > 0
+              ? "border-indigo-200 bg-indigo-50/60 dark:border-indigo-900/50 dark:bg-indigo-950/20"
+              : "border-border/60 bg-muted/20",
+          )}>
+            <div className="font-bold text-foreground">2. نقطة التكليف وأمر العمل</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
+              {activeOrdersCount > 0
+                ? `${activeOrdersCount} أمر عمل صادر ومجدول`
+                : approvedSummary.hasApproved
+                  ? "جاهز للجدولة وتفكيك أوامر العمل"
+                  : "تُفعّل بعد اعتماد خدمة واحدة على الأقل"}
+            </div>
+          </div>
+          <div className={cn(
+            "rounded-xl border px-3 py-2 text-xs",
+            closedOrdersCount > 0 || request.status === "completed"
+              ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+              : "border-border/60 bg-muted/20",
+          )}>
+            <div className="font-bold text-foreground">3. نقطة الإغلاق وأمر الصرف</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
+              {closedOrdersCount > 0
+                ? `${closedOrdersCount} تقرير إغلاق · ${disbursedOrdersCount} أمر صرف`
+                : "رفع الكميات والتكاليف الفعلية ثم إصدار أمر الصرف"}
+            </div>
+          </div>
+        </div>
+      )}
       {/* Info Summary Cards */}
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3.5 text-sm">
@@ -1847,9 +1935,11 @@ export function RequestDetails({
               </Button>
             </div>
           )}
-          {request.execution && (
+          {request.execution && (request.execution.men || request.execution.notes) && (
             <p className="text-xs text-emerald-700 dark:text-emerald-300">
-              قياسات التنفيذ المحفوظة سابقًا: الرجال {request.execution.men.lengthCm / 100} × {request.execution.men.widthCm / 100} م
+              {request.execution.men
+                ? `قياسات التنفيذ الفعلية: الرجال ${request.execution.men.lengthCm / 100} × ${request.execution.men.widthCm / 100} م`
+                : "تم تسجيل بيانات التنفيذ الفعلي"}
               {request.execution.women &&
                 ` · النساء ${request.execution.women.lengthCm / 100} × ${request.execution.women.widthCm / 100} م`}
               {request.execution.notes && ` · ${request.execution.notes}`}
@@ -1896,15 +1986,28 @@ export function RequestDetails({
               const limitLabel = seasonalServiceLimitLabel(service);
               const ceiling = seasonalMosqueLimit(service, season.settings, request.snapshot.worshippers);
               const exceedsCeiling = Boolean(limitLabel) && Number.isFinite(ceiling) && requestedAmount > ceiling;
+              const approvalState = getServiceApprovalStatus(request, service);
               return (
                 <div key={service} className="rounded-lg border border-border/50 bg-muted/20 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <p className="font-bold text-foreground">{meta.label}</p>
-                    {exceedsCeiling && (
-                      <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                        يتجاوز الكمية المسموحة
-                      </Badge>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {approvalState === "approved" && (
+                        <Badge variant="outline" className="border-sky-300 bg-sky-50 text-[10px] text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300">
+                          معتمد
+                        </Badge>
+                      )}
+                      {approvalState === "pending" && approvedSummary.hasApproved && (
+                        <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                          مؤجل
+                        </Badge>
+                      )}
+                      {exceedsCeiling && (
+                        <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                          يتجاوز الكمية المسموحة
+                        </Badge>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
                     <span>
@@ -1958,17 +2061,118 @@ export function RequestDetails({
         </div>
       )}
 
-      {/* Review Actions */}
+      {/* Review Actions (Stage 1: Partial or Full Approval — NO Mandatory Date!) */}
       {showReviewSection && (
-        <section className="space-y-3 rounded-xl border border-border/70 bg-muted/15 p-4">
-          <h4 className="text-sm font-bold text-foreground">مراجعة الطلب والاعتماد وحجز السعة</h4>
-          <Quantities
-            value={approved}
-            onChange={setApproved}
-            services={seasonalServiceIds.filter(service => (service !== "carpet" || men) &&
-              (request.requested[service] || request.specialRequest))}
-          />
-          <MawasimField label="ملاحظة المراجعة أو سبب الاعتذار">
+        <section className="space-y-3 rounded-xl border border-sky-200/80 bg-sky-50/30 p-4 dark:border-sky-900/50 dark:bg-sky-950/15">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-foreground">
+                {approvedSummary.hasApproved
+                  ? "استكمال اعتماد الخدمات المؤجلة في الطلب"
+                  : "1. مراجعة الطلب والاعتماد وحجز السعة (كلي أو جزئي)"}
+              </h4>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                ضع علامة صح على الخدمات التي ترغب باعتمادها الآن، واترك غيرها بدون تحديد لتأجيلها لحين توفر الدعم. الاعتماد لا يتطلب تحديد تاريخ تنفيذ.
+              </p>
+            </div>
+          </div>
+
+          {/* Standard services with per-service partial approval checkboxes */}
+          {reviewableServices.length > 0 && (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {reviewableServices.map(service => {
+                const { label, unit, scale } = seasonalServices[service];
+                const isChecked = selectedServices.includes(service);
+                const currentVal = approved[service] ?? request.requested[service] ?? 0;
+                return (
+                  <div
+                    key={service}
+                    className={cn(
+                      "rounded-xl border p-3 transition-colors",
+                      isChecked
+                        ? "border-sky-400 bg-background shadow-2xs dark:border-sky-700"
+                        : "border-border/60 bg-muted/20 opacity-80",
+                    )}
+                  >
+                    <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
+                      <span className="flex items-center gap-2">
+                        <Checkbox
+                          checked={isChecked}
+                          onCheckedChange={() => toggleApprovalService(service)}
+                        />
+                        <span className="text-xs font-bold text-foreground">{label}</span>
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "rounded-full text-[10px]",
+                          isChecked
+                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                            : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+                        )}
+                      >
+                        {isChecked ? "سيُعتمد الآن" : "مؤجل لاحقاً"}
+                      </Badge>
+                    </label>
+                    <MawasimField label={`الكمية المعتمدة (${unit})`}>
+                      <Input
+                        type="number"
+                        min="0"
+                        step={1 / scale}
+                        disabled={!isChecked}
+                        className="h-9 rounded-lg bg-background tabular-nums"
+                        value={currentVal === undefined ? "" : currentVal / scale}
+                        onChange={event =>
+                          setApproved(prev => ({
+                            ...prev,
+                            [service]: Math.round(Number(event.target.value) * scale),
+                          }))
+                        }
+                      />
+                    </MawasimField>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Extra services pending approval */}
+          {pendingSummary.pendingExtras.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-foreground">خدمات إضافية بانتظار الاعتماد:</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {pendingSummary.pendingExtras.map(extra => {
+                  const isChecked = selectedExtraIds.includes(extra.id);
+                  return (
+                    <label
+                      key={extra.id}
+                      className={cn(
+                        "flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition-colors",
+                        isChecked
+                          ? "border-amber-400 bg-background shadow-2xs"
+                          : "border-border/60 bg-muted/20 opacity-80",
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Checkbox
+                          checked={isChecked}
+                          onCheckedChange={() => toggleApprovalExtra(extra.id)}
+                        />
+                        <span className="font-bold text-foreground">
+                          {extra.title} ({extra.quantity} {extra.unit})
+                        </span>
+                      </span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {isChecked ? "سيُعتمد الآن" : "مؤجل"}
+                      </Badge>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <MawasimField label="ملاحظة الاعتماد أو سبب الاعتذار">
             <Textarea
               ref={noteInputRef}
               maxLength={2000}
@@ -1979,28 +2183,30 @@ export function RequestDetails({
             />
           </MawasimField>
           <p className="text-[11px] text-muted-foreground">
-            يتطلب زر الاعتذار عن الطلب كتابة السبب في خانة الملاحظة أعلاه.
+            بعد الاعتماد يمكنك الانتقال مباشرة لقسم «التكليف وأوامر العمل» أدناه لتحديد موعد وفترة تنفيذ كل خدمة على حدة أو مجتمعة.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               disabled={review.isPending || deleteRequest.isPending}
-              onClick={openScheduleApproveModal}
+              onClick={handleApproveSelected}
               className="gap-1.5 rounded-xl cursor-pointer"
             >
-              <CheckCircle2 className="size-4" />
-              اعتماد الكميات
+              {review.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+              <span>{approvedSummary.hasApproved ? "اعتماد الخدمات المؤجلة المحددة" : "اعتماد الكميات المحددة"}</span>
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={review.isPending || deleteRequest.isPending}
-              onClick={handleDeclineClick}
-              className="gap-1.5 rounded-xl border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 cursor-pointer"
-            >
-              <XCircle className="size-4" />
-              الاعتذار عن الطلب
-            </Button>
+            {!approvedSummary.hasApproved && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={review.isPending || deleteRequest.isPending}
+                onClick={handleDeclineClick}
+                className="gap-1.5 rounded-xl border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 cursor-pointer"
+              >
+                <XCircle className="size-4" />
+                الاعتذار عن الطلب
+              </Button>
+            )}
             {canDelete && (
               <Button
                 type="button"
@@ -2016,6 +2222,16 @@ export function RequestDetails({
           </div>
         </section>
       )}
+
+      {/* Stage 2, 3, 4: Work Orders (Scheduling/Splitting), Closure Reports, Disbursement Orders */}
+      <MawasimWorkOrdersSection
+        request={request}
+        season={season}
+        employees={employees}
+        canManageWorkflow={canApprove || canManage}
+        canIssueDisbursement={canIssueDisbursement}
+        refresh={refresh}
+      />
 
       {!showReviewSection && canDelete && (
         <div className="flex justify-end border-t border-border/50 pt-3">
@@ -2071,78 +2287,6 @@ export function RequestDetails({
               variant="outline"
               disabled={deleteRequest.isPending}
               onClick={() => setShowDeleteModal(false)}
-              className="rounded-xl cursor-pointer"
-            >
-              إلغاء
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Modal جدولة موعد التنفيذ عند الضغط على اعتماد الكميات */}
-      <Dialog open={showScheduleModal} onOpenChange={setShowScheduleModal}>
-        <DialogContent dir="rtl" className="sm:max-w-lg rounded-2xl">
-          <DialogHeader className="text-right">
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
-              <Calendar className="size-4 text-primary" />
-              <span>1. جدولة موعد التنفيذ (مطلوبة قبل الاعتماد)</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              حدد تاريخ موعد التنفيذ والموظف المكلّف بالتنفيذ لاستكمال اعتماد طلب {request.mosqueName}.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            <MawasimField label="تاريخ موعد التنفيذ">
-              <Input
-                type="date"
-                required
-                value={scheduledFor}
-                onChange={event => setScheduledFor(event.target.value)}
-                className="h-10 rounded-xl bg-background tabular-nums"
-              />
-            </MawasimField>
-
-            <MawasimField label="المكلّف بالتنفيذ (اختياري)">
-              <Select
-                value={assignedTo ? String(assignedTo) : ""}
-                onValueChange={val => setAssignedTo(val === "none" || !val ? null : Number(val))}
-              >
-                <SelectTrigger aria-label="المكلّف بالتنفيذ" className="h-10 w-full rounded-xl bg-background">
-                  <SelectValue placeholder="اختر الموظف المكلّف بالتنفيذ" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">بدون تكليف محدد</SelectItem>
-                  {assigneeOptions.map(emp => (
-                    <SelectItem key={emp.id} value={String(emp.id)}>
-                      {emp.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </MawasimField>
-          </div>
-
-          <DialogFooter className="gap-2 sm:justify-start">
-            <Button
-              type="button"
-              disabled={!scheduledFor || review.isPending}
-              onClick={() => review.mutate({
-                ...key,
-                approved,
-                note,
-                scheduledFor,
-                assignedTo,
-              })}
-              className="gap-1.5 rounded-xl cursor-pointer"
-            >
-              {review.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-              <span>تأكيد الجدولة واعتماد الطلب</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShowScheduleModal(false)}
               className="rounded-xl cursor-pointer"
             >
               إلغاء

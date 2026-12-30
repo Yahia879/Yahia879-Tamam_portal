@@ -1,4 +1,5 @@
 import { canManageMawasim, canViewMawasim } from "@shared/mawasim";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PATH, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { BOARD_ANALYTICS_PERMISSION_IDS } from "@shared/boardAnalyticsPermissions";
 import { REQUEST_LIST_ENTRY_PERMISSIONS } from "@shared/requestPermissions";
 import { custodyAccess } from "@shared/custodyPermissions";
@@ -55,6 +56,7 @@ import {
   Briefcase,
   Layers,
   ShieldAlert,
+  Activity,
   AlertTriangle,
   Languages,
   LifeBuoy,
@@ -534,6 +536,9 @@ export const getMenuGroupsFromPermissions = (permissions: string[], role: string
   if (canViewSettingsCenter) {
     settingsItems.push({ icon: Settings, label: "مركز الإعدادات", path: "/settings" });
   }
+  if (canOpenRuntimeLogs(permissions)) {
+    settingsItems.push({ icon: Activity, label: isEn ? RUNTIME_LOG_MODULE.nameEn : RUNTIME_LOG_MODULE.nameAr, path: RUNTIME_LOG_PATH });
+  }
   if (settingsItems.length > 0) {
     groups.push({
       label: isEn ? "Settings" : "الإعدادات",
@@ -609,11 +614,16 @@ export const resolveExpandedSidebarGroup = (
   );
   if (activeGroup) return activeGroup.label;
 
+  const cleanPath = location.split("?")[0].split("#")[0];
+  if (cleanPath === "/dashboard" || cleanPath === "/") {
+    return null;
+  }
+
   if (storedGroup && validLabels.has(storedGroup)) {
     return storedGroup;
   }
 
-  return menuGroups.find(group => Boolean(group.label))?.label ?? null;
+  return null;
 };
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
@@ -680,7 +690,8 @@ export default function DashboardLayout({
       window.location.pathname === "/notifications" ||
       window.location.pathname === "/profile" ||
       window.location.pathname.startsWith("/mosques/") ||
-      window.location.pathname === "/requester/mosques/new";
+      window.location.pathname === "/requester/mosques/new" ||
+      window.location.pathname.replace(/\/$/, "") === RUNTIME_LOG_PATH;
 
     if (!isSharedPage) {
       window.location.href = "/requester";
@@ -1068,6 +1079,60 @@ function DashboardLayoutContent({
     };
   }, [isResizing, setSidebarWidth]);
 
+  const isExecCeo =
+    (user?.role === "general_manager" ||
+      user?.role === "executive_director" ||
+      (user as any)?.customRole?.nameAr === "المدير العام" ||
+      (user as any)?.customRole?.nameAr === "المدير التنفيذي" ||
+      (user as any)?.customRole?.nameAr === "الرئيس التنفيذي") &&
+    user?.email?.toLowerCase().trim() === "ceo@manarah.org.sa";
+
+  const getItemBadgeInfo = (item: MenuItem) => {
+    const isOrdersPath = item.path === "/disbursement-orders";
+    const isRequestsPath = item.path === "/disbursements";
+    const isCustodyPath = item.path === "/custody-requests";
+    const isBoardExecutivePath = item.path === "/board-executive";
+    const isProgressReportsPath = item.path === "/progress-reports";
+    const isProgressInvoicesPath = item.path === "/progress-invoices";
+    const isRequesterApprovalsPath = item.path === "/requester-approvals";
+    const isPurchaseOrdersPath = item.path === "/purchase-orders";
+    const isCsrLettersPath = item.path === "/csr-letters";
+    const isOrdersAndLettersPath = item.path === "/orders-and-letters";
+
+    const isProcurementPending =
+      isExecCeo && (
+        (isPurchaseOrdersPath && Boolean(pendingProcurement?.hasPendingOrders)) ||
+        (isCsrLettersPath && Boolean(pendingProcurement?.hasPendingCsr)) ||
+        (isOrdersAndLettersPath && Boolean(pendingProcurement?.hasPendingAny))
+      );
+
+    const isCustodyPending = isCustodyPath && Boolean(pendingCustody?.hasPendingCustody);
+
+    const hasActionBadge =
+      (isOrdersPath && Boolean(pendingDisbursements?.hasPendingOrders)) ||
+      (isRequestsPath && Boolean(pendingDisbursements?.hasPendingRequests)) ||
+      isCustodyPending ||
+      (isBoardExecutivePath && Boolean(pendingDisbursements?.hasPendingBoardExecutive)) ||
+      (isProgressReportsPath && Boolean(pendingProgressReports?.hasPendingReports)) ||
+      (isProgressInvoicesPath && Boolean((pendingProgressReports as any)?.hasPendingInvoices)) ||
+      (isRequesterApprovalsPath && Boolean(pendingUsers && pendingUsers.length > 0)) ||
+      isProcurementPending;
+
+    const tooltipLabel = isProcurementPending
+      ? `${item.label} (بحاجة لاعتماد المدير التنفيذي)`
+      : isOrdersPath && Boolean(pendingDisbursements?.hasPendingOrders)
+        ? `${item.label} (يوجد أوامر صرف بانتظار الاعتماد/التأكيد)`
+        : isCustodyPending
+          ? `${item.label} (يوجد طلبات عهدة بانتظار اعتمادك)`
+          : isProgressInvoicesPath && Boolean((pendingProgressReports as any)?.hasPendingInvoices)
+            ? `${item.label} (يوجد مستخلصات بانتظار اعتمادك)`
+            : isProgressReportsPath && Boolean(pendingProgressReports?.hasPendingReports)
+              ? `${item.label} (يوجد تقارير إنجاز بانتظار اعتمادك)`
+              : item.label;
+
+    return { hasActionBadge, isProcurementPending, tooltipLabel };
+  };
+
   return (
     <>
       <div className="relative" ref={sidebarRef}>
@@ -1145,6 +1210,7 @@ function DashboardLayoutContent({
               const isExpanded = expandedGroup === group.label;
               const isCollapsible = Boolean(group.label) && !showIconLinks;
               const panelId = `${menuGroupId}-${groupIdx}`;
+              const groupHasActionBadge = group.items.some(item => getItemBadgeInfo(item).hasActionBadge);
 
               return (
                 <div key={group.label || `standalone-${groupIdx}`}>
@@ -1155,7 +1221,11 @@ function DashboardLayoutContent({
                     <button
                       type="button"
                       className={`flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden whitespace-nowrap px-4 text-right text-sm font-semibold text-sidebar-foreground select-none transition-colors duration-200 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sidebar-ring aria-expanded:[&>svg]:rotate-180 ${tabletNavigation && isMobile ? "h-11" : "h-9"}`}
-                      title={group.label}
+                      title={
+                        groupHasActionBadge
+                          ? `${group.label} (${isEn ? "Pending actions" : "يوجد عناصر بانتظار الإجراء"})`
+                          : group.label
+                      }
                       aria-expanded={isExpanded}
                       aria-controls={panelId}
                       onClick={() => {
@@ -1164,7 +1234,15 @@ function DashboardLayoutContent({
                         saveExpandedGroup(next);
                       }}
                     >
-                      <span className="truncate">{group.label}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate">{group.label}</span>
+                        {groupHasActionBadge ? (
+                          <span
+                            className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500 ring-2 ring-sidebar animate-pulse"
+                            aria-label={isEn ? "Pending actions" : "يوجد عناصر بانتظار الإجراء"}
+                          />
+                        ) : null}
+                      </span>
                       <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform duration-200 ease-out" />
                     </button>
                   )}
@@ -1186,55 +1264,7 @@ function DashboardLayoutContent({
                       <SidebarMenu className="px-2 py-0.5">
                       {group.items.map(item => {
                         const isActive = isItemActive(item.path, location, menuItems);
-                        const isOrdersPath = item.path === "/disbursement-orders";
-                        const isRequestsPath = item.path === "/disbursements";
-                        const isCustodyPath = item.path === "/custody-requests";
-                        const isBoardExecutivePath = item.path === "/board-executive";
-                        const isProgressReportsPath = item.path === "/progress-reports";
-                        const isProgressInvoicesPath = item.path === "/progress-invoices";
-                        const isRequesterApprovalsPath = item.path === "/requester-approvals";
-                        const isPurchaseOrdersPath = item.path === "/purchase-orders";
-                        const isCsrLettersPath = item.path === "/csr-letters";
-                        const isOrdersAndLettersPath = item.path === "/orders-and-letters";
-
-                        const isExecCeo =
-                          (user?.role === "general_manager" ||
-                            user?.role === "executive_director" ||
-                            (user as any)?.customRole?.nameAr === "المدير العام" ||
-                            (user as any)?.customRole?.nameAr === "المدير التنفيذي" ||
-                            (user as any)?.customRole?.nameAr === "الرئيس التنفيذي") &&
-                          user?.email?.toLowerCase().trim() === "ceo@manarah.org.sa";
-
-                        const isProcurementPending =
-                          isExecCeo && (
-                            (isPurchaseOrdersPath && Boolean(pendingProcurement?.hasPendingOrders)) ||
-                            (isCsrLettersPath && Boolean(pendingProcurement?.hasPendingCsr)) ||
-                            (isOrdersAndLettersPath && Boolean(pendingProcurement?.hasPendingAny))
-                          );
-
-                        const isCustodyPending = isCustodyPath && Boolean(pendingCustody?.hasPendingCustody);
-
-                        const hasActionBadge =
-                          (isOrdersPath && Boolean(pendingDisbursements?.hasPendingOrders)) ||
-                          (isRequestsPath && Boolean(pendingDisbursements?.hasPendingRequests)) ||
-                          isCustodyPending ||
-                          (isBoardExecutivePath && Boolean(pendingDisbursements?.hasPendingBoardExecutive)) ||
-                          (isProgressReportsPath && Boolean(pendingProgressReports?.hasPendingReports)) ||
-                          (isProgressInvoicesPath && Boolean((pendingProgressReports as any)?.hasPendingInvoices)) ||
-                          (isRequesterApprovalsPath && Boolean(pendingUsers && pendingUsers.length > 0)) ||
-                          isProcurementPending;
-
-                        const tooltipLabel = isProcurementPending
-                          ? `${item.label} (بحاجة لاعتماد المدير التنفيذي)`
-                          : isOrdersPath && Boolean(pendingDisbursements?.hasPendingOrders)
-                            ? `${item.label} (يوجد أوامر صرف بانتظار الاعتماد/التأكيد)`
-                            : isCustodyPending
-                              ? `${item.label} (يوجد طلبات عهدة بانتظار اعتمادك)`
-                              : isProgressInvoicesPath && Boolean((pendingProgressReports as any)?.hasPendingInvoices)
-                                ? `${item.label} (يوجد مستخلصات بانتظار اعتمادك)`
-                                : isProgressReportsPath && Boolean(pendingProgressReports?.hasPendingReports)
-                                  ? `${item.label} (يوجد تقارير إنجاز بانتظار اعتمادك)`
-                                  : item.label;
+                        const { hasActionBadge, isProcurementPending, tooltipLabel } = getItemBadgeInfo(item);
 
                         return (
                           <SidebarMenuItem key={item.path}>
@@ -1360,7 +1390,10 @@ function DashboardLayoutContent({
                 )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onClick={logout}
+                  onClick={() => {
+                    saveExpandedGroup(null);
+                    logout();
+                  }}
                   className="cursor-pointer text-destructive focus:text-destructive"
                 >
                   <LogOut className="ml-2 h-4 w-4" />
@@ -1383,14 +1416,9 @@ function DashboardLayoutContent({
 
       <SidebarInset className={tabletNavigation ? "min-w-0" : undefined}>
         {isMobile && (() => {
-          const hasAnyPendingAction =
-            Boolean(pendingDisbursements?.hasPendingOrders) ||
-            Boolean(pendingDisbursements?.hasPendingRequests) ||
-            Boolean(pendingCustody?.hasPendingCustody) ||
-            Boolean(pendingDisbursements?.hasPendingBoardExecutive) ||
-            Boolean(pendingProgressReports?.hasPendingReports) ||
-            Boolean((pendingProgressReports as any)?.hasPendingInvoices) ||
-            Boolean(pendingUsers && pendingUsers.length > 0);
+          const hasAnyPendingAction = menuGroups.some(group =>
+            group.items.some(item => getItemBadgeInfo(item).hasActionBadge)
+          );
 
           return (
             <div className="flex border-b h-14 items-center justify-between bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:backdrop-blur sticky top-0 z-40">

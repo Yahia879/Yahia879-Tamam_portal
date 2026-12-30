@@ -45,10 +45,12 @@ export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
       specialRequest TEXT NULL,
       status ENUM('submitted','approved','scheduled','completed','rejected') NOT NULL DEFAULT 'submitted',
       approved JSON NULL,
+      serviceApprovals JSON NULL,
       reviewNote TEXT NULL,
       reviewedBy INT NULL,
       scheduledFor DATE NULL,
       assignedTo INT NULL,
+      workOrders JSON NULL,
       execution JSON NULL,
       executedBy INT NULL,
       createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -74,6 +76,18 @@ export async function ensureMawasimSchema(db: Pick<Pool, "query">) {
   );
   if (extraServiceCols.length === 0) {
     await db.query("ALTER TABLE mawasim_requests ADD COLUMN extraServices JSON NULL AFTER requested");
+  }
+  const [serviceApprovalsCols] = await db.query<RowDataPacket[]>(
+    "SHOW COLUMNS FROM mawasim_requests LIKE 'serviceApprovals'",
+  );
+  if (serviceApprovalsCols.length === 0) {
+    await db.query("ALTER TABLE mawasim_requests ADD COLUMN serviceApprovals JSON NULL AFTER approved");
+  }
+  const [workOrdersCols] = await db.query<RowDataPacket[]>(
+    "SHOW COLUMNS FROM mawasim_requests LIKE 'workOrders'",
+  );
+  if (workOrdersCols.length === 0) {
+    await db.query("ALTER TABLE mawasim_requests ADD COLUMN workOrders JSON NULL AFTER assignedTo");
   }
 
   await db.query(`

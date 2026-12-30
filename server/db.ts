@@ -1,11 +1,12 @@
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
+import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import mysql from "mysql2";
 import { InsertUser, users, UserRole } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { ensureMawasimSchema } from "./mawasim-schema";
+import { withAuditContext } from "./_core/audit-context";
 
-let _db: ReturnType<typeof drizzle> | null = null;
+let _db: MySql2Database | null = null;
 let pool: mysql.Pool | null = null;
 let _migrationPromise: Promise<void> | null = null;
 
@@ -548,6 +549,12 @@ export async function ensureSchemaUpdated(p: mysql.Pool): Promise<void> {
     if (!mawasimReqColNames.has("extraServices")) {
       await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN extraServices JSON NULL AFTER requested");
     }
+    if (!mawasimReqColNames.has("serviceApprovals")) {
+      await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN serviceApprovals JSON NULL AFTER approved");
+    }
+    if (!mawasimReqColNames.has("workOrders")) {
+      await promisePool.query("ALTER TABLE mawasim_requests ADD COLUMN workOrders JSON NULL AFTER assignedTo");
+    }
 
     // إضافة عمود إعدادات بانر الصفحة الرئيسية في جدول organization_settings إن لم يكن موجوداً
     const [orgSettingCols] = await promisePool.query<mysql.RowDataPacket[]>("SHOW COLUMNS FROM organization_settings");
@@ -612,7 +619,7 @@ export async function getDb() {
       pool.on("connection", (connection) => {
         connection.query("SET time_zone = '+00:00'");
       });
-      _db = drizzle(pool);
+      _db = drizzle(withAuditContext(pool.promise()));
       await ensureSchemaUpdated(pool).catch(() => {});
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);

@@ -4,9 +4,10 @@ import { hasRouteAccess } from "../client/src/lib/routePermissions";
 import type { TrpcContext } from "./_core/context";
 import { mawasimRouter } from "./routers/mawasim";
 import {
-  carpetArea, defaultSeasonalSettings, getSeasonalMosqueProfileUpdates, mayApplyForSeason, seasonalCapacity, seasonalExecutionSchema,
-  seasonalMosqueLimit, seasonalMosqueSnapshotSchema, seasonalSettingsSchema,
-  summarizeSeasonalCapacity,
+  areAllApprovedItemsClosed, buildPerformedFromWorkOrders, carpetArea, defaultSeasonalSettings,
+  formatSeasonalTimeSlot, getPendingApprovalSummary, getSeasonalMosqueProfileUpdates, mayApplyForSeason,
+  seasonalCapacity, seasonalExecutionSchema, seasonalMosqueLimit, seasonalMosqueSnapshotSchema,
+  seasonalSettingsSchema, summarizeSeasonalCapacity,
 } from "../shared/mawasim";
 
 const userRoleRef = { current: "super_admin" };
@@ -115,6 +116,61 @@ describe("Mawasim season rules", () => {
     expect(summarizeSeasonalCapacity(settings, requests).find(row => row.service === "water")).toEqual({
       service: "water", limit: 100, requested: 140, approved: 80, performed: 20, reserved: 60, available: 40,
     });
+  });
+
+  it("tracks partial approvals, time slots, and actual performed quantities from closed work orders", () => {
+    expect(formatSeasonalTimeSlot("morning_early")).toContain("7:00");
+    expect(formatSeasonalTimeSlot("custom", "09:00", null)).toBe("الساعة 09:00 ص");
+    expect(formatSeasonalTimeSlot("custom", "14:30", null)).toBe("الساعة 02:30 م");
+    expect(formatSeasonalTimeSlot("custom", "08:30", "11:00")).toBe("من 08:30 ص إلى 11:00 ص");
+
+    const pending = getPendingApprovalSummary({
+      status: "approved",
+      requested: { carpet: 30_000, fragrance: 1 },
+      approved: { carpet: 30_000 },
+      serviceApprovals: {
+        services: {
+          carpet: { status: "approved", approvedAmount: 30_000 },
+          fragrance: { status: "pending" },
+        },
+      },
+    });
+    expect(pending.hasPending).toBe(true);
+    expect(pending.pendingServices).toEqual(["fragrance"]);
+
+    const closedOrder = {
+      id: "wo_1",
+      orderNumber: "WO-1-01",
+      services: ["carpet" as const],
+      extraServiceIds: [],
+      scheduledFor: "2026-04-20",
+      timeSlot: "morning_early" as const,
+      status: "completed" as const,
+      createdAt: "2026-04-19T10:00:00Z",
+      closure: {
+        closedAt: "2026-04-20",
+        items: [
+          {
+            id: "std_carpet",
+            kind: "standard" as const,
+            service: "carpet" as const,
+            label: "غسيل الفرش",
+            unit: "م²",
+            approvedQuantity: 300,
+            actualQuantity: 250.5,
+            delivered: true,
+            defaultUnitPriceSar: 10,
+            unitPriceSar: 10,
+            actualAmountSar: 2505,
+          },
+        ],
+        totalAmountSar: 2505,
+        notes: "",
+      },
+    };
+    expect(buildPerformedFromWorkOrders([closedOrder])).toEqual({ carpet: 25_050 });
+    expect(areAllApprovedItemsClosed({ approved: { carpet: 30_000 }, workOrders: [closedOrder] })).toBe(true);
+    expect(areAllApprovedItemsClosed({ approved: { carpet: 30_000, fragrance: 1 }, workOrders: [closedOrder] })).toBe(false);
   });
 });
 

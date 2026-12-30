@@ -1,5 +1,5 @@
 import { boolean, customType, date, index, int, longtext, mysqlEnum, mysqlTable, text, timestamp, unique, varchar } from "drizzle-orm/mysql-core";
-import { seasonalRequestStatuses, type SeasonalExecution, type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities, type SeasonalSettings } from "../shared/mawasim";
+import { seasonalRequestStatuses, type SeasonalExecution, type SeasonalExtraServiceItem, type SeasonalMosqueSnapshot, type SeasonalQuantities, type SeasonalServiceApprovals, type SeasonalSettings, type SeasonalWorkOrder } from "../shared/mawasim";
 import { mosques, users } from "./schema";
 
 // MariaDB exposes JSON columns as text, while MySQL can return decoded values.
@@ -37,10 +37,12 @@ export const mawasimRequests = mysqlTable("mawasim_requests", {
   specialRequest: text("specialRequest"),
   status: mysqlEnum("status", seasonalRequestStatuses).notNull().default("submitted"),
   approved: seasonalJson<SeasonalQuantities>("approved"),
+  serviceApprovals: seasonalJson<SeasonalServiceApprovals>("serviceApprovals"),
   reviewNote: text("reviewNote"),
   reviewedBy: int("reviewedBy").references(() => users.id, { onDelete: "set null" }),
   scheduledFor: date("scheduledFor", { mode: "string" }),
   assignedTo: int("assignedTo").references(() => users.id, { onDelete: "set null" }),
+  workOrders: seasonalJson<SeasonalWorkOrder[]>("workOrders"),
   execution: seasonalJson<SeasonalExecution>("execution"),
   executedBy: int("executedBy").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("createdAt").notNull().defaultNow(),

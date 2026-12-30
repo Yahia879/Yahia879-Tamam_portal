@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import BeneficiaryLayout from "@/components/BeneficiaryLayout";
 import MawasimRequestForm, { SeasonalRegistrationNotice, type MawasimMosque } from "@/components/MawasimRequestForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { toast } from "sonner";
 import {
   evaluateMawasimExceptionState,
@@ -38,7 +39,8 @@ import {
 export default function MawasimPortal() {
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
-  const [seasonId, setSeasonId] = useState<number>();
+  const linkedSeasonId = Number(new URLSearchParams(useSearch()).get("seasonId"));
+  const seasonId = Number.isSafeInteger(linkedSeasonId) && linkedSeasonId > 0 ? linkedSeasonId : undefined;
   const [mosqueId, setMosqueId] = useState<number>();
   const [isExceptionModalOpen, setIsExceptionModalOpen] = useState(false);
   const [exceptionReason, setExceptionReason] = useState("");
@@ -59,9 +61,9 @@ export default function MawasimPortal() {
     if (!data) return;
     if (seasonId && data.seasons.some(item => item.id === seasonId)) return;
     if (openSeasons.length > 0 && data.season?.id !== openSeasons[0].id) {
-      setSeasonId(openSeasons[0].id);
+      navigate(`/requester/mawasim?seasonId=${openSeasons[0].id}`, { replace: true });
     }
-  }, [data, openSeasons, seasonId]);
+  }, [data, navigate, openSeasons, seasonId]);
 
   const exceptionState = useMemo(
     () => evaluateMawasimExceptionState(data?.activeRequest, data?.latestException),
@@ -95,7 +97,7 @@ export default function MawasimPortal() {
       if (exceptionFile) {
         const formDataForUpload = new FormData();
         formDataForUpload.append("file", exceptionFile);
-        const response = await fetch("/api/upload", {
+        const response = await uploadWithRuntimeLog("/api/upload", {
           method: "POST",
           body: formDataForUpload,
         });
@@ -208,7 +210,7 @@ export default function MawasimPortal() {
                     <Select
                       value={String(season.id)}
                       onValueChange={val => {
-                        setSeasonId(Number(val));
+                        navigate(`/requester/mawasim?seasonId=${val}`);
                         setMosqueId(undefined);
                       }}
                     >

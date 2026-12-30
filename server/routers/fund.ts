@@ -53,6 +53,7 @@ type FundRequestInput = {
   adminFees?: number;
   workDescription?: string;
   beneficiaryName: string; beneficiaryBank?: string; beneficiaryIban?: string;
+  attachments?: Array<{ name: string; url: string; type?: string }>;
 };
 
 export async function insertFundRequest(tx: any, input: FundRequestInput, bucket: FundBucket, userId: number) {
@@ -67,11 +68,18 @@ export async function insertFundRequest(tx: any, input: FundRequestInput, bucket
     requestNumber, projectId: input.projectId || null, title: input.title,
     description: input.description || `طلب صرف من الصندوق (${bucket.donationPurposeName || bucket.restrictionType})`,
     amount: input.amount.toFixed(2), adminFees: (input.adminFees || 0).toFixed(2), status: "pending", requestedBy: userId,
-    attachmentsJson: JSON.stringify([{ name: "custom_supplier_info", url: JSON.stringify({
-      name: input.beneficiaryName, bank: input.beneficiaryBank || null,
-      iban: input.beneficiaryIban || null, bankAccountName: input.beneficiaryName,
-      requiredWorksDesc: input.workDescription?.trim() || undefined,
-    }) }]),
+    attachmentsJson: JSON.stringify([
+      {
+        name: "custom_supplier_info",
+        url: JSON.stringify({
+          name: input.beneficiaryName, bank: input.beneficiaryBank || null,
+          iban: input.beneficiaryIban || null, bankAccountName: input.beneficiaryName,
+          requiredWorksDesc: input.workDescription?.trim() || undefined,
+        }),
+        type: "metadata",
+      },
+      ...(input.attachments || []),
+    ]),
     fundingSourceName: bucket.restrictionType === "purpose" ? `الصندوق - ${bucket.donationPurposeName}`
       : bucket.restrictionType === "project" ? "فائض المشروع في الصندوق" : "الصندوق",
     fundRestrictionType: bucket.restrictionType,
@@ -233,6 +241,11 @@ export const fundRouter = router({
     beneficiaryName: z.string().trim().min(2), beneficiaryBank: z.string().optional(),
     beneficiaryIban: z.string().optional(),
     source: destinationSchema,
+    attachments: z.array(z.object({
+      name: z.string(),
+      url: z.string(),
+      type: z.string().optional(),
+    })).optional(),
   })).mutation(async ({ input, ctx }) => {
     await authorize(ctx, "disburse");
     const db = await getDb();

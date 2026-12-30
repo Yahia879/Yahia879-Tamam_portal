@@ -1,4 +1,5 @@
 import { BOARD_ANALYTICS_PERMISSIONS } from "@shared/boardAnalyticsPermissions";
+import { RUNTIME_LOG_MODULE, RUNTIME_LOG_PERMISSIONS, isRuntimeLogPermission } from "@shared/runtimeLogPermission";
 import { MOSQUE_PERMISSIONS } from "@shared/mosquePermissions";
 import { hasMawasimSeasonViewPermission, isMawasimSubPermission, MAWASIM_PERMISSIONS } from "@shared/mawasimPermissions";
 import { HOME_BANNER_PERMISSIONS } from "@shared/homeBanner";
@@ -2058,6 +2059,11 @@ export default function RolePermissions() {
     {
       title: "الإعدادات",
       modules: [
+        {
+          ...RUNTIME_LOG_MODULE,
+          icon: Shield,
+          perms: RUNTIME_LOG_PERMISSIONS.map(permission => permission.action),
+        },
         { 
           id: "settings_branding", 
           nameAr: "الهوية البصرية", 
@@ -2120,6 +2126,7 @@ export default function RolePermissions() {
   // دالة مساعدة لتحويل الأفعال العامة إلى مسميات مهنية وصفية
   const getDescriptiveLabel = (moduleId: string, action: string) => {
     const mapping: Record<string, Record<string, string>> = {
+      [RUNTIME_LOG_MODULE.id]: Object.fromEntries(RUNTIME_LOG_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       board_analytics: Object.fromEntries(BOARD_ANALYTICS_PERMISSIONS.map(permission => [permission.action, permission.nameAr])),
       information_dashboard: {
         digital_screen: "الشاشة الرقمية",
@@ -2740,6 +2747,7 @@ export default function RolePermissions() {
 
   // منطق التحقق من الصلاحية
   const isPermissionGranted = (permId: string) => {
+    if (isRuntimeLogPermission(permId)) return selectedPerms.includes(permId);
     if (permId.startsWith("projects.") || permId.startsWith("progress_reports.") || permId.startsWith("progress_invoices.") || permId.startsWith("board_analytics.") || permId.startsWith("information_dashboard.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("mawasim.") || permId.startsWith("mosques.") || permId.startsWith("settings_home_banner.")) return validSelectedPerms.includes(permId);
     if (permId.startsWith("requester_") || permId.startsWith("escalation.") || permId.startsWith("requests.") || permId.startsWith("sedana_requests.") || permId.startsWith("pending_reports.") || permId.startsWith("beneficiary_evaluations.") || permId.startsWith("appointments.")) return validSelectedPerms.includes(permId);
@@ -2869,7 +2877,7 @@ export default function RolePermissions() {
                       // إظهار خيار "مواعيد الخاصة بي" فقط عند تخصيص الفريق الميداني
                       return true;
                     });
-                    const activePerms = isSuperAdmin && !module.id.startsWith("requester_") && !["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
+                    const activePerms = isSuperAdmin && module.id !== RUNTIME_LOG_MODULE.id && !module.id.startsWith("requester_") && !["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)
                       ? modulePerms.filter((p: any) => {
                         const isInventory =
                           p.id.startsWith("sedana_quotations") ||
@@ -2903,7 +2911,7 @@ export default function RolePermissions() {
                               <CardTitle className="text-lg sm:text-xl font-bold truncate">{module.nameAr}</CardTitle>
                             </div>
                             <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto mt-1 sm:mt-0">
-                              {modulePerms.length > 0 && (!isSuperAdmin || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
+                              {modulePerms.length > 0 && (!isSuperAdmin || module.id === RUNTIME_LOG_MODULE.id || group.title === "إدارة المخزون" || module.id.startsWith("requester_") || ["mawasim", "settings_home_banner", "projects", "progress_reports", "progress_invoices", "board_analytics", "information_dashboard", "mosques", "escalation", "requests", "sedana_requests", "pending_reports", "beneficiary_evaluations", "appointments"].includes(module.id)) && (
                                 <Button
                                   variant="ghost"
                                   size="sm"

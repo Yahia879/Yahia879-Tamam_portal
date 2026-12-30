@@ -4,6 +4,7 @@ import { CALENDAR_ENTRY_PERMISSIONS, calendarAccess } from "@shared/calendarPerm
 import { REQUEST_LIST_ENTRY_PERMISSIONS, isRequestSectionPermission } from "@shared/requestPermissions";
 import { canManageMawasim, canViewMawasim, canViewMawasimRequests } from "@shared/mawasim";
 import { canViewHomeBannerSettings, HOME_BANNER_PERMISSION_IDS } from "@shared/homeBanner";
+import { RUNTIME_LOG_PATH, RUNTIME_LOG_PERMISSION_IDS, canOpenRuntimeLogs } from "@shared/runtimeLogPermission";
 import { isDashboardViewerUser } from "./dashboardViewer";
 import { informationDashboardTabs } from "@shared/informationDashboardPermissions";
 import { BOARD_ANALYTICS_PERMISSION_IDS, boardAnalyticsTabs } from "@shared/boardAnalyticsPermissions";
@@ -128,6 +129,7 @@ export const ROUTE_PERMISSION_MAP: Record<string, string | string[]> = {
   "/board-dashboard": ["board_chairman", "board_member", "board_chairman_view"],
   "/board-executive": "board_chairman",
   "/board-analytics": BOARD_ANALYTICS_PERMISSION_IDS,
+  [RUNTIME_LOG_PATH]: [...RUNTIME_LOG_PERMISSION_IDS],
   "/information-dashboard": [
     "information_dashboard.digital_screen",
     "information_dashboard.mosques",
@@ -694,6 +696,7 @@ export function hasRouteAccess(
   hasCustomRole: boolean,
   user?: CustodyUser,
 ): boolean {
+  if (pathname.replace(/\/$/, "") === RUNTIME_LOG_PATH) return canOpenRuntimeLogs(userPermissions);
   if (pathname.replace(/\/$/, "") === "/requester/mawasim") return userRole === "service_requester";
   if (pathname.replace(/\/$/, "") === "/mawasim") return canViewMawasim(userRole, userPermissions);
   if (/^\/mawasim\/requests\/\d+\/\d+\/print\/?$/.test(pathname)) {

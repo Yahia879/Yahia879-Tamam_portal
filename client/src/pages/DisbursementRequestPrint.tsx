@@ -282,8 +282,42 @@ export default function DisbursementRequestPrint() {
     }
   }
 
-  // تجميع كافة الروابط والمرفقات الخارجية لعرضها مكدسة عمودياً في المعاينة والزر العائم
-  const documentationLinks = extractDisbursementLinks(request?.attachmentsJson);
+  // تجميع كافة الروابط والمرفقات الخارجية لعرضها في زر الروابط المرفقة
+  const documentationLinks: { name: string; url: string; type?: string }[] = [];
+
+  rawAttachments.forEach((a: any) => {
+    if (a && a.name !== "custom_supplier_info" && a.name !== "linked_request_info" && a.name !== "general_account_coverage" && a.type !== "metadata") {
+      const urlStr = (a.url || a.link || "").trim();
+      const isExplicitLink = a.type === "link";
+      if (urlStr && (isExplicitLink || urlStr.startsWith("http://") || urlStr.startsWith("https://") || urlStr.startsWith("/") || urlStr.includes("."))) {
+        const fullUrl = /^(https?:\/\/|\/)/i.test(urlStr) ? urlStr : `https://${urlStr}`;
+        const linkName = (a.name || "").trim() || "مستند / رابط خارجي";
+        if (!documentationLinks.some(item => item.url === fullUrl && item.name === linkName)) {
+          documentationLinks.push({
+            name: linkName,
+            url: fullUrl,
+            type: a.type || "link"
+          });
+        }
+      }
+    }
+  });
+
+  if (customSupplier?.linkUrl && typeof customSupplier.linkUrl === "string" && !documentationLinks.some(item => item.url === customSupplier.linkUrl)) {
+    documentationLinks.push({
+      name: customSupplier.linkName?.trim() || "رابط خارجي توثيقي",
+      url: customSupplier.linkUrl.trim(),
+      type: "link"
+    });
+  }
+
+  if (linkedRequestInfo?.linkUrl && typeof linkedRequestInfo.linkUrl === "string" && !documentationLinks.some(item => item.url === linkedRequestInfo.linkUrl)) {
+    documentationLinks.push({
+      name: linkedRequestInfo.linkName?.trim() || "رابط خارجي توثيقي",
+      url: linkedRequestInfo.linkUrl.trim(),
+      type: "link"
+    });
+  }
 
   const isCustomType = !!customSupplier && ["supplier_one_time", "sadad_invoice", "misc_expenses"].includes(customSupplier.requestType);
 

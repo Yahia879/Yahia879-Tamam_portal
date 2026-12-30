@@ -66,6 +66,7 @@ import {
   Layers,
   CreditCard,
   ShieldCheck,
+  Link2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -99,6 +100,16 @@ interface SupplierEntry {
   bank: string;
   agreedAmount: number;
   isNew?: boolean;
+}
+
+interface ExternalLinkEntry {
+  id: string;
+  name: string;
+  url: string;
+}
+
+function createEmptyExternalLink(): ExternalLinkEntry {
+  return { id: crypto.randomUUID(), name: "", url: "" };
 }
 
 export function isInvoiceReport(r: any): boolean {
@@ -251,27 +262,29 @@ export default function NewLinkedDisbursementRequest() {
     amountsSpent: 0,
     fundingSourceName: "",
   });
-
-  const [attachmentLinks, setAttachmentLinks] = useState<DisbursementAttachmentLink[]>(() => {
-    if (Array.isArray(savedState?.attachmentLinks) && savedState.attachmentLinks.length > 0) {
-      return savedState.attachmentLinks;
+  
+  const [externalLinks, setExternalLinks] = useState<ExternalLinkEntry[]>(() => {
+    if (Array.isArray(savedState?.externalLinks) && savedState.externalLinks.length > 0) {
+      return savedState.externalLinks.map((item: any) => ({
+        id: typeof item?.id === "string" && item.id ? item.id : crypto.randomUUID(),
+        name: typeof item?.name === "string" ? item.name : "",
+        url: typeof item?.url === "string" ? item.url : "",
+      }));
     }
     if (savedState?.formData?.linkUrl || savedState?.formData?.linkName) {
       return [{
-        ...createEmptyDisbursementLink(),
+        id: crypto.randomUUID(),
         name: savedState.formData.linkName || "",
         url: savedState.formData.linkUrl || "",
       }];
     }
-    return [createEmptyDisbursementLink()];
+    return [createEmptyExternalLink()];
   });
 
   const [showAttachmentFields, setShowAttachmentFields] = useState<boolean>(() => {
-    return Boolean(
-      savedState?.formData?.linkUrl ||
-      savedState?.showAttachmentFields ||
-      (Array.isArray(savedState?.attachmentLinks) && savedState.attachmentLinks.some((l: any) => l?.url || l?.name))
-    );
+    const hasSavedLinks = Array.isArray(savedState?.externalLinks)
+      && savedState.externalLinks.some((item: any) => Boolean(item?.url?.trim() || item?.name?.trim()));
+    return Boolean(hasSavedLinks || savedState?.formData?.linkUrl || savedState?.showAttachmentFields);
   });
   const [selectedReportId, setSelectedReportId] = useState<number | null>(() => (initialUrlParams.reportId > 0 ? initialUrlParams.reportId : savedState?.selectedReportId ?? null));
   const [isAdvanceSelected, setIsAdvanceSelected] = useState<boolean>(() => {
@@ -365,7 +378,7 @@ export default function NewLinkedDisbursementRequest() {
         suppliers,
         isTamamLinked,
         showAttachmentFields,
-        attachmentLinks,
+        externalLinks,
       };
       sessionStorage.setItem("new-linked-disbursement-state", JSON.stringify(stateToSave));
       navigate(`/progress-reports/${selectedReport.id}/print`);
@@ -1914,6 +1927,27 @@ export default function NewLinkedDisbursementRequest() {
   };
 
   const executeDisbursementSubmit = (useGeneralAccount: boolean) => {
+    const linkAttachments = showAttachmentFields
+      ? (() => {
+          const seenKeys = new Set<string>();
+          const items: Array<{ name: string; url: string; type: string }> = [];
+          externalLinks.forEach((entry, idx) => {
+            const trimmedUrl = entry.url.trim();
+            if (!trimmedUrl) return;
+            const resolvedName = entry.name.trim() || (externalLinks.length > 1 ? `رابط خارجي ${idx + 1}` : "رابط خارجي");
+            const dedupeKey = `${resolvedName}\0${trimmedUrl}`;
+            if (seenKeys.has(dedupeKey)) return;
+            seenKeys.add(dedupeKey);
+            items.push({
+              name: resolvedName,
+              url: trimmedUrl,
+              type: "link",
+            });
+          });
+          return items;
+        })()
+      : [];
+
     if (isFundProjectSurplus) {
       if (isFundSurplusExceeded) {
         toast.error(`المبلغ مع الأجور الإدارية يتجاوز ${fundBalanceLabel} (${selectedFundSurplus.toFixed(2)} ريال)`);
@@ -1936,6 +1970,7 @@ export default function NewLinkedDisbursementRequest() {
         beneficiaryBank: supplier?.bank || formData.bankName || undefined,
         beneficiaryIban: supplier?.iban || formData.iban || undefined,
         source: { restrictionType: "project", restrictedProjectId: formData.projectId },
+        attachments: linkAttachments.length > 0 ? linkAttachments : undefined,
       });
       return;
     }
@@ -2006,13 +2041,11 @@ export default function NewLinkedDisbursementRequest() {
         }]
       : [];
 
-    const linkAttachment = buildLinkAttachmentsPayload(showAttachmentFields, attachmentLinks);
-
     const baseAttachments = isCustom 
       ? customSupplierMetadata 
       : (linkedMetadata.length > 0 ? linkedMetadata : []);
 
-    const finalAttachments = [...baseAttachments, ...generalAccountMetadata, ...linkAttachment];
+    const finalAttachments = [...baseAttachments, ...generalAccountMetadata, ...linkAttachments];
 
     createMutation.mutate({
       projectId: formData.projectId && formData.projectId > 0 ? formData.projectId : null,
@@ -3193,13 +3226,125 @@ export default function NewLinkedDisbursementRequest() {
                   </div>
                 )}
 
-                {/* إضافة رابط لطلب الصرف */}
-                <DisbursementLinksField
-                  enabled={showAttachmentFields}
-                  onEnabledChange={setShowAttachmentFields}
-                  links={attachmentLinks}
-                  onLinksChange={setAttachmentLinks}
-                />
+                {/* إضافة روابط لطلب الصرف */}
+                <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800/40 mt-4 space-y-4 text-right">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 justify-start">
+                      <Checkbox 
+                        id="add-external-link" 
+                        checked={showAttachmentFields}
+                        onCheckedChange={(checked) => {
+                          const enabled = !!checked;
+                          setShowAttachmentFields(enabled);
+                          if (!enabled) {
+                            setExternalLinks([createEmptyExternalLink()]);
+                            setFormData(prev => ({ ...prev, linkName: "", linkUrl: "" }));
+                          } else if (externalLinks.length === 0) {
+                            setExternalLinks([createEmptyExternalLink()]);
+                          }
+                        }}
+                      />
+                      <Label htmlFor="add-external-link" className="text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer flex items-center gap-1.5">
+                        <Link2 className="h-3.5 w-3.5 text-primary" />
+                        إضافة روابط لطلب الصرف
+                      </Label>
+                      {showAttachmentFields && externalLinks.filter(l => l.url.trim()).length > 0 && (
+                        <Badge variant="secondary" className="text-[11px] font-semibold">
+                          {externalLinks.filter(l => l.url.trim()).length} {externalLinks.filter(l => l.url.trim()).length === 1 ? "رابط" : "روابط"}
+                        </Badge>
+                      )}
+                    </div>
+
+                    {showAttachmentFields && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setExternalLinks(prev => [...prev, createEmptyExternalLink()])}
+                        className="h-8 gap-1.5 rounded-lg text-xs font-bold border-primary/30 text-primary hover:bg-primary/5"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        إضافة رابط آخر
+                      </Button>
+                    )}
+                  </div>
+
+                  {showAttachmentFields && (
+                    <div className="space-y-3 pt-3 border-t border-slate-200/60 dark:border-slate-800/50">
+                      {externalLinks.map((entry, idx) => (
+                        <div
+                          key={entry.id}
+                          className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-background/70 p-3 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-muted-foreground">
+                              الرابط {idx + 1}
+                            </span>
+                            {externalLinks.length > 1 && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setExternalLinks(prev => prev.filter(item => item.id !== entry.id))}
+                                aria-label={`حذف الرابط ${idx + 1}`}
+                                className="h-7 px-2 gap-1 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                حذف
+                              </Button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1.5 text-right">
+                              <Label htmlFor={`external-link-name-${idx}`} className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">
+                                اسم الرابط (اختياري)
+                              </Label>
+                              <Input
+                                id={`external-link-name-${idx}`}
+                                placeholder="مثال: عرض سعر شركة الأعمال"
+                                value={entry.name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setExternalLinks(prev => prev.map(item => item.id === entry.id ? { ...item, name: val } : item));
+                                }}
+                                className="border-border rounded-xl h-10 text-right bg-background"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5 text-right">
+                              <Label htmlFor={`external-link-url-${idx}`} className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">
+                                الرابط
+                              </Label>
+                              <Input
+                                id={`external-link-url-${idx}`}
+                                placeholder="https://example.com/quotation"
+                                value={entry.url}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setExternalLinks(prev => prev.map(item => item.id === entry.id ? { ...item, url: val } : item));
+                                }}
+                                className="border-border rounded-xl h-10 text-left bg-background"
+                                dir="ltr"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setExternalLinks(prev => [...prev, createEmptyExternalLink()])}
+                        className="w-full h-9 gap-1.5 rounded-xl border-dashed border-primary/40 text-xs font-bold text-primary hover:bg-primary/5"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        إضافة رابط إضافي
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </CardContent>
               <CardFooter className="border-t border-border/40 p-4 sm:px-6 sm:py-4 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-between items-stretch sm:items-center gap-2.5">
                 {isFundSurplusExceeded && (

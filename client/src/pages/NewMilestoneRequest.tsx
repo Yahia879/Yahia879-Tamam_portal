@@ -1,3 +1,4 @@
+import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation, useParams } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -95,7 +96,7 @@ const uploadFile = async (fileObj: { name: string; size: number; base64: string;
     const formData = new FormData();
     formData.append("file", file);
 
-    const response = await fetch("/api/upload", {
+    const response = await uploadWithRuntimeLog("/api/upload", {
       method: "POST",
       body: formData,
     });

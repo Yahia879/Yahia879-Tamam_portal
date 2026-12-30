@@ -4,6 +4,7 @@
  */
 
 import dotenv from "dotenv";
+import { recordHandledException } from "../_core/runtime-log";
 dotenv.config();
 
 export interface SendSmsResult {
@@ -126,6 +127,7 @@ export async function sendSms(
     const resJson = await response.json().catch(() => null);
 
     if (!response.ok || (resJson && resJson.code !== 200 && resJson.code !== 201)) {
+      recordHandledException("notification.sms", "NOTIFICATION_PROVIDER_REJECTED", response.status);
       const errorMsg = resJson?.message || `HTTP ${response.status} ${response.statusText}`;
       console.error(`[4jawaly SMS Error] فشل إرسال الرسالة إلى (${formattedPhone}):`, errorMsg, resJson);
       return {
@@ -145,6 +147,7 @@ export async function sendSms(
       phone: formattedPhone,
     };
   } catch (err: any) {
+    recordHandledException("notification.sms", "NOTIFICATION_PROVIDER_FAILED", undefined, err);
     console.error(`[4jawaly SMS Exception] استثناء أثناء إرسال SMS إلى (${formattedPhone}):`, err?.message || err);
     return {
       success: false,

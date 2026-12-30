@@ -1,28 +1,40 @@
-import { useLocation, useParams } from "wouter";
+import { useLocation, useParams, useSearch } from "wouter";
 import { MawasimScheduleReportDocument } from "@/components/MawasimScheduleReport";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import { usePermission } from "@/hooks/usePermission";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, ArrowRight, Loader2, Printer } from "lucide-react";
+import { AlertTriangle, ArrowRight, FileCheck2, Loader2, Printer } from "lucide-react";
 
 export default function MawasimWorkOrderPrint() {
   const params = useParams<{ seasonId: string; requestId: string }>();
+  const searchStr = useSearch();
   const [, navigate] = useLocation();
-  const canViewRequests = usePermission("mawasim.view_requests") || usePermission("mawasim.approve_requests");
+  const searchParams = new URLSearchParams(searchStr);
+  const workOrderId = searchParams.get("workOrderId") || undefined;
+  const mode = searchParams.get("mode") === "closure" ? "closure" : "work_order";
+
+  const canView = usePermission("mawasim.view_requests");
+  const canApprove = usePermission("mawasim.approve_requests");
+  const canViewRequests = canView || canApprove;
   const seasonId = params.seasonId ? parseInt(params.seasonId, 10) : 0;
   const requestId = params.requestId ? parseInt(params.requestId, 10) : 0;
 
   const { data, isLoading, error } = trpc.mawasim.workOrder.useQuery(
-    { seasonId, requestId },
+    { seasonId, requestId, workOrderId },
     { enabled: canViewRequests && seasonId > 0 && requestId > 0 },
   );
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
 
   const request = data?.request;
   const season = data?.season;
+  const selectedWorkOrder = data?.selectedWorkOrder ?? null;
 
-  useDocumentTitle(request ? `أمر العمل - طلب #${request.id} - ${request.mosqueName}` : "أمر العمل - برنامج مواسم");
+  const docTitle = request
+    ? `${mode === "closure" ? "تقرير الإغلاق الفعلي" : "أمر العمل"}${selectedWorkOrder ? ` (${selectedWorkOrder.orderNumber})` : ""} - طلب #${request.id} - ${request.mosqueName}`
+    : "أمر العمل - برنامج مواسم";
+
+  useDocumentTitle(docTitle);
 
   const handleBack = () => {
     if (window.opener && !window.opener.closed) {
@@ -70,7 +82,7 @@ export default function MawasimWorkOrderPrint() {
 
   const handlePrint = () => {
     const prevTitle = document.title;
-    document.title = `أمر العمل - طلب #${request.id} - ${request.mosqueName}`;
+    document.title = docTitle;
     window.print();
     setTimeout(() => {
       document.title = prevTitle;
@@ -130,13 +142,25 @@ export default function MawasimWorkOrderPrint() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {mode === "work_order" && selectedWorkOrder?.closure && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => navigate(`/mawasim/requests/${seasonId}/${requestId}/print?${new URLSearchParams({ workOrderId: selectedWorkOrder.id, mode: "closure" })}`)}
+                className="h-9 text-xs cursor-pointer"
+              >
+                <FileCheck2 className="ml-1 h-3.5 w-3.5" />
+                تقرير الإغلاق
+              </Button>
+            )}
             <Button
               type="button"
               onClick={handlePrint}
               className="shadow-sm bg-[#1a5f4a] hover:bg-[#1a5f4a]/90 text-white font-semibold text-xs sm:text-sm min-h-10 px-3 sm:px-4 cursor-pointer"
             >
               <Printer className="ml-1.5 h-4 w-4 shrink-0" />
-              <span>طباعة</span>
+              <span>طباعة / حفظ PDF</span>
             </Button>
           </div>
         </div>
@@ -148,6 +172,8 @@ export default function MawasimWorkOrderPrint() {
           <MawasimScheduleReportDocument
             request={request}
             season={season}
+            workOrder={selectedWorkOrder}
+            mode={mode}
             orgSettings={orgSettings}
           />
         </div>

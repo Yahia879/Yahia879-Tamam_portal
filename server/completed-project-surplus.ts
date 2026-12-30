@@ -1,6 +1,8 @@
 import { and, gte, ne } from "drizzle-orm";
 import { projects } from "../drizzle/schema";
 import { getDb } from "./db";
+import { recordServerException } from "./_core/runtime-log";
+import { runtimeErrorCode } from "../shared/runtime-log";
 import { lockFund, postCompletedProjectSurplus } from "./fund";
 
 // Also handles projects already at 100% and receipts approved after completion.
@@ -14,6 +16,7 @@ export async function reconcileCompletedProjectSurpluses(db: any) {
         await postCompletedProjectSurplus(tx, project.id, null);
       });
     } catch (error) {
+      recordServerException({ operation: "projectSurplus.settle", code: runtimeErrorCode(error) }, error);
       console.error(`[Project surplus] Settlement failed for project ${project.id}; will retry`, error);
     }
   }
@@ -28,6 +31,7 @@ export function startCompletedProjectSurplusSettlement() {
       const db = await getDb();
       if (db) await reconcileCompletedProjectSurpluses(db);
     } catch (error) {
+      recordServerException({ operation: "projectSurplus.reconcile", code: runtimeErrorCode(error) }, error);
       console.error("[Project surplus] Reconciliation failed; will retry", error);
     } finally {
       running = false;

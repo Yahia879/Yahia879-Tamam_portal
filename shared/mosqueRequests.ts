@@ -58,3 +58,7 @@ export function canTransferDonationBetweenRequests(
   }
   return { allowed: true };
 }
+
+export function canManageDonationBalance(role?: string): boolean {
+  return ["super_admin", "system_admin", "financial", "financial_manager", "projects_office"].includes(role ?? "");
+}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { router, publicProcedure, protectedProcedure } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
+import { searchMosqueLocations } from "../_core/mosqueLocationSearch";
 import { getDb } from "../db";
 import { mosques, mosqueImages, auditLogs, mosqueRequests, mawasimRequests, InsertMosque, users } from "../../drizzle/schema";
 import { eq, and, like, desc, sql, or, ne } from "drizzle-orm";
@@ -57,6 +58,10 @@ const searchMosquesSchema = z.object({
 });
 
 export const mosquesRouter = router({
+  searchLocations: protectedProcedure
+    .input(z.object({ query: z.string().trim().min(2).max(120) }))
+    .mutation(({ input }) => searchMosqueLocations(input.query)),
+
   // إنشاء مسجد جديد
   create: protectedProcedure
     .input(createMosqueSchema)

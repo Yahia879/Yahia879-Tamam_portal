@@ -45,21 +45,23 @@ import {
   disbursementRequests,
   disbursementOrders,
 } from "../../drizzle/schema";
-import { eq, ne, and, desc, sql, inArray, notInArray, or, gte, lte, gt, isNotNull, isNull, like, asc } from "drizzle-orm";
+import { eq, ne, and, desc, sql, inArray, notInArray, or, gte, lte, gt, isNotNull, isNull, like, asc, notExists } from "drizzle-orm";
 import { canTransferRequestToBeneficiary } from "@shared/requestBeneficiaryTransfer";
-import { canTransferDonationBetweenRequests, getRequestLifecycleCategory, isRequestActive } from "@shared/mosqueRequests";
+import { canManageDonationBalance, canTransferDonationBetweenRequests, getRequestLifecycleCategory, isRequestActive } from "@shared/mosqueRequests";
 import { alias } from "drizzle-orm/mysql-core";
 import { randomBytes } from "crypto";
 import { 
   STAGE_TRANSITION_PERMISSIONS, 
   STATUS_CHANGE_PERMISSIONS, 
   STAGE_LABELS,
+  getStageLabel,
   TECHNICAL_EVAL_OPTIONS,
   TECHNICAL_EVAL_OPTION_LABELS,
   getPrerequisites,
   PREREQUISITE_ERROR_MESSAGES,
   canTransitionStage,
   getWorkflowForRequest,
+  isStageRevertable,
   type PrerequisiteType,
 } from "@shared/constants";
 import { notifyRequestCreation, notifyUsersByRole, createNotification, notifyRequestStageChangeToOfficers, notifyQuotationApproval, sendEmailNotification, notifySedanaEvent } from "./notifications";
@@ -207,7 +209,7 @@ export async function triggerBeneficiarySatisfactionSurvey(requestId: number) {
 
 // التحقق من صرف الدفعة الختامية قبل السماح بإغلاق الطلب (في حال كان للمشروع عقد يتضمن دفعة ختامية)
 export async function verifyFinalPaymentDisbursedBeforeClose(
-  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  db: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">,
   requestId: number
 ) {
   const projectResult = await db.select({ id: projects.id }).from(projects).where(eq(projects.requestId, requestId)).limit(1);
@@ -355,6 +357,49 @@ const searchRequestsSchema = z.object({
   page: z.number().default(1),
   limit: z.number().default(20),
 });
+
+const externalPaymentClosureHeading = "[نوع الإغلاق: سداد مباشر للمورد خارج البوابة]";
+
+async function verifyNoPendingDisbursement(
+  db: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">,
+  requestId: number
+) {
+  const opportunityIds = (await db.select({ id: donationOpportunities.id })
+    .from(donationOpportunities).where(eq(donationOpportunities.requestId, requestId))).map((row) => row.id);
+  const pendingRequests = await db.select({
+    projectRequestId: projects.requestId,
+    attachmentsJson: disbursementRequests.attachmentsJson,
+  }).from(disbursementRequests)
+    .leftJoin(projects, eq(projects.id, disbursementRequests.projectId))
+    .where(and(
+      inArray(disbursementRequests.status, ["pending", "pending_executive", "approved"]),
+      or(
+        eq(projects.requestId, requestId),
+        like(disbursementRequests.attachmentsJson, "%custom_supplier_info%"),
+      ),
+      notExists(db.select({ id: disbursementOrders.id }).from(disbursementOrders).where(and(
+        eq(disbursementOrders.disbursementRequestId, disbursementRequests.id),
+        eq(disbursementOrders.status, "executed"),
+      ))),
+    ));
+
+  const hasPendingDisbursement = pendingRequests.some((pending) => {
+    if (pending.projectRequestId === requestId) return true;
+    try {
+      const attachments = JSON.parse(pending.attachmentsJson || "[]");
+      if (!Array.isArray(attachments)) return false;
+      const attachment = attachments.find((item) => item?.name === "custom_supplier_info" && item.type === "metadata");
+      const metadata = typeof attachment?.url === "string" ? JSON.parse(attachment.url) : attachment?.url;
+      return Number(metadata?.mosqueRequestId) === requestId ||
+        opportunityIds.includes(Number(metadata?.donationOpportunityId));
+    } catch {
+      return false;
+    }
+  });
+  if (hasPendingDisbursement) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "يوجد طلب صرف قيد الإجراء. عالجه قبل الإغلاق بسبب السداد الخارجي." });
+  }
+}
 
 export const requestsRouter = router({
   getTransferBeneficiaries: permissionProcedure("requests.transfer_to_beneficiary")
@@ -927,7 +972,7 @@ export const requestsRouter = router({
         } | null;
       }> = [];
 
-      if (request.mosqueId && !isMultiMosque) {
+      if (ctx.user.role !== "service_requester" && request.mosqueId && !isMultiMosque) {
         const siblingRows = await db.select({
           id: mosqueRequests.id,
           requestNumber: mosqueRequests.requestNumber,
@@ -2397,8 +2442,7 @@ export const requestsRouter = router({
       notes: z.string().trim().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const allowedRoles = ["super_admin", "system_admin", "financial", "financial_manager", "projects_office"];
-      if (!allowedRoles.includes(ctx.user.role)) {
+      if (!canManageDonationBalance(ctx.user.role)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تحديث رصيد فرصة التبرع" });
       }
       const db = await getDb();
@@ -2443,28 +2487,35 @@ export const requestsRouter = router({
     .input(z.object({
       fromRequestId: z.number().int().positive(),
       toRequestId: z.number().int().positive(),
-      amount: z.number().finite().positive(),
+      amount: z.number().finite().min(0.01).max(9_999_999_999_999.99)
+        .refine((amount) => amount === Number(amount.toFixed(2)), "يجب إدخال المبلغ بدقة هللتين"),
       reason: z.string().trim().min(3, "يرجى توضيح سبب الترحيل"),
       closeSourceOpportunity: z.boolean().default(false),
     }))
     .mutation(async ({ input, ctx }) => {
-      const allowedRoles = ["super_admin", "system_admin", "financial", "financial_manager", "projects_office"];
-      if (!allowedRoles.includes(ctx.user.role)) {
+      if (!canManageDonationBalance(ctx.user.role)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية ترحيل مبالغ التبرعات" });
       }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
       return db.transaction(async (tx) => {
-        const [fromReq] = await tx.select().from(mosqueRequests)
-          .where(eq(mosqueRequests.id, input.fromRequestId)).limit(1).for("update");
-        const [toReq] = await tx.select().from(mosqueRequests)
-          .where(eq(mosqueRequests.id, input.toRequestId)).limit(1).for("update");
+        const lockedRequests = [];
+        for (const id of Array.from(new Set([input.fromRequestId, input.toRequestId])).sort((a, b) => a - b)) {
+          const [request] = await tx.select().from(mosqueRequests)
+            .where(eq(mosqueRequests.id, id)).limit(1).for("update");
+          if (request) lockedRequests.push(request);
+        }
+        const fromReq = lockedRequests.find((request) => request.id === input.fromRequestId);
+        const toReq = lockedRequests.find((request) => request.id === input.toRequestId);
 
         if (!fromReq || !toReq) {
           throw new TRPCError({ code: "NOT_FOUND", message: "أحد الطلبين غير موجود" });
         }
 
+        if (toReq.closureStatus === "pending_confirmation") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "الطلب المستقبِل بانتظار اعتماد الإغلاق" });
+        }
         const eligibility = canTransferDonationBetweenRequests(fromReq, toReq);
         if (!eligibility.allowed) {
           throw new TRPCError({ code: "BAD_REQUEST", message: eligibility.reason || "لا يمكن الترحيل بين الطلبين المحددين" });
@@ -2480,6 +2531,9 @@ export const requestsRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: "الطلب المصدر لا يحتوي على فرصة تبرع" });
         }
 
+        if (fromOpp.status === "completed") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن ترحيل رصيد فرصة تبرع مكتملة" });
+        }
         const sourceBalance = Number(fromOpp.collectedAmount || 0);
         if (Math.round(input.amount * 100) > Math.round(sourceBalance * 100)) {
           throw new TRPCError({
@@ -2488,12 +2542,20 @@ export const requestsRouter = router({
           });
         }
 
+        const nextSourceAmount = (sourceBalance - input.amount).toFixed(2);
+        if (input.closeSourceOpportunity && Number(nextSourceAmount) > 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "يمكن إغلاق فرصة التبرع المصدر بعد ترحيل كامل رصيدها" });
+        }
+
         let [toOpp] = await tx.select().from(donationOpportunities)
           .where(eq(donationOpportunities.requestId, toReq.id))
           .orderBy(desc(donationOpportunities.id))
           .limit(1)
           .for("update");
 
+        if (toOpp && toOpp.status !== "active") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "فرصة التبرع للطلب المستقبِل غير نشطة" });
+        }
         if (!toOpp) {
           const targetDefault = Number(toReq.estimatedCost || 0) > 0
             ? Number(toReq.estimatedCost).toFixed(2)
@@ -2502,18 +2564,17 @@ export const requestsRouter = router({
             requestId: toReq.id,
             projectId: null,
             title: `فرصة تبرع (رصيد مرحّل): ${toReq.requestNumber}`,
-            description: `تم إنشاء/ربط الفرصة لاستقبال رصيد تبرع مرحّل من الطلب ${fromReq.requestNumber}: ${input.reason}`,
+            description: "فرصة لاستقبال رصيد تبرع مرحّل",
             targetAmount: targetDefault,
             collectedAmount: "0.00",
             status: "active",
-            isPublic: true,
+            isPublic: false,
           });
           const [createdOpp] = await tx.select().from(donationOpportunities)
             .where(eq(donationOpportunities.id, insertedOpp.insertId)).limit(1);
           toOpp = createdOpp;
         }
 
-        const nextSourceAmount = Math.max(0, sourceBalance - input.amount).toFixed(2);
         const nextTargetAmount = (Number(toOpp.collectedAmount || 0) + input.amount).toFixed(2);
 
         await tx.update(donationOpportunities).set({
@@ -2524,7 +2585,6 @@ export const requestsRouter = router({
 
         await tx.update(donationOpportunities).set({
           collectedAmount: nextTargetAmount,
-          status: toOpp.status === "closed" ? "active" : toOpp.status,
           updatedAt: new Date(),
         }).where(eq(donationOpportunities.id, toOpp.id));
 
@@ -2578,6 +2638,7 @@ export const requestsRouter = router({
     .input(z.object({
       requestId: z.number(),
       reason: z.string().optional(),
+      externalPaymentProof: z.string().trim().min(3).max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const isSuperAdmin = ["super_admin", "system_admin"].includes(ctx.user.role);
@@ -2607,7 +2668,13 @@ export const requestsRouter = router({
       // التحقق من صرف الدفعة الختامية أولاً في حال وجودها
       await verifyFinalPaymentDisbursedBeforeClose(db, input.requestId);
 
-      const effectiveReason = input.reason?.trim() || "إغلاق الطلب بناءً على قرار مدير النظام";
+      if (input.externalPaymentProof) {
+        await verifyNoPendingDisbursement(db, input.requestId);
+      }
+      const reason = input.reason?.trim() || "إغلاق الطلب بناءً على قرار مدير النظام";
+      const effectiveReason = input.externalPaymentProof
+        ? `${externalPaymentClosureHeading}\nمرجع إثبات السداد: ${input.externalPaymentProof}\n${reason}`
+        : reason;
 
       await db.update(mosqueRequests).set({
         closureStatus: "pending_confirmation",
@@ -2637,7 +2704,7 @@ export const requestsRouter = router({
         await createNotification({
           userId: execUser.id,
           title: "⚠️ طلب تأكيد إغلاق طلب",
-          message: `طلب مدير النظام (${ctx.user.name || "مدير النظام"}) إغلاق الطلب رقم ${request.requestNumber}. السبب: "${input.reason}". بانتظار اعتمادك وتأكيدك.`,
+          message: `طلب مدير النظام (${ctx.user.name || "مدير النظام"}) إغلاق الطلب رقم ${request.requestNumber}. السبب: "${effectiveReason}". بانتظار اعتمادك وتأكيدك.`,
           type: "request_update",
           relatedType: "request",
           relatedId: input.requestId,
@@ -2668,57 +2735,79 @@ export const requestsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      const [request] = await db.select().from(mosqueRequests).where(eq(mosqueRequests.id, input.requestId)).limit(1);
-      if (!request) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });
-      }
+      const request = await db.transaction(async (tx) => {
+        const [request] = await tx.select().from(mosqueRequests).where(eq(mosqueRequests.id, input.requestId)).limit(1).for("update");
+        if (!request) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });
+        }
 
-      if (request.currentStage === "closed" || request.status === "completed") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "الطلب مغلق بالفعل" });
-      }
+        if (request.currentStage === "closed" || request.status === "completed") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "الطلب مغلق بالفعل" });
+        }
 
-      // التحقق من صرف الدفعة الختامية أولاً في حال وجودها
-      await verifyFinalPaymentDisbursedBeforeClose(db, input.requestId);
+        if (request.closureStatus !== "pending_confirmation") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "يجب تقديم طلب الإغلاق الإداري أولاً" });
+        }
 
-      const oldStage = request.currentStage;
-      const oldStatus = request.status;
+        const unsettledOpportunities = await tx.select({ id: donationOpportunities.id })
+          .from(donationOpportunities)
+          .where(and(
+            eq(donationOpportunities.requestId, input.requestId),
+            or(isNull(donationOpportunities.status), ne(donationOpportunities.status, "completed")),
+            gt(donationOpportunities.collectedAmount, "0.00"),
+          )).for("update");
+        if (unsettledOpportunities.length) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "يوجد رصيد تبرعات غير مسوّى. سوّ الرصيد قبل اعتماد الإغلاق الإداري." });
+        }
 
-      await db.update(mosqueRequests).set({
-        currentStage: "closed",
-        status: "completed",
-        completedAt: new Date(),
-        closureStatus: "confirmed",
-        closureConfirmedBy: ctx.user.id,
-        closureConfirmedAt: new Date(),
-        currentResponsibleDepartment: "مكتب المشاريع",
-      }).where(eq(mosqueRequests.id, input.requestId));
+        // التحقق من صرف الدفعة الختامية أولاً في حال وجودها
+        await verifyFinalPaymentDisbursedBeforeClose(tx, input.requestId);
+        if (request.closureReason?.startsWith(externalPaymentClosureHeading)) {
+          await verifyNoPendingDisbursement(tx, input.requestId);
+        }
 
-      // إغلاق أي فرصة تبرع مفتوحة مرتبطة بالطلب تلقائياً عند اعتماد الإغلاق الإداري
-      const activeOpps = await db.select({ id: donationOpportunities.id })
-        .from(donationOpportunities)
-        .where(and(
-          eq(donationOpportunities.requestId, input.requestId),
-          eq(donationOpportunities.status, "active"),
-        ));
-      if (activeOpps.length > 0) {
-        await db.update(donationOpportunities).set({
-          status: "closed",
-          updatedAt: new Date(),
-        }).where(and(
-          eq(donationOpportunities.requestId, input.requestId),
-          eq(donationOpportunities.status, "active"),
-        ));
-      }
+        const oldStage = request.currentStage;
+        const oldStatus = request.status;
 
-      await db.insert(requestHistory).values({
-        requestId: input.requestId,
-        userId: ctx.user.id,
-        fromStage: oldStage,
-        toStage: "closed",
-        fromStatus: oldStatus,
-        toStatus: "completed",
-        action: "closure_confirmed",
-        notes: `تم تأكيد إغلاق الطلب نهائياً من قِبل المدير التنفيذي (${ctx.user.name || "المدير التنفيذي"})${activeOpps.length > 0 ? " مع إغلاق فرصة التبرع المرتبطة إدارياً" : ""}${input.notes ? `: ${input.notes}` : ""}`,
+        await tx.update(mosqueRequests).set({
+          currentStage: "closed",
+          status: "completed",
+          completedAt: new Date(),
+          closureStatus: "confirmed",
+          closureConfirmedBy: ctx.user.id,
+          closureConfirmedAt: new Date(),
+          currentResponsibleDepartment: "مكتب المشاريع",
+        }).where(eq(mosqueRequests.id, input.requestId));
+
+        // إغلاق أي فرصة تبرع مفتوحة مرتبطة بالطلب تلقائياً عند اعتماد الإغلاق الإداري
+        const activeOpps = await tx.select({ id: donationOpportunities.id })
+          .from(donationOpportunities)
+          .where(and(
+            eq(donationOpportunities.requestId, input.requestId),
+            eq(donationOpportunities.status, "active"),
+          ));
+        if (activeOpps.length > 0) {
+          await tx.update(donationOpportunities).set({
+            status: "closed",
+            updatedAt: new Date(),
+          }).where(and(
+            eq(donationOpportunities.requestId, input.requestId),
+            eq(donationOpportunities.status, "active"),
+          ));
+        }
+
+        await tx.insert(requestHistory).values({
+          requestId: input.requestId,
+          userId: ctx.user.id,
+          fromStage: oldStage,
+          toStage: "closed",
+          fromStatus: oldStatus,
+          toStatus: "completed",
+          action: "closure_confirmed",
+          notes: `تم تأكيد إغلاق الطلب نهائياً من قِبل المدير التنفيذي (${ctx.user.name || "المدير التنفيذي"})${activeOpps.length > 0 ? " مع إغلاق فرصة التبرع المرتبطة إدارياً" : ""}${input.notes ? `: ${input.notes}` : ""}`,
+        });
+
+        return request;
       });
 
       // إرسال استبيان رضا المستفيدين
@@ -5355,11 +5444,12 @@ export const requestsRouter = router({
       }
 
       
-      // المراحل التي لا يمكن الرجوع منها (بعد بلوغ مرحلة التعاقد يتوقف زر السابق نهائياً)
-      const isQuickResponseExecution = request[0].requestTrack === 'quick_response' && currentStage === 'execution';
-      const isDonationExecution = request[0].technicalEvalDecision === 'convert_to_donation' && currentStage === 'execution';
+      // المراحل التي لا يمكن الرجوع منها (في المسار العادي يتوقف عند التعاقد، وفي سدانة يتوقف عند التشغيل والتنفيذ)
+      const isSedana = request[0].programType === 'sedana';
+      const isQuickResponseExecution = !isSedana && request[0].requestTrack === 'quick_response' && currentStage === 'execution';
+      const isDonationExecution = !isSedana && request[0].technicalEvalDecision === 'convert_to_donation' && currentStage === 'execution';
 
-      let isDonationRevertable = false;
+      let hasDonationDisbursementReq = false;
       if (isDonationExecution) {
         // التحقق مما إذا كان قد تم إنشاء طلب صرف لفرصة التبرع هذه
         const [opp] = await db
@@ -5372,7 +5462,7 @@ export const requestsRouter = router({
           .select({ id: disbursementRequests.id, attachmentsJson: disbursementRequests.attachmentsJson })
           .from(disbursementRequests);
 
-        const hasDisbursementReq = allDisbursementReqs.some(dr => {
+        hasDonationDisbursementReq = allDisbursementReqs.some(dr => {
           if (!dr.attachmentsJson) return false;
           try {
             const atts = typeof dr.attachmentsJson === 'string' ? JSON.parse(dr.attachmentsJson) : dr.attachmentsJson;
@@ -5387,20 +5477,27 @@ export const requestsRouter = router({
           return false;
         });
 
-        if (hasDisbursementReq) {
+        if (hasDonationDisbursementReq) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "لا يمكن الرجوع من مرحلة التنفيذ بعد إنشاء طلب صرف لفرصة التبرع",
           });
         }
-        isDonationRevertable = true;
       }
 
-      const nonRevertableStages = ['submitted', 'contracting', ...(isQuickResponseExecution || isDonationRevertable ? [] : ['execution']), 'handover', 'closed'];
-      if (nonRevertableStages.includes(currentStage)) {
+      const isDonationRevertable = isDonationExecution && !hasDonationDisbursementReq;
+
+      if (!isStageRevertable({
+        currentStage,
+        programType: request[0].programType,
+        requestTrack: request[0].requestTrack,
+        technicalEvalDecision: request[0].technicalEvalDecision,
+        hasDonationDisbursementRequest: hasDonationDisbursementReq,
+      })) {
+        const currentStageLabel = getStageLabel(currentStage, request[0].requestTrack || undefined, request[0].programType || undefined);
         throw new TRPCError({ 
           code: "BAD_REQUEST", 
-          message: `لا يمكن الرجوع من مرحلة "${STAGE_LABELS[currentStage] || currentStage}"` 
+          message: `لا يمكن الرجوع من مرحلة "${currentStageLabel}"` 
         });
       }
 
@@ -5545,9 +5642,31 @@ export const requestsRouter = router({
       }
       await db.update(mosqueRequests).set(updateData).where(eq(mosqueRequests.id, input.requestId));
 
+      // مزامنة مراحل المشروع عند رجوع طلب سدانة من "اعتماد نوع التوريد" إلى "التقييم المالي واعتماد العرض"
+      if (isSedana && currentStage === 'contracting' && previousStage === 'financial_eval_and_approval') {
+        const [linkedProject] = await db.select().from(projects).where(eq(projects.requestId, input.requestId)).limit(1);
+        if (linkedProject) {
+          await db.update(projects)
+            .set({ completionPercentage: 33, status: 'in_progress', updatedAt: new Date() })
+            .where(eq(projects.id, linkedProject.id));
+
+          await db.update(projectPhases)
+            .set({ status: 'in_progress', completionPercentage: 0 })
+            .where(and(eq(projectPhases.projectId, linkedProject.id), eq(projectPhases.phaseOrder, 3)));
+
+          await db.update(projectPhases)
+            .set({ status: 'pending', completionPercentage: 0 })
+            .where(and(eq(projectPhases.projectId, linkedProject.id), eq(projectPhases.phaseOrder, 4)));
+        }
+      }
+
       // إضافة سجل في تاريخ الطلب
-      const prevStageName = isRevertingToQuickResponse ? "تقرير الاستجابة السريعة" : (STAGE_LABELS[previousStage] || previousStage);
-      const currStageName = isQuickResponseExecution ? "تقرير الاستجابة السريعة" : (STAGE_LABELS[currentStage] || currentStage);
+      const prevStageName = isRevertingToQuickResponse
+        ? "تقرير الاستجابة السريعة"
+        : getStageLabel(previousStage, request[0].requestTrack || undefined, request[0].programType || undefined);
+      const currStageName = isQuickResponseExecution
+        ? "تقرير الاستجابة السريعة"
+        : getStageLabel(currentStage, request[0].requestTrack || undefined, request[0].programType || undefined);
       await db.insert(requestHistory).values({
         requestId: input.requestId,
         userId: ctx.user.id,

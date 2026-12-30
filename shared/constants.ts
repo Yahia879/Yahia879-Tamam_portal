@@ -1286,6 +1286,47 @@ export function getWorkflowForRequest(
   return WORKFLOW_STEPS;
 }
 
+/**
+ * تحديد ما إذا كان مسموحاً بالرجوع من المرحلة الحالية للطلب أم لا.
+ * في المسار العادي يتوقف الرجوع عند بلوغ مرحلة التعاقد (contracting)،
+ * أما في مسار سدانة فقط فيُسمح بالرجوع من مرحلة اعتماد نوع التوريد (contracting) ويُقفل عند بلوغ التشغيل والتنفيذ (execution).
+ */
+export function isStageRevertable(params: {
+  currentStage: string;
+  programType?: string | null;
+  requestTrack?: string | null;
+  technicalEvalDecision?: string | null;
+  hasDonationDisbursementRequest?: boolean;
+}): boolean {
+  const {
+    currentStage,
+    programType,
+    requestTrack,
+    technicalEvalDecision,
+    hasDonationDisbursementRequest,
+  } = params;
+
+  const isSedana = programType === 'sedana';
+  const isQuickResponseExecution =
+    !isSedana && requestTrack === 'quick_response' && currentStage === 'execution';
+  const isDonationExecutionRevertable =
+    !isSedana &&
+    technicalEvalDecision === 'convert_to_donation' &&
+    currentStage === 'execution' &&
+    !hasDonationDisbursementRequest;
+
+  const isExecutionRevertable = isQuickResponseExecution || isDonationExecutionRevertable;
+  const nonRevertableStages = [
+    'submitted',
+    ...(isSedana ? [] : ['contracting']),
+    ...(isExecutionRevertable ? [] : ['execution']),
+    'handover',
+    'closed',
+  ];
+
+  return !nonRevertableStages.includes(currentStage);
+}
+
 // ترجمة أحداث السجل الزمني
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // طلبات

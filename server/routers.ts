@@ -38,9 +38,11 @@ import { approvalsRouter } from "./routers/approvals";
 import { fundRouter } from "./routers/fund";
 import { projectChangeOrdersRouter } from "./routers/projectChangeOrders";
 import { mawasimRouter } from "./routers/mawasim";
+import { runtimeLogsRouter } from "./routers/runtimeLogs";
 
 export const appRouter = router({
   system: systemRouter,
+  runtimeLogs: runtimeLogsRouter,
 
   // استبيانات وتأهيل طلبات برنامج سدانة
   sedanaInquiries: sedanaInquiriesRouter,

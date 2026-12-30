@@ -15,6 +15,7 @@ import { trpc } from "@/lib/trpc";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog";
 import { useUserPermissions } from "@/hooks/usePermission";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE } from "@shared/mawasim";
 
 const RequestNotificationsTooltip = () => (
   <div className="space-y-3 text-right max-w-sm sm:max-w-md text-foreground" dir="rtl">
@@ -1012,14 +1013,29 @@ export default function NotificationCustomization() {
       id: "beneficiary_mawasim_request_approved",
       category: "mawasim",
       categoryNameAr: "برنامج مواسم",
-      nameAr: "قبول واعتماد طلب برنامج مواسم",
-      description: "إشعار المستفيد عند قبول الإدارة لطلب برنامج مواسم وتحديد موعد التنفيذ مع الملاحظات/السبب",
-      defaultTemplate: "يسرنا إبلاغك باعتماد طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} وموعد التنفيذ المجدول {موعد_التنفيذ}. الملاحظات: {السبب}",
+      nameAr: "قبول واعتماد طلب برنامج مواسم (كلي أو جزئي)",
+      description: "إشعار المستفيد بالخدمات المعتمدة وكميات كل خدمة في برنامج مواسم مع الملاحظات",
+      defaultTemplate: MAWASIM_APPROVAL_NOTIFICATION_TEMPLATE,
+      variables: [
+        { placeholder: "{رقم_الطلب}", nameAr: "رقم الطلب" },
+        { placeholder: "{اسم_المسجد}", nameAr: "اسم المسجد" },
+        { placeholder: "{الخدمات_المعتمدة}", nameAr: "الخدمات المعتمدة مع كمياتها ووحداتها" },
+        { placeholder: "{تفاصيل_الجدولة}", nameAr: "تفاصيل جدولة التنفيذ" },
+        { placeholder: "{السبب}", nameAr: "السبب / الملاحظة" }
+      ]
+    },
+    {
+      id: "beneficiary_mawasim_request_scheduled",
+      category: "mawasim",
+      categoryNameAr: "برنامج مواسم",
+      nameAr: "تحديد موعد وتكليف تنفيذ خدمات برنامج مواسم",
+      description: "إشعار المستفيد/الإمام عند جدولة موعد وفترة تنفيذ خدمة معتمدة وإصدار أمر العمل",
+      defaultTemplate: "تم تحديد موعد تنفيذ خدمات طلب برنامج مواسم رقم #{رقم_الطلب} لمسجد {اسم_المسجد} بتاريخ {موعد_التنفيذ} — {الفترة_الزمنية}.",
       variables: [
         { placeholder: "{رقم_الطلب}", nameAr: "رقم الطلب" },
         { placeholder: "{اسم_المسجد}", nameAr: "اسم المسجد" },
         { placeholder: "{موعد_التنفيذ}", nameAr: "موعد التنفيذ" },
-        { placeholder: "{السبب}", nameAr: "السبب / الملاحظة" }
+        { placeholder: "{الفترة_الزمنية}", nameAr: "الفترة الزمنية" }
       ]
     },
     {

@@ -147,7 +147,7 @@ import { organizationRouter } from "./routers/organization";
 
 let LandingPage: React.ComponentType;
 let HomeBannerSettings: React.ComponentType;
-let shouldConfirmBannerPresetOverwrite: typeof import("../client/src/pages/HomeBannerSettings").shouldConfirmBannerPresetOverwrite;
+let HomeBannerPreview: React.ComponentType<any>;
 let HomeAnnouncementBanner: React.ComponentType<any>;
 let RoleEdit: React.ComponentType;
 let RolePermissions: React.ComponentType;
@@ -156,9 +156,8 @@ let UserPermissions: React.ComponentType;
 beforeAll(async () => {
   vi.stubGlobal("React", React);
   LandingPage = (await import("../client/src/pages/LandingPage")).default;
-  const bannerSettingsMod = await import("../client/src/pages/HomeBannerSettings");
-  HomeBannerSettings = bannerSettingsMod.default;
-  shouldConfirmBannerPresetOverwrite = bannerSettingsMod.shouldConfirmBannerPresetOverwrite;
+  HomeBannerSettings = (await import("../client/src/pages/HomeBannerSettings")).default;
+  HomeBannerPreview = (await import("../client/src/components/HomeBannerPreview")).HomeBannerPreview;
   HomeAnnouncementBanner = (await import("../client/src/components/HomeAnnouncementBanner")).HomeAnnouncementBanner;
   RoleEdit = (await import("../client/src/pages/RoleEdit")).default;
   RolePermissions = (await import("../client/src/pages/RolePermissions")).default;
@@ -319,10 +318,49 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect((await caller.getHomeBannerSettings()).state).toBe("configured");
   });
 
+  it("persists and renders banner dimensions while keeping them on updates from older clients", async () => {
+    state.orgRows = [{ id: 1, organizationName: "بوابة منارة", homeBanner: null }];
+    state.permissions = ["settings_home_banner.view", "settings_home_banner.edit"];
+    const caller = organizationRouter.createCaller({ user: state.user, req: {}, res: {} } as any);
+    const dimensions = { widthPx: 1500.5, minHeightPx: 900, maxHeightPx: 1000, radiusPx: 120 };
+
+    await expect(caller.updateHomeBanner({
+      ...DEFAULT_HOME_BANNER,
+      dimensions: { ...dimensions, widthPx: -1 },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.updatedPayloads).toHaveLength(0);
+
+    await caller.updateHomeBanner({ ...DEFAULT_HOME_BANNER, dimensions });
+    const { dimensions: _dimensions, ...legacyDraft } = DEFAULT_HOME_BANNER;
+    await caller.updateHomeBanner({ ...legacyDraft, title: "عنوان جديد" });
+    const saved = await caller.getHomeBanner();
+    expect(saved.dimensions).toEqual(dimensions);
+    expect((await caller.getHomeBannerSettings()).banner.dimensions).toEqual(dimensions);
+
+    state.user = null;
+    state.data["organization.getSettings"] = { homeBanner: saved };
+    const landing = renderToStaticMarkup(<LandingPage />);
+    expect(landing).toContain("max-width:1500.5px;min-height:900px;max-height:1000px;border-radius:120px");
+
+    state.user = { id: 1, name: "موظف", role: "projects_office", status: "active" };
+    const responsiveDimensions = { ...dimensions, minHeightPx: 360, mobileMinHeightPx: 280, maxHeightPx: 0 };
+    const fontSizes = { title: 32, description: 16, badgeText: 12, buttonText: 18, secondaryNote: 14 };
+    const updated = await caller.updateHomeBanner({ ...DEFAULT_HOME_BANNER, dimensions: responsiveDimensions, fontSizes });
+    expect(updated.dimensions).toEqual(responsiveDimensions);
+    expect(updated.fontSizes).toEqual(fontSizes);
+    const responsiveBanner = renderToStaticMarkup(<HomeAnnouncementBanner banner={updated} />);
+    expect(responsiveBanner).toContain("--banner-mobile-height:280px;--banner-desktop-height:360px");
+    expect(responsiveBanner).toContain("max-md:h-(--banner-mobile-height)");
+    expect(responsiveBanner).toContain("md:h-(--banner-desktop-height)");
+    for (const size of Object.values(fontSizes)) {
+      expect(responsiveBanner).toContain(`font-size:${size}px`);
+    }
+  });
+
   it("shows only the actions allowed for the current banner state", () => {
     state.permissions = ["settings_home_banner.view", "settings_home_banner.delete"];
     const deleteOnly = renderToStaticMarkup(<HomeBannerSettings />);
-    expect(deleteOnly).toContain("حذف البانر");
+    expect(deleteOnly).not.toContain("حذف البانر");
     expect(deleteOnly).not.toContain("حفظ التعديلات");
 
     state.permissions = ["settings_home_banner.view"];
@@ -376,6 +414,11 @@ describe("Home announcement banner, settings, and permissions", () => {
     const landingEnabled = renderToStaticMarkup(<LandingPage />);
     expect(landingEnabled).toContain("التأهيل الرمضاني");
     expect(landingEnabled).toContain('href="/requester/mawasim"');
+    expect(landingEnabled).toContain("sm:pb-24 md:pb-32");
+    expect(landingEnabled).toContain("h-6 sm:h-7 md:h-9");
+    expect(landingEnabled).toContain("-mt-12 px-4 sm:-mt-16 sm:px-6 md:-mt-20");
+    expect(landingEnabled).toContain("max-width:960px");
+    expect(landingEnabled).toContain("border-radius:20px");
     const announcement = landingEnabled.indexOf('<aside aria-label="إعلان الصفحة الرئيسية"');
     expect(announcement).toBeGreaterThan(landingEnabled.indexOf("طلب خدمة جديدة"));
     expect(announcement).toBeLessThan(landingEnabled.indexOf("طلب خدمة لمسجدك"));
@@ -417,15 +460,71 @@ describe("Home announcement banner, settings, and permissions", () => {
     const editableSettings = renderToStaticMarkup(<HomeBannerSettings />);
     expect(editableSettings).toContain(">حفظ التعديلات<");
     expect(editableSettings).toContain("نسخ الرابط المباشر");
-    expect(editableSettings).toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(editableSettings).not.toContain("قالب: إعلان خدمة / نداء طارئ");
+    expect(editableSettings).not.toContain("قالب: حملة التأهيل الرمضاني");
+    expect(editableSettings).toContain("أزرق بحري");
+    expect(editableSettings).toContain("موف");
+    expect(editableSettings).toContain("لون مخصص");
+    expect(editableSettings).not.toContain("أزرق مخضر");
+    expect(editableSettings).not.toContain("كهرماني");
     expect(editableSettings).toContain('accept="image/jpeg,image/png,image/webp"');
-    expect(editableSettings).toContain("حجم المعاينة");
+    expect(editableSettings).toContain("معاينة حية");
+    expect(editableSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
+    expect(editableSettings).not.toContain('id="preview-banner-widthPx"');
+    expect(editableSettings).not.toContain('id="preview-banner-maxHeightPx"');
+    expect(editableSettings).toContain('id="preview-banner-minHeightPx"');
+    expect(editableSettings).toContain('id="preview-banner-mobileMinHeightPx"');
+    expect(editableSettings).toContain('id="banner-font-title"');
+    expect(editableSettings).not.toContain('id="banner-widthPx"');
+    expect(editableSettings).not.toContain('id="banner-minHeightPx"');
+    expect(editableSettings).not.toContain('id="banner-maxHeightPx"');
+    expect(editableSettings).not.toContain('id="banner-radiusPx"');
     expect(editableSettings).toContain('aria-label="طريقة عرض الصورة"');
     expect(editableSettings).toContain("تفعيل البانر في الصفحة الرئيسية");
+    expect(editableSettings).toContain("المحتوى والرابط");
+    expect(editableSettings).toContain("المظهر والصورة");
+    expect(editableSettings).toContain("الأبعاد والخطوط");
+    expect(editableSettings).toContain("ظاهر للزوار");
+    expect(editableSettings).toContain('aria-label="تكبير العنوان الرئيسي"');
+    expect(editableSettings).not.toContain("حذف البانر");
+    expect(editableSettings).not.toContain('type="number"');
+    expect(editableSettings).toContain('id="banner-font-title"');
+    expect(editableSettings).toContain('value="30"');
     expect(editableSettings).not.toContain("وصف الصورة لقارئات الشاشة");
     expect(editableSettings).not.toContain("موضع التركيز عند قصّ الصورة");
     expect(editableSettings).not.toContain("إظهاره في لوحة طالب الخدمة");
     expect(editableSettings).not.toContain('href="/requester/mawasim"');
+
+    state.data["organization.getHomeBannerSettings"] = {
+      state: "configured",
+      banner: { ...DEFAULT_HOME_BANNER, enabled: false },
+    };
+    const disabledBannerSettings = renderToStaticMarkup(<HomeBannerSettings />);
+    expect(disabledBannerSettings).toContain('<iframe title="معاينة الصفحة الرئيسية"');
+    expect(disabledBannerSettings).toContain("البانر مخفي في الصفحة الرئيسية.");
+    expect(disabledBannerSettings).toContain("إظهار البانر");
+
+    const interactiveBanner = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={DEFAULT_HOME_BANNER} preview onEditText={vi.fn()} />,
+    );
+    expect(interactiveBanner).toContain("اضغط لتعديل نص الشارة");
+    expect(interactiveBanner).toContain("اضغط لتعديل الملاحظة");
+    expect(interactiveBanner).toContain("bg-white dark:bg-card");
+
+    const mobilePreview = renderToStaticMarkup(
+      <HomeBannerPreview banner={DEFAULT_HOME_BANNER} width={390} height={844} />,
+    );
+    expect(mobilePreview).toContain("9:41");
+    expect(mobilePreview).toContain("rounded-[50px]");
+    expect(mobilePreview).toContain("inset(0 round 40px)");
+    expect(mobilePreview).toContain("transition-all duration-500");
+
+    const customBanner = renderToStaticMarkup(
+      <HomeAnnouncementBanner banner={{ ...DEFAULT_HOME_BANNER, variant: "custom", customColor: "#1d4ed8" }} />,
+    );
+    expect(customBanner).toContain("background-color:#1d4ed8");
+    expect(resolveHomeBanner({ variant: "teal" }).variant).toBe("navy");
+    expect(resolveHomeBanner({ variant: "amber" }).variant).toBe("purple");
   });
 
   it("publishes an uploaded banner image with the layout, focus, and text in the same update", async () => {
@@ -484,7 +583,18 @@ describe("Home announcement banner, settings, and permissions", () => {
     expect(html).toContain("حملة عمارة المساجد");
     expect(html).toContain("whitespace-pre-line");
     expect(html).toContain('href="/requester/mawasim"');
+    expect(html).not.toContain("@2xl:min-h-76");
     expect(renderToStaticMarkup(<HomeAnnouncementBanner banner={removed} />)).not.toContain("<img");
+    const sideBannerHtml = renderToStaticMarkup(
+      <HomeAnnouncementBanner
+        banner={{
+          ...DEFAULT_HOME_BANNER,
+          image: { url: `/uploads/organization/home-banner-${"b".repeat(64)}.png`, layout: "side", focus: "center", alt: "حملة جديدة" },
+        }}
+      />,
+    );
+    expect(sideBannerHtml).toContain("@2xl:min-h-44");
+    expect(sideBannerHtml).not.toContain("@2xl:min-h-64");
   });
 
   it("supports navy, mauve, and custom hex color presets, persistence, and contrast rendering", async () => {

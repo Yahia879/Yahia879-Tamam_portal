@@ -29,6 +29,13 @@ function generateRequestNumber(): string {
   return `REQ-${timestamp}-${random}`.toUpperCase();
 }
 
+function isDuplicateEntryError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && (error as { code?: unknown }).code === "ER_DUP_ENTRY") return true;
+  if ("errno" in error && (error as { errno?: unknown }).errno === 1062) return true;
+  return "cause" in error && isDuplicateEntryError((error as { cause?: unknown }).cause);
+}
+
 // مخطط التحقق من بيانات التسجيل
 const registerSchema = z.object({
   email: z.string().email("البريد الإلكتروني غير صالح"),
@@ -83,18 +90,27 @@ export const authRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // فحص عدم تكرار البريد أو الجوال بين طالبي الخدمة (المستفيدين) فقط
+      // فحص عدم تكرار البريد الإلكتروني (قيد UNIQUE على مستوى الجدول بالكامل)
       const existingUserByEmail = await db
-        .select()
+        .select({
+          id: users.id,
+          role: users.role,
+          deletedAt: users.deletedAt,
+        })
         .from(users)
-        .where(and(
-          eq(users.email, input.email),
-          eq(users.role, "service_requester"),
-          isNull(users.deletedAt)
-        ))
+        .where(eq(users.email, input.email))
         .limit(1);
       if (existingUserByEmail.length > 0) {
-        return { available: false, reason: "email" };
+        const isActiveRequester =
+          existingUserByEmail[0].role === "service_requester" &&
+          existingUserByEmail[0].deletedAt === null;
+        return {
+          available: false as const,
+          reason: "email" as const,
+          message: isActiveRequester
+            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
+            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+        };
       }
 
       const existingUserByPhone = await db
@@ -107,10 +123,14 @@ export const authRouter = router({
         ))
         .limit(1);
       if (existingUserByPhone.length > 0) {
-        return { available: false, reason: "phone" };
+        return {
+          available: false as const,
+          reason: "phone" as const,
+          message: "رقم الجوال مسجل مسبقاً كمستفيد",
+        };
       }
 
-      return { available: true };
+      return { available: true as const };
     }),
 
   // تسجيل طالب خدمة جديد
@@ -120,18 +140,26 @@ export const authRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من عدم وجود مستفيد بنفس البريد أو الجوال
+      // التحقق من عدم وجود حساب بنفس البريد الإلكتروني (قيد UNIQUE على مستوى الجدول)
       const existingUserByEmail = await db
-        .select()
+        .select({
+          id: users.id,
+          role: users.role,
+          deletedAt: users.deletedAt,
+        })
         .from(users)
-        .where(and(
-          eq(users.email, input.email),
-          eq(users.role, "service_requester"),
-          isNull(users.deletedAt)
-        ))
+        .where(eq(users.email, input.email))
         .limit(1);
       if (existingUserByEmail.length > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً كمستفيد" });
+        const isActiveRequester =
+          existingUserByEmail[0].role === "service_requester" &&
+          existingUserByEmail[0].deletedAt === null;
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: isActiveRequester
+            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
+            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+        });
       }
       
       const existingUserByPhone = await db
@@ -182,7 +210,21 @@ export const authRouter = router({
         loginMethod: "local",
       };
 
-      await db.insert(users).values(newUser);
+      try {
+        await db.insert(users).values(newUser);
+      } catch (err) {
+        if (isDuplicateEntryError(err)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+          });
+        }
+        console.error("[auth.register] Failed to insert user:", err);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "تعذر إنشاء الحساب حالياً، يرجى المحاولة مرة أخرى لاحقاً",
+        });
+      }
 
       // تسجيل في سجل التدقيق
       await db.insert(auditLogs).values({

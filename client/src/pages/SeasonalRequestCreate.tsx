@@ -78,7 +78,7 @@ export default function SeasonalRequestCreate() {
   const [selectedMosqueId, setSelectedMosqueId] = useState<number>();
   const mosqueHintId = useId();
 
-  const staffQuery = trpc.mawasim.staff.useQuery(seasonId ? { seasonId } : undefined, {
+  const staffQuery = trpc.mawasim.staff.useQuery({ seasonId, hideExhaustedSeasons: true }, {
     enabled: canCreate,
   });
   const mosquesQuery = trpc.mawasim.searchMosques.useQuery(undefined, {
@@ -185,7 +185,7 @@ export default function SeasonalRequestCreate() {
               </div>
               <h2 className="text-base font-bold text-foreground">لا يوجد موسم مفتوح للتسجيل حالياً</h2>
               <p className="mt-1 max-w-md text-xs text-muted-foreground sm:text-sm">
-                يجب إنشاء موسم وتفعيل خيار «فتح التسجيل» من صفحة إدارة مواسم قبل التقديم عبر برنامج مواسم.
+                يتاح التقديم عند فتح التسجيل وتوفّر سعة في إحدى خدمات الموسم المفعّلة.
               </p>
               {canAccessMawasim && (
                 <Link href="/mawasim" className="mt-4">

@@ -12,7 +12,8 @@
     "test": "vitest run",
     "seed:permissions": "node seed-permissions.mjs",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
-    "db:sync": "tsx scripts/apply_all_migrations.ts"
+    "db:sync": "tsx scripts/apply_all_migrations.ts",
+    "db:runtime-audit": "tsx scripts/setup-runtime-audit.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.693.0",

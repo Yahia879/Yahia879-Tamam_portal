@@ -10,6 +10,9 @@ import "./index.css";
 
 import { isAuthRedirecting, setAuthRedirecting, setSuspensionMessage } from "@/lib/authGuard";
 import { toast } from "sonner";
+import { installWebRuntimeLog, runtimeLogLink } from "@/lib/runtimeLog";
+
+installWebRuntimeLog();
 
 // اعتراض وتطهير أي رسائل خطأ غامضة مثل "Unexpected token <" أو "Unexpected ..." لتحويلها لرسالة واضحة للمستخدم
 const originalToastError = toast.error;
@@ -96,8 +99,10 @@ queryClient.getMutationCache().subscribe(event => {
 
 const trpcClient = trpc.createClient({
   links: [
+    runtimeLogLink,
     httpBatchLink({
       url: "/api/trpc",
+      headers: { "X-Manara-Client": "web" },
       transformer: superjson,
       async fetch(input, init) {
         const response = await globalThis.fetch(input, {
@@ -128,10 +133,13 @@ const trpcClient = trpc.createClient({
               const batchCount = procSegment ? procSegment.split(",").length : 1;
               bodyPayload = Array.from({ length: Math.max(1, batchCount) }, () => errorObj);
             }
+            const headers = new Headers({ "content-type": "application/json" });
+            const requestId = response.headers.get("x-request-id");
+            if (requestId) headers.set("x-request-id", requestId);
             return new Response(JSON.stringify(bodyPayload), {
               status: response.status >= 400 ? response.status : 500,
               statusText: response.statusText,
-              headers: { "content-type": "application/json" },
+              headers,
             });
           } catch {
             return response;
