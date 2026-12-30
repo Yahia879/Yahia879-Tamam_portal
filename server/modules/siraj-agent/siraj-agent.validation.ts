@@ -110,6 +110,7 @@ export function readValue(field: RexField, text: string, choice?: string): RexVa
     const suppliedUnit = valueWithUnit && normalize(valueWithUnit[2]);
     const matchesUnit = suppliedUnit && (unit && suppliedUnit === normalize(unit)
       || (unit === "كرتون" && suppliedUnit === "كراتين")
+      || (unit === "م²" && /^(?:م2|متر مربع|مترا مربعا)$/.test(suppliedUnit))
       || (field.label.endsWith("بالمتر") && /^(?:م|متر|مترا)$/.test(suppliedUnit)));
     const numeric = (valueWithUnit && matchesUnit ? valueWithUnit[1] : digits(text)).replace(/[٬,]/g, "").replace("٫", ".");
     if (!/^[+-]?\d+(?:\.\d+)?$/.test(numeric)) return;

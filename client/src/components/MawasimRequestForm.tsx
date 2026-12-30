@@ -101,16 +101,17 @@ const MAINTENANCE_QUANTITY_HINT = "تُطلب الصيانة بحسب حاجة �
 
 function serviceAvailabilityText(
   service: SeasonalService,
-  available: number,
+  requestable: boolean,
   ceiling: number,
   unit: string,
+  staffAvailable?: number,
 ): string | null {
-  if (available <= 0) return "السعة غير متاحة حاليًا";
+  if (!requestable) return staffAvailable === undefined ? "الخدمة غير متاحة للتقديم حاليًا" : "السعة غير متاحة حاليًا";
   const limitLabel = seasonalServiceLimitLabel(service);
   if (!limitLabel) return null;
   return Number.isFinite(ceiling)
-    ? `${limitLabel}: ${displayQuantity(service, ceiling)} ${unit}`
-    : `متاح في الموسم: ${displayQuantity(service, available)} ${unit}`;
+    ? `${staffAvailable === undefined ? "حد اعتماد المسجد" : limitLabel}: ${displayQuantity(service, ceiling)} ${unit}`
+    : staffAvailable === undefined ? null : `متاح في الموسم: ${displayQuantity(service, staffAvailable)} ${unit}`;
 }
 
 function FieldError({ id, message }: { id?: string; message?: string }) {
@@ -255,13 +256,15 @@ function createExtraServiceDraft(category: SeasonalService): ExtraServiceDraft {
   };
 }
 
-export default function MawasimRequestForm({ season, mosque, capacity, allowExtraServices = false, onSubmitted }: {
+export default function MawasimRequestForm({ season, mosque, requestableServices, capacity, allowExtraServices = false, onSubmitted }: {
   season: { id: number; settings: SeasonalRequestLimits };
   mosque: MawasimMosque;
-  capacity: { service: SeasonalService; available: number }[];
   allowExtraServices?: boolean;
   onSubmitted: () => void;
-}) {
+} & (
+  | { requestableServices: SeasonalService[]; capacity?: never }
+  | { requestableServices?: never; capacity: { service: SeasonalService; available: number }[] }
+)) {
   const previous = mosque.previous;
   const savedMen = mosque.menLengthCm && mosque.menWidthCm
     ? { lengthCm: mosque.menLengthCm, widthCm: mosque.menWidthCm }
@@ -313,8 +316,6 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
   const men = snapshot.men ?? emptyMeasurements;
   const area = carpetArea(men, snapshot.women);
   const water = requested.water ?? 0;
-  const availableCapacity = (service: SeasonalService) =>
-    capacity.find(row => row.service === service)?.available ?? 0;
   const mosqueCeiling = (service: SeasonalService) =>
     seasonalMosqueLimit(service, season.settings, snapshot.worshippers);
   const serviceCurrentAmount = (service: SeasonalService) =>
@@ -534,11 +535,12 @@ export default function MawasimRequestForm({ season, mosque, capacity, allowExtr
               {enabledServices.map(service => {
                 const meta = seasonalServices[service];
                 const Icon = SERVICE_ICONS[service];
-                const available = availableCapacity(service);
+                const staffAvailable = capacity ? capacity.find(row => row.service === service)?.available ?? 0 : undefined;
+                const requestable = requestableServices?.includes(service) ?? ((staffAvailable ?? 0) > 0);
                 const ceiling = mosqueCeiling(service);
                 const selected = Boolean(requested[service]);
-                const disabled = available === 0 && !selected;
-                const availabilityText = serviceAvailabilityText(service, available, ceiling, meta.unit);
+                const disabled = !requestable && !selected;
+                const availabilityText = serviceAvailabilityText(service, requestable, ceiling, meta.unit, staffAvailable);
                 const helpId = `${servicesId}-${service}`;
                 const hasCarpetError = service === "carpet" && showErrors && Boolean(errors.carpet);
 

@@ -8,6 +8,7 @@ import { booleanOptions, type RexDraft, type RexField, type RexStep } from "../s
 import { ask, missingField, select, summary } from "./fields";
 import type { RexApis } from "../siraj-agent.repository";
 import { namedChoice, normalize } from "../siraj-agent.validation";
+import { mawasimQuantityPrompt } from "../conversation/mawasim-privacy";
 
 type Portal = Awaited<ReturnType<RexApis["mawasim"]["portal"]>>;
 const target = { name: "mawasim" } as const;
@@ -23,8 +24,6 @@ const quantityText = (service: SeasonalService, quantity: number) => {
   const { scale, unit } = seasonalServices[service];
   return `${quantity / scale} ${unit}`;
 };
-const capacityFor = (portal: Portal, service: SeasonalService) =>
-  portal.capacity.find(row => row.service === service)?.available ?? 0;
 
 function measurementFields(prefix: string, label: string, visibleWhen?: RexField["visibleWhen"]): RexField[] {
   return [
@@ -53,13 +52,13 @@ function readMeasurements(
   }) };
 }
 
-function seasonDetails(portal: Portal) {
+export function mawasimSeasonServices(portal: Portal) {
   if (!portal.season) return "";
   const season = portal.season;
   const services = seasonalServiceIds.filter(service => season.settings.services[service].enabled);
   return [
-    `${season.title} — ${portal.eligible.length ? `${portal.eligible.length} من مساجدك مؤهلة` : "لا يوجد مسجد مؤهل في حسابك"}`,
-    ...(services.length ? services.map(service => `• ${seasonalServices[service].label}: متاح ${quantityText(service, capacityFor(portal, service))}`)
+    season.title,
+    ...(services.length ? services.map(service => `• ${seasonalServices[service].label}`)
       : ["لا توجد خدمات مفعّلة ضمن الموسم."]),
   ].join("\n");
 }
@@ -90,8 +89,7 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   const blocked = portal.activeRequest && evaluateMawasimExceptionState(portal.activeRequest, portal.latestException).isBlocked;
   if (v.start === "catalog") {
     const choices = await Promise.all(active.map(season => season.id === portal.season?.id ? portal : api.mawasim.portal({ seasonId: season.id })));
-    return reply([...choices.map(seasonDetails), SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_PLEDGE,
-      blocked ? "لديك طلب مواسم فعّال. تقدر تطلب استثناء مواسم للمراجعة." : ""].filter(Boolean).join("\n\n"));
+    return reply(choices.map(mawasimSeasonServices).filter(Boolean).join("\n\n"));
   }
   if (blocked) return reply("لديك طلب مواسم فعّال. اكتب «استثناء مواسم» إذا كنت تريد طلب السماح بالتقديم.");
   if (v.season === undefined && draft.context) {
@@ -106,7 +104,7 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
     const eligible = options.filter(item => item.season && item.eligible.length);
     if (!eligible.length) return reply("لا يوجد مسجد مؤهّل في حسابك للمواسم المفتوحة. راجع اعتماد المسجد وصلاحية التقديم.");
     return ask(select("season", "الموسم المطلوب", eligible.map(item => ({ value: item.season!.id, label: item.season!.title })),
-      eligible.map(seasonDetails).join("\n\n")));
+      eligible.map(mawasimSeasonServices).join("\n\n")));
   }
   const season = portal.season;
   if (!season?.isOpen) return reply("التسجيل لهذا الموسم مغلق.");
@@ -117,7 +115,7 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   }
   const mosque = portal.eligible.find(row => row.id === v.mosque);
   if (!mosque) return ask(select("mosque", "المسجد المطلوب لمواسم",
-    portal.eligible.map(row => ({ value: row.id, label: `${row.name} – ${row.city}` })), seasonDetails(portal)));
+    portal.eligible.map(row => ({ value: row.id, label: `${row.name} – ${row.city}` })), mawasimSeasonServices(portal)));
 
   const prefill = {
     city: mosque.previous?.city || mosque.city,
@@ -129,12 +127,15 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   const missingProfile = missingField(profileFields, values);
   if (missingProfile) return ask(missingProfile, profileFields);
 
-  const available = seasonalServiceIds.filter(service => season.settings.services[service].enabled && capacityFor(portal, service) > 0);
-  const flags = available.map(service => select(`use.${service}`, `هل تحتاج خدمة ${seasonalServices[service].label}؟`, booleanOptions,
-    `المتاح في الموسم: ${quantityText(service, capacityFor(portal, service))}.`));
+  const requestable = portal.requestableServices;
+  const noLongerRequestable = seasonalServiceIds.filter(service => v[`use.${service}`] === true && !requestable.includes(service));
+  if (noLongerRequestable.length) {
+    return reply(`تعذّر تقديم الطلب لأن الخدمات التالية غير متاحة للتقديم حاليًا: ${noLongerRequestable.map(service => seasonalServices[service].label).join("، ")}. يمكنك بدء طلب جديد واختيار خدمة أخرى.`);
+  }
+  const flags = requestable.map(service => select(`use.${service}`, `هل تحتاج خدمة ${seasonalServices[service].label}؟`, booleanOptions));
   const missingFlag = missingField(flags, v);
   if (missingFlag) return ask(missingFlag, flags);
-  const selected = available.filter(service => v[`use.${service}`] === true);
+  const selected = requestable.filter(service => v[`use.${service}`] === true);
 
   const extras: SeasonalExtraServiceItem[] = [];
   const enabledEdits: RexField[] = [...profileFields, ...flags];
@@ -149,7 +150,7 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
     if (!category) break;
     const { label, unit } = seasonalServices[category];
     const amount: RexField = { key: `extra.${index}.quantity`, label: `كمية ${label} (${unit})`, kind: "number", positive: true,
-      max: seasonalExtraServiceItemSchema.shape.quantity.maxValue ?? undefined };
+      max: seasonalExtraServiceItemSchema.shape.quantity.maxValue ?? undefined, numberPrompt: mawasimQuantityPrompt };
     if (category !== "maintenance" && missingField([amount], v)) return ask(amount);
     extras.push({ id: `rex-${index + 1}`, category, title: label, quantity: category === "maintenance" ? 1 : Number(v[amount.key]), unit, costHalalas: 0 });
   }
@@ -182,11 +183,8 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
       requested[service] = 1;
       continue;
     }
-    const ceiling = seasonalMosqueLimit(service, season.settings, snapshot.worshippers);
-    const helper = Number.isFinite(ceiling) ? `حد اعتماد المسجد: ${quantityText(service, ceiling)}.` : "";
     const amount: RexField = { key: "quantity." + service, label: `كمية ${label} (${unit})`, kind: "number",
-      min: 1, max: SEASONAL_MAX_REQUEST_QUANTITY / scale, integer: true,
-      question: `المتاح في الموسم: ${quantityText(service, capacityFor(portal, service))}. ${helper}`.trim() };
+      min: 1, max: SEASONAL_MAX_REQUEST_QUANTITY / scale, integer: true, numberPrompt: mawasimQuantityPrompt };
     if (missingField([amount], v)) return ask(amount);
     enabledEdits.push(amount);
     requested[service] = Number(v[amount.key]) * scale;
@@ -209,9 +207,8 @@ export async function mawasimRequest(api: RexApis, draft: RexDraft): Promise<Rex
   const services = selected.map(service => {
     const amount = requested[service]!;
     const ceiling = seasonalMosqueLimit(service, season.settings, snapshot.worshippers);
-    const limits = [amount > ceiling ? `حد اعتماد المسجد ${quantityText(service, ceiling)}` : "",
-      amount > capacityFor(portal, service) ? `المتاح في الموسم ${quantityText(service, capacityFor(portal, service))}` : ""].filter(Boolean);
-    return `${seasonalServices[service].label}: ${quantityText(service, amount)}${limits.length ? ` (يتجاوز الكمية المتاحة للاعتماد: ${limits.join("، ")})` : ""}`;
+    const warning = amount > ceiling ? " (تتجاوز حد اعتماد المسجد وتخضع للمراجعة)" : "";
+    return `${seasonalServices[service].label}: ${quantityText(service, amount)}${warning}`;
   });
   return {
     kind: "review", fields: [...enabledEdits, notes],

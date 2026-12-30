@@ -284,7 +284,26 @@ describe("Mawasim requester portal & submit server enforcement", () => {
     expect(data.eligible[0].name).toBe("مسجد النور");
     expect((data.season?.settings.services.water as any).budgetHalalas).toBeUndefined();
     expect(data.season?.settings.services.water).toEqual({ enabled: true, perMosqueLimit: 100 });
+    expect(data.requestableServices).toEqual(["carpet", "water"]);
+    expect(data).not.toHaveProperty("capacity");
     expect(data.allRequests).toHaveLength(1);
+  });
+
+  it("keeps seasonal stock server-only, rejects exhausted services and retains demand collection", async () => {
+    const reqApi = callerFor({});
+    const reserved = { water: 500 };
+    state.usageRows = [{ status: "approved", requested: reserved, approved: reserved, execution: null }];
+
+    await expect(reqApi.portal()).resolves.toMatchObject({ requestableServices: ["carpet"] });
+    await expect(reqApi.submit({ ...baseSubmission, requested: { water: 1 } })).rejects.toMatchObject({
+      code: "BAD_REQUEST", message: "خدمة سقيا الماء غير متاحة للتقديم حاليًا.",
+    });
+    expect(state.insertedValues).toHaveLength(0);
+
+    state.usageRows = [];
+    // The beneficiary records actual demand. Approval still checks reservation capacity.
+    await expect(reqApi.submit({ ...baseSubmission, requested: { water: 501 } })).resolves.toEqual({ id: 700 });
+    expect(state.insertedValues[0].requested).toEqual({ water: 501 });
   });
 
   it("forbids submitting for another person's ungranted mosque", async () => {

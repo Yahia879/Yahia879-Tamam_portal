@@ -118,52 +118,93 @@ describe("Rex requester workflows", () => {
     }
   });
 
-  it("keeps saved dimensions, edits them at review and submits the calculated Mawasim quantity only after confirmation", async () => {
+  it.each(["web", "mobile"] as const)("keeps Mawasim stock private for the full %s conversation", async (surface) => {
     const settings = defaultSeasonalSettings();
     settings.services.carpet = { ...settings.services.carpet, enabled: true, capacity: 40_000, perMosqueLimit: 10_000 };
-    settings.services.water = { ...settings.services.water, enabled: true, capacity: 100, perMosqueLimit: 5 };
+    settings.services.water = { ...settings.services.water, enabled: true, capacity: 73129, perMosqueLimit: 5 };
     const season = { id: 6, title: "موسم رمضان", isOpen: true, settings };
+    const otherSeason = { ...season, id: 7, title: "موسم الأضحى" };
     const portal = {
-      season, seasons: [season], latestException: null, activeRequest: null, allRequests: [],
+      season, seasons: [season, otherSeason, { ...season, id: 8, title: "موسم مغلق", isOpen: false }],
+      latestException: null, activeRequest: null, allRequests: [],
       eligible: [{ id: 9, name: "مسجد الاختبار", city: "أبها", district: "الحي", address: "العنوان",
         capacity: 75, menLengthCm: 1000, menWidthCm: 1000, hasPrayerHall: false }],
-      capacity: [{ service: "carpet", available: 40_000 }, { service: "water", available: 100 }],
+      requestableServices: ["carpet", "water"],
     };
-    api.mawasim.portal.mockResolvedValue(portal);
+    api.mawasim.portal.mockImplementation(async (input?: { seasonId: number }) =>
+      ({ ...portal, season: input?.seasonId === otherSeason.id ? otherSeason : season }));
     api.mawasim.submit.mockClear();
-    const chat = conversation(1071);
+    const userId = surface === "web" ? 1071 : 1072;
+    const send = conversation(userId);
+    const chat = async (input: Input) => {
+      const turn = await send({ ...input, surface });
+      expect(JSON.stringify(turn)).not.toMatch(/73129|40000|100000000|المتاح في الموسم:|المتاح في الموسم \d/);
+      expect(replyForSpeech(userId, turn.sessionId, turn.messageId)).toBe(turn.text);
+      return turn;
+    };
     const choose = (turn: Awaited<ReturnType<typeof chat>>, label: string) =>
-      chat({ surface: "web", choice: turn.choices!.find(choice => choice.label.includes(label))!.id });
-    const guide = await chat({ surface: "web", text: "كيف أقدم طلب مواسم؟" });
+      chat({ choice: turn.choices!.find(choice => choice.label.includes(label))!.id });
+    const catalog = await choose(await chat({ text: "مواسم" }), "عرض المواسم المتاحة وخدماتها");
+    expect(catalog.text).toBe("موسم رمضان\n• غسيل الفرش\n• سقيا الماء\n\nموسم الأضحى\n• غسيل الفرش\n• سقيا الماء");
+    const stock = await chat({ text: "وكم باقي عندكم من كراتين؟" });
+    expect(stock.text).toContain("خاصة بإدارة البرنامج");
+    const guide = await chat({ text: "كيف أقدم طلب مواسم؟" });
     expect(guide.drafting).toBe(false);
     expect(guide.text).toContain(season.title);
-    const conditions = await chat({ surface: "web", text: "ما شروط مواسم؟" });
+    const conditions = await chat({ text: "ما شروط مواسم؟" });
     expect(conditions.drafting).toBe(false);
     expect(conditions.text).toContain("لحصر الاحتياج");
-    let turn = await chat({ surface: "web", text: "قدم لي طلب مواسم" });
+    let command = "قدم لي طلب مواسم";
+    if (surface === "mobile") {
+      vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ text: command }] } }] })));
+      command = (await transcribeRexAudio("audio/wav", pcmToWav(Buffer.alloc(512)).toString("base64"))).text;
+      vi.stubEnv("REX_GEMINI_API_KEY", "");
+    }
+    let turn = await chat({ text: command });
+    turn = await choose(turn, season.title);
     turn = await choose(turn, "مسجد الاختبار");
     turn = await choose(turn, "نعم");
     turn = await choose(turn, "نعم");
     turn = await choose(turn, "متابعة دون طلب إضافي");
-    expect(turn.text).toContain("كمية سقيا الماء");
-    turn = await chat({ surface: "web", text: "6 كراتين" });
+    expect(turn.text).toBe("كمية سقيا الماء (كرتون)\nيرجى إدخال رقم موجب.");
+    expect(await chat({ text: "كم المتبقي للموسم من كراتين؟" }))
+      .toMatchObject({ drafting: true, text: expect.stringContaining("خاصة بإدارة البرنامج") });
+    for (const text of ["0", "-3", "2.5", "6 لتر"]) {
+      expect((await chat({ text })).text).toContain("يرجى إدخال رقم موجب");
+    }
+    expect((await chat({ text: "100000001" })).text).toContain("تتجاوز حد الإدخال");
+    turn = await chat({ text: "٦ كراتين" });
     turn = await choose(turn, "أتعهد");
     expect(turn.text).toContain("10 × 10 متر");
-    expect(turn.text).toContain("حد اعتماد المسجد 5 كرتون");
+    expect(turn.text).toContain("سقيا الماء: 6 كرتون (تتجاوز حد اعتماد المسجد");
     expect(api.mawasim.submit).not.toHaveBeenCalled();
-    turn = await chat({ surface: "web", text: "عدل الأبعاد" });
+    turn = await chat({ text: "عدل الأبعاد" });
     turn = await choose(turn, "طول مصلى الرجال");
-    turn = await chat({ surface: "web", text: "12 متر" });
+    turn = await chat({ text: "12 متر" });
     expect(turn.text).toContain("12 × 10 متر");
     expect(turn.text).toContain("سيُحدّث النظام بيانات المسجد");
-    await chat({ confirmation: turn.confirmation!, surface: "web" });
+    vi.stubEnv("REX_GEMINI_API_KEY", "test-key");
+    const tts = vi.fn(async (_url: string, init: RequestInit) => {
+      const input = JSON.parse(String(init.body));
+      expect(input.input[0].content[0].text).toBe(turn.text);
+      expect(input.generation_config.speech_config).toEqual([{ voice: "Fenrir" }]);
+      return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "AAABAA==" }] }] });
+    });
+    vi.stubGlobal("fetch", tts);
+    await expect(requesterSpeech(userId, { sessionId: turn.sessionId, messageId: turn.messageId }))
+      .resolves.toMatchObject({ mimeType: "audio/wav" });
+    expect(tts).toHaveBeenCalledOnce();
+    vi.stubEnv("REX_GEMINI_API_KEY", "");
+    const sent = await chat({ confirmation: turn.confirmation! });
+    expect(sent.text).toContain("تم إرسال طلب مواسم");
     expect(api.mawasim.submit).toHaveBeenCalledOnce();
     expect(api.mawasim.submit).toHaveBeenCalledWith(expect.objectContaining({
       seasonId: 6, mosqueId: 9, requested: { carpet: 12000, water: 6 },
       snapshot: expect.objectContaining({ men: { lengthCm: 1200, widthCm: 1000 } }),
     }));
     api.mawasim.portal.mockResolvedValue({ ...portal, activeRequest: { id: 61, status: "submitted" } });
-    const duplicate = await chat({ text: "قدم لي طلب مواسم", surface: "web" });
+    const duplicate = await chat({ text: "قدم لي طلب مواسم" });
     expect(duplicate.text).toContain("طلب مواسم فعّال");
     expect(api.mawasim.submit).toHaveBeenCalledOnce();
   });

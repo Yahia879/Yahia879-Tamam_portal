@@ -89,6 +89,7 @@ export type RexField = {
   optional?: boolean;
   skipValue?: RexValue;
   question?: string;
+  numberPrompt?: string;
 };
 export const isRexFieldVisible = (field: RexField, values: Record<string, RexValue>) =>
   !field.visibleWhen || values[field.visibleWhen.key] === field.visibleWhen.value;

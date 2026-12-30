@@ -7,6 +7,7 @@ import { namedChoice, normalize, prefillValue } from "../siraj-agent.validation"
 import { sedanaRequest } from "./sedana";
 import { imamRestriction } from "./request-eligibility";
 import { mawasimRequest } from "./seasonal";
+import { hideMawasimProgramStock } from "../conversation/mawasim-privacy";
 
 export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext["user"]>, draft: RexDraft): Promise<RexStep> {
   const values = draft.values;
@@ -28,10 +29,12 @@ export async function serviceRequest(api: RexApis, user: NonNullable<TrpcContext
   const programField = select("program", "ما نوع الخدمة التي ترغب بطلبها؟", programs.map(row => ({ value: row.id, label: row.name })));
   const mosqueField = select("mosqueId", "أي مسجد معتمد ترغب بطلب الخدمة له؟", mosqueChoices);
   if (!program) return ask(programField, mosqueChoices.length ? [programField, mosqueField] : [programField]);
-  const conditions = conditionsText(program.conditions);
+  const seasonal = ["mawasim", "mwasim"].includes(program.id);
+  const conditions = seasonal ? hideMawasimProgramStock(conditionsText(program.conditions)) : conditionsText(program.conditions);
+  const description = seasonal ? hideMawasimProgramStock(program.description ?? "") : program.description;
   const terms = select("terms", `الشروط والأحكام لبرنامج ${program.name}`, [{ label: "أوافق على الشروط", value: true }],
-    [program.description, conditions, conditions ? "هل توافق على هذه الشروط؟" : `هل توافق على تقديم الطلب ضمن ضوابط برنامج ${program.name}؟`].filter(Boolean).join("\n\n"));
-  if (["mawasim", "mwasim"].includes(program.id)) {
+    [description, conditions, conditions ? "هل توافق على هذه الشروط؟" : `هل توافق على تقديم الطلب ضمن ضوابط برنامج ${program.name}؟`].filter(Boolean).join("\n\n"));
+  if (seasonal) {
     if (values.terms !== true) return ask(terms);
     values.start = true;
     if (values.mosque === undefined && values.mosqueId) values.mosque = values.mosqueId;

@@ -3,16 +3,18 @@ import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import type { TrpcContext } from "../../_core/context";
 import { readMosqueMapPoint } from "../../../shared/mosqueRegistration";
-import { SEASONAL_PLEDGE, SEASONAL_PRE_SUBMIT_NOTICE, seasonalServiceIds, seasonalServices } from "../../../shared/mawasim";
+import { SEASONAL_PLEDGE, SEASONAL_PRE_SUBMIT_NOTICE } from "../../../shared/mawasim";
 import { actionStep, contextHint } from "./actions/actions";
 import { conditionsText } from "./actions/fields";
+import { mawasimSeasonServices } from "./actions/seasonal";
 import { rexAttachmentInfo, validateAttachment } from "./actions/attachments";
 import { collectAnswers, hasCombinedAnswer } from "./conversation/answers";
 import { conversationTitles, isRexFieldVisible, sirajIdentity, type Intent, type RexDraft, type RexField, type RexReply, type RexStep, type RexTurn, type RexValue } from "./siraj-agent.contract";
 import { hasPrivateAccountData, interpretSiraj, socialReply } from "./conversation/dialogue";
 import { renderGuide, type GuideFocus } from "./conversation/guide";
+import { asksAboutMawasimStock, hideMawasimProgramStock, isMawasimDraft, mawasimStockReply } from "./conversation/mawasim-privacy";
 import { rexApis, type RexApis } from "./siraj-agent.repository";
-import { isCancel, isConfirmation, namedChoice, normalize, readValue, stripAgentAddress, type turnInput } from "./siraj-agent.validation";
+import { digits, isCancel, isConfirmation, namedChoice, normalize, readValue, stripAgentAddress, type turnInput } from "./siraj-agent.validation";
 
 export type RexSession = {
   id: string;
@@ -100,11 +102,7 @@ async function programGuideDetails(api: RexApis, topic: string | undefined, focu
       const open = portal.seasons.filter(item => item.isOpen);
       if (!open.length) return "التسجيل في مواسم مغلق حاليًا.";
       const details = await Promise.all(open.map(item => item.id === portal.season?.id ? portal : api.mawasim.portal({ seasonId: item.id })));
-      return [...details.map(item => {
-        const season = item.season!;
-        const services = seasonalServiceIds.filter(service => season.settings.services[service].enabled);
-        return `${season.title}: ${services.map(service => seasonalServices[service].label).join("، ") || "لا توجد خدمات مفعّلة"} — ${item.eligible.length} من المساجد المؤهلة في حسابك.`;
-      }), SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_PLEDGE].join("\n");
+      return [...details.map(mawasimSeasonServices), SEASONAL_PRE_SUBMIT_NOTICE, SEASONAL_PLEDGE].join("\n");
     }
     if (topic !== "newRequest" && topic !== "programs" && topic !== "sedana") return undefined;
     const programs = await api.programs.getActive();
@@ -129,13 +127,13 @@ function prompt(field: RexField, invalid = false, notice?: string, draft?: RexDr
   const choiceList = field.choices ?? [];
   const choices = choiceList.map((choice, index) => ({ id: `option-${index}`, label: choice.label }));
   if (field.optional) choices.push({ id: "skip", label: "تخطي" });
-  const format = field.kind === "number" ? [
+  const format = field.numberPrompt ?? (field.kind === "number" ? [
     field.integer ? "اكتب عددًا صحيحًا." : "اكتب رقمًا.",
     field.min !== undefined && field.max !== undefined ? `القيمة من ${field.min} إلى ${field.max}.` : "",
-  ].filter(Boolean).join(" ") : field.kind === "date" ? "اكتب التاريخ بصيغة سنة-شهر-يوم." : "";
+  ].filter(Boolean).join(" ") : field.kind === "date" ? "اكتب التاريخ بصيغة سنة-شهر-يوم." : "");
   const promptText = [
       notice,
-      invalid ? "تحقّق من الإجابة لهذا الحقل." : "",
+      invalid && !field.numberPrompt ? "تحقّق من الإجابة لهذا الحقل." : "",
       field.label,
       field.question,
       field.kind === "file" ? "أرفق صورة JPG أو PNG أو WebP أو ملف PDF (حتى ٥ ميجابايت)." : "",
@@ -251,7 +249,8 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
   if (busy.has(userId)) throw new TRPCError({ code: "CONFLICT", message: "لحظة، ما زلت أعالج الرسالة السابقة." });
   busy.add(userId);
   let sending = false;
-  let sendingSeasonalService = false;
+  let sendingMawasim = false;
+  let sendingSedana = false;
   let session = runtime ? runtime.session : input.sessionId ? sessions.get(input.sessionId) : undefined;
   const expired = Boolean(session && session.expires <= Date.now());
   if (!session || session.userId !== userId || (!runtime && expired)) {
@@ -273,6 +272,10 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       session.offer = undefined;
       session.guide = undefined;
       return publish(session, { text: "تم إلغاء المسودة. كيف أقدر أساعدك؟" });
+    }
+    if (asksAboutMawasimStock(words, isMawasimDraft(session.draft) ||
+      ["mawasim", "seasonalStatus"].includes(session.guide?.topic ?? "") || session.topic === conversationTitles.mawasim)) {
+      return aside(session, { text: mawasimStockReply }, false);
     }
     const requestedEdit = /^(?:ارجع|رجوع|الخطوه السابقه|ارجع للخطوه السابقه|(?:عدل|تعديل) (?:البيانات|القياسات|الابعاد|ابعاد المسجد|الكميه|الكميات)|تعديل)$/.test(words);
     const decision = input.text && !requestedEdit
@@ -346,8 +349,8 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
         await runtime.beforeExecute(session, pending);
       }
       sending = true;
-      sendingSeasonalService = ["mawasim", "sedana"].includes(draft.intent)
-        || ["mawasim", "mwasim", "sedana"].includes(String(draft.values.program));
+      sendingMawasim = isMawasimDraft(draft);
+      sendingSedana = draft.intent === "sedana" || draft.values.program === "sedana";
       return publish(session, await step.execute());
     }
     if (input.confirmation) return publish(session, { text: "انتهت صلاحية التأكيد. ابدأ الإجراء من جديد." });
@@ -367,6 +370,12 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
         ? readMosqueMapPoint(input.location) ? input.location : undefined
         : isConsent && !input.choice ? isExplicitConsent(field.key, text) ? true : undefined
           : readValue(field, text, input.choice);
+      if (direct === undefined && field.numberPrompt && field.max !== undefined && !input.choice) {
+        const quantity = readValue({ ...field, max: Infinity }, text);
+        if (typeof quantity === "number" && quantity > field.max) {
+          return repeat(false, "الكمية المدخلة تتجاوز حد الإدخال لهذه الخدمة.");
+        }
+      }
       if (field.key === "rex-edit-field") {
         const chosen = session.fields.get(String(direct));
         if (!chosen) return repeat(true);
@@ -375,6 +384,7 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
       }
       const fields = session.editing ? [field] : Array.from(session.fields.values());
       const combined = hasCombinedAnswer(text) || (["program", "mosqueId", "season", "mosque"].includes(field.key) && normalize(text).split(" ").length > 3);
+      if (field.numberPrompt && direct === undefined && !combined && /^[+-]?\s*\d/.test(digits(text.trim()))) return repeat(true);
       const answers = text && !isConsent && (!input.choice && (combined || direct === undefined))
         ? await collectAnswers(text, fields, draft, field, !hasPrivateAccountData(text)) : {};
       if (direct !== undefined && answers[field.key] === undefined && (!combined || field.choices || isConsent || field.multiline)) {
@@ -405,9 +415,11 @@ export async function runRexTurn(ctx: TrpcContext & { user: NonNullable<TrpcCont
   } catch (error) {
     if (error instanceof TRPCError && error.code === "CONFLICT" && !sending) throw error;
     if (sending) {
+      const serviceError = error instanceof TRPCError && !error.message.startsWith("[")
+        ? sendingMawasim ? hideMawasimProgramStock(error.message) : sendingSedana ? error.message : undefined
+        : undefined;
       const text = error instanceof TRPCError && ["BAD_REQUEST", "FORBIDDEN", "NOT_FOUND", "CONFLICT"].includes(error.code)
-        ? (sendingSeasonalService && !error.message.startsWith("[") ? error.message
-          : "لم يُقبل الإجراء وفق شروط الخدمة الحالية. راجع حالة السجل في التطبيق قبل المحاولة مرة أخرى.")
+        ? serviceError || "لم يُقبل الإجراء وفق شروط الخدمة الحالية. راجع حالة السجل في التطبيق قبل المحاولة مرة أخرى."
         : "تعذّر التحقق من نتيجة التنفيذ. راجع قائمة طلباتك أو حالة السجل قبل أن تعيد الإرسال.";
       return publish(session, { text, refresh: true });
     }

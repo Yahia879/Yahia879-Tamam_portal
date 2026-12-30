@@ -81,9 +81,7 @@ export default function MawasimPortal() {
     () => availableMosques.find(item => item.id === mosqueId) ?? availableMosques[0],
     [availableMosques, mosqueId],
   );
-  const hasCapacity = Boolean(
-    season && data?.capacity.some(row => row.available > 0 && season.settings.services[row.service]?.enabled),
-  );
+  const hasCapacity = Boolean(season && data?.requestableServices.length);
 
   const handleMawasimExceptionSubmit = async () => {
     if (!exceptionReason.trim() || exceptionReason.trim().length < 5) {
@@ -502,7 +500,7 @@ export default function MawasimPortal() {
                 key={`${season.id}-${selectedMosque.id}`}
                 season={season}
                 mosque={selectedMosque}
-                capacity={data.capacity}
+                requestableServices={data.requestableServices}
                 allowExtraServices
                 onSubmitted={() => {
                   void utils.mawasim.portal.invalidate();

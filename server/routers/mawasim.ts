@@ -735,7 +735,7 @@ export const mawasimRouter = router({
         eligible: [],
         requests: [],
         allRequests,
-        capacity: [],
+        requestableServices: [],
         activeRequest,
         latestException,
       };
@@ -761,8 +761,9 @@ export const mawasimRouter = router({
       : [];
     const eligible = await attachPreviousSnapshots(db, registered);
     const requests = allRequests.filter(req => req.seasonId === choice.id);
-    const capacity = summarizeSeasonalCapacity(choice.settings, await usage(db, choice.id))
-      .map(({ service, available }) => ({ service, available }));
+    const requestableServices = summarizeSeasonalCapacity(choice.settings, await usage(db, choice.id))
+      .filter(({ service, available }) => choice.settings.services[service].enabled && available > 0)
+      .map(({ service }) => service);
     const { settings, ...seasonInfo } = choice;
     const serviceLimits = Object.fromEntries(seasonalServiceIds.map(service => {
       const { enabled, perMosqueLimit } = settings.services[service];
@@ -783,7 +784,7 @@ export const mawasimRouter = router({
       eligible,
       requests,
       allRequests,
-      capacity,
+      requestableServices,
       activeRequest,
       latestException,
     };
@@ -1200,7 +1201,7 @@ export const mawasimRouter = router({
             invalid("الخدمة " + seasonalServices[row.service].label + " غير مفعّلة في هذا الموسم.");
           }
           if (isRequester && row.available <= 0) {
-            invalid("نفدت الكمية المتاحة لخدمة " + seasonalServices[row.service].label + ".");
+            invalid(`خدمة ${seasonalServices[row.service].label} غير متاحة للتقديم حاليًا.`);
           }
           if (isRequester && seasonalServices[row.service].unit === "مسجد" && amount !== 1) {
             invalid("خدمة " + seasonalServices[row.service].label + " تُطلب مرة واحدة للمسجد المحدد.");

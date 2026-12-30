@@ -6,7 +6,7 @@ import { mergeHistory, putHistory } from "../../../../client/src/features/siraj-
 const mockDb = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("../../../db", () => ({ getDbPool: async () => mockDb, getDb: async () => null }));
 
-import { listRexHistoryPage, syncRexHistory } from "./history.repository";
+import { archivedRexSpeech, listRexHistoryPage, syncRexHistory } from "./history.repository";
 
 describe("Siraj history pagination & Sedana access", () => {
   it("validates historyPageInput strictly", () => {
@@ -55,6 +55,27 @@ describe("Siraj history pagination & Sedana access", () => {
     expect(page.items.map(i => i.id)).toEqual(["c-3", "c-2"]);
     expect(mockDb.execute.mock.calls[0][1]).toEqual([77, 400, 400, "c-4"]);
     expect(mockDb.execute.mock.calls[0][0]).toContain("WHERE userId=? AND deleted=0 AND revision>0");
+  });
+
+  it("removes old stock details from synchronized history and archived speech, preserving the requested quantity", async () => {
+    const row = { id: "c-mawasim", title: "برنامج مواسم", userNamed: 0, updatedAt: 1000, revision: 1 };
+    const text = "سقيا الماء: 8 كرتون (يتجاوز الكمية المتاحة للاعتماد: المتاح في الموسم 3 كرتون)";
+    const entries = JSON.stringify([
+      { role: "assistant", text: "موسم رمضان\n• سقيا الماء: متاح 3 كرتون" },
+      { role: "user", text: "أحتاج 8 كراتين" },
+      { role: "assistant", text, turn: { text, sessionId: "s", messageId: "m" } },
+    ]);
+    mockDb.execute.mockReset()
+      .mockResolvedValueOnce([[row]])
+      .mockResolvedValue([[{ ...row, entries }]]);
+
+    const { changed } = await syncRexHistory(42, []);
+    expect(changed[0].entries.map(entry => entry.text)).toEqual([
+      "موسم رمضان\n• سقيا الماء",
+      "أحتاج 8 كراتين",
+      "سقيا الماء: 8 كرتون (تخضع الكمية المطلوبة للمراجعة)",
+    ]);
+    await expect(archivedRexSpeech(42, "s", "m")).resolves.toBe(changed[0].entries[2].text);
   });
 
   it("preserves paginated older conversations in mergeHistory while pruning deleted items in the top window", () => {
