@@ -130,7 +130,6 @@ export async function persistBrandColorsToDb(
     colorSecondary3: colors.colorSecondary3,
     colorSecondary4: colors.colorSecondary4,
     colorSecondary5: colors.colorSecondary5,
-    metaTitle: metaTitle.trim() || null,
     updatedBy: userId,
   };
 
