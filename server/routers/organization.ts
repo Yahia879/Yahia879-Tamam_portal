@@ -1,3 +1,8 @@
+import path from "path";
+import fs from "fs";
+import { createHash } from "node:crypto";
+import axios from "axios";
+import { isOneDriveConfigured, getAccessToken, storagePut } from "../storage";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
@@ -5,6 +10,33 @@ import { getDb } from "../db";
 import { organizationSettings, signatories, users, userPermissions, permissions, userRoleAssignments, roles } from "../../drizzle/schema";
 import { eq, and, ne, sql, inArray, isNull, or } from "drizzle-orm";
 import { calculateUserPermissions } from "../permissions";
+import { invalidateSeoCache } from "../seoHelper";
+import {
+  DEFAULT_HOME_BANNER,
+  HOME_BANNER_IMAGE_MAX_BYTES,
+  HOME_BANNER_IMAGE_TYPES,
+  canViewHomeBannerSettings,
+  homeBannerSettingsSchema,
+  readHomeBannerSettings,
+  resolveHomeBanner,
+} from "../../shared/homeBanner";
+
+const bannerImageFormats = {
+  "image/jpeg": { extension: "jpg", matches: (bytes: Buffer) => bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) },
+  "image/png": {
+    extension: "png",
+    matches: (bytes: Buffer) =>
+      bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      && bytes.toString("ascii", 12, 16) === "IHDR",
+  },
+  "image/webp": {
+    extension: "webp",
+    matches: (bytes: Buffer) => bytes.toString("ascii", 0, 4) === "RIFF"
+      && ["VP8 ", "VP8L", "VP8X"].includes(bytes.toString("ascii", 12, 16))
+      && bytes.toString("ascii", 8, 12) === "WEBP",
+  },
+};
+const homeBannerColumns = { id: organizationSettings.id, homeBanner: organizationSettings.homeBanner };
 
 async function ensureSignatoriesUserIdColumn(db: any) {
   try {
@@ -20,7 +52,7 @@ export const organizationRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-    const settings = await db.select().from(organizationSettings).limit(1);
+    const settings = await db.select().from(organizationSettings).orderBy(organizationSettings.id).limit(1);
     
     if (settings.length === 0) {
       // إرجاع قيم افتراضية إذا لم توجد إعدادات
@@ -64,10 +96,212 @@ export const organizationRouter = router({
         signatoryTitle: "",
         signatoryPhone: "",
         signatoryEmail: "",
+        homeBanner: DEFAULT_HOME_BANNER,
       };
     }
     
-    return settings[0];
+    return {
+      ...settings[0],
+      homeBanner: resolveHomeBanner(settings[0].homeBanner),
+    };
+  }),
+
+  getHomeBanner: publicProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) return DEFAULT_HOME_BANNER;
+    const settings = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
+    return resolveHomeBanner(settings[0]?.homeBanner);
+  }),
+
+  getHomeBannerSettings: protectedProcedure.query(async ({ ctx }) => {
+    const userPermissions = await calculateUserPermissions(ctx.user.id);
+    if (!canViewHomeBannerSettings(userPermissions)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية عرض إعدادات بانر الصفحة الرئيسية" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+    const [existing] = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
+    return readHomeBannerSettings(existing?.homeBanner);
+  }),
+
+  updateHomeBanner: protectedProcedure
+    .input(homeBannerSettingsSchema.extend({
+      imageUpload: z.object({
+        mimeType: z.enum(HOME_BANNER_IMAGE_TYPES),
+        base64: z.base64().min(1).max(Math.ceil(HOME_BANNER_IMAGE_MAX_BYTES / 3) * 4),
+      }).optional(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      if (!userPermissions.includes("settings_home_banner.edit")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل بانر الصفحة الرئيسية" });
+      }
+
+      const { imageUpload, ...settings } = input;
+      let uploadedUrl: string | undefined;
+      if (imageUpload) {
+        const [existing] = await db.select(homeBannerColumns).from(organizationSettings).orderBy(organizationSettings.id).limit(1);
+        if (!(settings.image === undefined ? resolveHomeBanner(existing?.homeBanner).image : settings.image)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "حدّد طريقة عرض صورة البانر." });
+        }
+        const bytes = Buffer.from(imageUpload.base64, "base64");
+        const format = bannerImageFormats[imageUpload.mimeType];
+        if (bytes.length > HOME_BANNER_IMAGE_MAX_BYTES || !format.matches(bytes)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "اختر صورة سليمة بصيغة JPG أو PNG أو WebP." });
+        }
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        try {
+          const { url } = await storagePut(`organization/home-banner-${hash}.${format.extension}`, bytes, imageUpload.mimeType);
+          uploadedUrl = url;
+        } catch (error) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذّر حفظ صورة البانر. حاول مرة أخرى.", cause: error });
+        }
+      }
+
+      const saved = await db.transaction(async tx => {
+        const [existing] = await tx.select(homeBannerColumns).from(organizationSettings)
+          .orderBy(organizationSettings.id).limit(1).for("update");
+        const currentBanner = resolveHomeBanner(existing?.homeBanner);
+        let image = settings.image === undefined ? currentBanner.image : settings.image;
+        if (uploadedUrl) {
+          if (!image) throw new TRPCError({ code: "CONFLICT", message: "تغيّرت إعدادات الصورة. أعد فتح الصفحة وحاول مرة أخرى." });
+          image = { ...image, url: uploadedUrl };
+        }
+        const banner = resolveHomeBanner({
+          ...settings,
+          image,
+          customColor: settings.customColor ?? currentBanner.customColor,
+          dimensions: { ...currentBanner.dimensions, ...settings.dimensions },
+          fontSizes: settings.fontSizes ?? currentBanner.fontSizes,
+        });
+        if (existing) {
+          await tx.update(organizationSettings).set({ homeBanner: banner, updatedBy: ctx.user.id })
+            .where(eq(organizationSettings.id, existing.id));
+        } else {
+          await tx.insert(organizationSettings).values({ organizationName: "بوابة منارة", homeBanner: banner, updatedBy: ctx.user.id });
+        }
+        return banner;
+      });
+      invalidateSeoCache();
+      return saved;
+    }),
+
+  deleteHomeBanner: protectedProcedure.mutation(async ({ ctx }) => {
+    const userPermissions = await calculateUserPermissions(ctx.user.id);
+    if (!userPermissions.includes("settings_home_banner.delete")) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية حذف بانر الصفحة الرئيسية" });
+    }
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+    const homeBanner = { deleted: true } as const;
+    await db.transaction(async tx => {
+      const [existing] = await tx.select(homeBannerColumns).from(organizationSettings)
+        .orderBy(organizationSettings.id).limit(1).for("update");
+      if (readHomeBannerSettings(existing?.homeBanner).state === "deleted") return;
+      if (existing) {
+        await tx.update(organizationSettings).set({ homeBanner, updatedBy: ctx.user.id })
+          .where(eq(organizationSettings.id, existing.id));
+      } else {
+        await tx.insert(organizationSettings).values({ organizationName: "بوابة منارة", homeBanner, updatedBy: ctx.user.id });
+      }
+    });
+    invalidateSeoCache();
+    return readHomeBannerSettings(homeBanner);
+  }),
+
+  // جلب شعار الجمعية بصيغة Base64 لتصدير ملفات الـ PDF بشكل نظيف ودون مشاكل Tainted Canvas
+  getLogoBase64: publicProcedure.query(async () => {
+    const db = await getDb();
+    let logoUrl = "";
+    let orgName = "جمعية منارة للعناية بالمساجد";
+
+    if (db) {
+      try {
+        const settings = await db.select().from(organizationSettings).limit(1);
+        if (settings.length > 0) {
+          logoUrl = settings[0].logoUrl || "";
+          orgName = settings[0].officialReportsName || settings[0].organizationName || orgName;
+        }
+      } catch (err) {
+        console.warn("[getLogoBase64] Failed to fetch settings:", err);
+      }
+    }
+
+    // محاولة جلب الصورة وتحويلها إلى Base64
+    let base64 = "";
+    if (logoUrl) {
+      try {
+        const fileKey = logoUrl.replace(/^\/uploads\//, "");
+        const localPath = path.join(process.cwd(), "uploads", fileKey);
+
+        // 1. إذا كان الملف موجوداً محلياً
+        if (fs.existsSync(localPath)) {
+          const fileBuf = await fs.promises.readFile(localPath);
+          const ext = path.extname(localPath).replace(".", "").toLowerCase() || "png";
+          base64 = `data:image/${ext === "svg" ? "svg+xml" : ext};base64,${fileBuf.toString("base64")}`;
+        } else if (isOneDriveConfigured()) {
+          // 2. إذا كان على OneDrive
+          const token = await getAccessToken();
+          const upn = process.env.ONEDRIVE_USER_PRINCIPAL_NAME;
+          const metadataUrl = `https://graph.microsoft.com/v1.0/users/${upn}/drive/root:/${fileKey}`;
+          const metaRes = await axios.get(metadataUrl, {
+            headers: { Authorization: `Bearer ${token}` },
+            timeout: 10000,
+          });
+          const downloadUrl = metaRes.data?.["@microsoft.graph.downloadUrl"];
+          if (downloadUrl) {
+            const fileRes = await axios.get(downloadUrl, {
+              responseType: "arraybuffer",
+              timeout: 15000,
+            });
+            const fileBuf = Buffer.from(fileRes.data);
+
+            // حفظه محلياً في الكاش لتسريع الطلبات القادمة
+            try {
+              const dir = path.dirname(localPath);
+              if (!fs.existsSync(dir)) await fs.promises.mkdir(dir, { recursive: true });
+              await fs.promises.writeFile(localPath, fileBuf);
+            } catch (writeErr) {
+              console.warn("[getLogoBase64] Failed to cache file locally:", writeErr);
+            }
+
+            const ext = path.extname(fileKey).replace(".", "").toLowerCase() || "png";
+            base64 = `data:image/${ext === "svg" ? "svg+xml" : ext};base64,${fileBuf.toString("base64")}`;
+          }
+        } else if (logoUrl.startsWith("http://") || logoUrl.startsWith("https://")) {
+          // 3. رابط خارجي
+          const fileRes = await axios.get(logoUrl, {
+            responseType: "arraybuffer",
+            timeout: 15000,
+          });
+          const contentType = fileRes.headers["content-type"] || "image/png";
+          base64 = `data:${contentType};base64,${Buffer.from(fileRes.data).toString("base64")}`;
+        }
+      } catch (err: any) {
+        console.warn("[getLogoBase64] Error fetching remote logo:", err?.message);
+      }
+    }
+
+    // 4. الاحتياطي الأخير: قراءة شعار النظام الافتراضي من مجلد public
+    if (!base64) {
+      try {
+        const publicLogoPath = path.join(process.cwd(), "client", "public", "logo.png");
+        if (fs.existsSync(publicLogoPath)) {
+          const buf = await fs.promises.readFile(publicLogoPath);
+          base64 = `data:image/png;base64,${buf.toString("base64")}`;
+        }
+      } catch (err) {
+        console.warn("[getLogoBase64] Failed to load fallback logo.png:", err);
+      }
+    }
+
+    return {
+      logoBase64: base64,
+      organizationName: orgName,
+    };
   }),
 
   // تحديث إعدادات الجمعية
@@ -93,11 +327,11 @@ export const organizationRouter = router({
       email: z.string().email("البريد الإلكتروني غير صحيح").optional().or(z.literal("")),
       website: z.string().optional(),
       // الشعارات والأختام
-      logoUrl: z.string().optional(),
-      stampUrl: z.string().optional(),
-      secondaryLogoUrl: z.string().optional(),
-      technicalSupervisorLogoUrl: z.string().optional(),
-      administrativeSupervisorLogoUrl: z.string().optional(),
+      logoUrl: z.string().nullable().optional(),
+      stampUrl: z.string().nullable().optional(),
+      secondaryLogoUrl: z.string().nullable().optional(),
+      technicalSupervisorLogoUrl: z.string().nullable().optional(),
+      administrativeSupervisorLogoUrl: z.string().nullable().optional(),
       // البيانات البنكية
       bankName: z.string().optional(),
       bankAccountName: z.string().optional(),
@@ -125,72 +359,107 @@ export const organizationRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من صلاحية المستخدم (مدير النظام أو المدير العام أو مكتب المشاريع أو من لديه صلاحية التعديل)
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasEditPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_basic") ||
-          userPermissions.includes("settings_org.edit_signers") ||
-          userPermissions.includes("settings_org.edit_banks") ||
-          userPermissions.includes("settings_org.edit_contracts") ||
-          userPermissions.includes("settings_branding.edit");
-        if (!hasEditPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل إعدادات الجمعية" });
-        }
+      // التحقق من صلاحية المستخدم بحسب الصلاحيات الدقيقة الفعلية
+      const { calculateUserPermissions } = await import("../permissions");
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      const canEditBasic = userPermissions.includes("settings_org.edit_basic") || userPermissions.includes("*");
+      const canEditSupervision = userPermissions.includes("settings_org.edit_supervision") || userPermissions.includes("*");
+      const canEditOfficials = userPermissions.includes("settings_org.edit_officials") || userPermissions.includes("*");
+      const canEditBanks = userPermissions.includes("settings_org.edit_banks") || userPermissions.includes("*");
+      const canEditContracts = userPermissions.includes("settings_org.edit_contracts") || userPermissions.includes("*");
+      const canEditBrandingColors = userPermissions.includes("settings_branding.edit_colors") || userPermissions.includes("settings_branding.edit") || userPermissions.includes("*");
+      const canEditBrandingLogos = userPermissions.includes("settings_branding.upload_logos") || userPermissions.includes("settings_branding.delete_logos") || userPermissions.includes("settings_branding.edit") || userPermissions.includes("*");
+
+      const hasAnyEditPerm = canEditBasic || canEditSupervision || canEditOfficials || canEditBanks || canEditContracts || canEditBrandingColors || canEditBrandingLogos;
+      if (!hasAnyEditPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل إعدادات الجمعية" });
       }
 
       // التحقق من وجود إعدادات سابقة
       const existingSettings = await db.select().from(organizationSettings).limit(1);
-
-      // الحفاظ على الشعارات الموجودة إذا لم تُمرر قيمة جديدة
       const existing = existingSettings[0];
-      const settingsData = {
-        organizationName: input.organizationName,
-        organizationNameShort: input.organizationNameShort || null,
-        officialReportsName: input.officialReportsName || null,
-        licenseNumber: input.licenseNumber || null,
-        administrativeSupervisor: input.administrativeSupervisor || null,
-        technicalSupervisor: input.technicalSupervisor || null,
-        boardChairmanName: input.boardChairmanName || null,
-        executiveDirectorName: input.executiveDirectorName || null,
-        accountantName: input.accountantName || null,
-        pmoManagerName: input.pmoManagerName || null,
-        csrManagerName: input.csrManagerName || null,
-        aboutOrganization: input.aboutOrganization || null,
-        address: input.address || null,
-        city: input.city || null,
-        phone: input.phone || null,
-        email: input.email || null,
-        website: input.website || null,
-        // الحفاظ على الشعارات الموجودة إذا لم تُمرر قيمة جديدة
-        logoUrl: input.logoUrl !== undefined ? (input.logoUrl || null) : (existing?.logoUrl || null),
-        stampUrl: input.stampUrl !== undefined ? (input.stampUrl || null) : (existing?.stampUrl || null),
-        secondaryLogoUrl: input.secondaryLogoUrl !== undefined ? (input.secondaryLogoUrl || null) : (existing?.secondaryLogoUrl || null),
-        technicalSupervisorLogoUrl: input.technicalSupervisorLogoUrl !== undefined ? (input.technicalSupervisorLogoUrl || null) : (existing?.technicalSupervisorLogoUrl || null),
-        administrativeSupervisorLogoUrl: input.administrativeSupervisorLogoUrl !== undefined ? (input.administrativeSupervisorLogoUrl || null) : (existing?.administrativeSupervisorLogoUrl || null),
-        bankName: input.bankName || null,
-        bankAccountName: input.bankAccountName || null,
-        iban: input.iban || null,
-        contractPrefix: input.contractPrefix || "CON",
-        contractFooterText: input.contractFooterText || null,
-        contractTermsAndConditions: input.contractTermsAndConditions || null,
-        colorPrimary1: input.colorPrimary1 || "#09707e",
-        colorPrimary2: input.colorPrimary2 || "#0891b2",
-        colorSecondary1: input.colorSecondary1 || "#6366f1",
-        colorSecondary2: input.colorSecondary2 || "#f59e0b",
-        colorSecondary3: input.colorSecondary3 || "#ef4444",
-        colorSecondary4: input.colorSecondary4 || "#8b5cf6",
-        colorSecondary5: input.colorSecondary5 || "#10b981",
-        metaTitle: input.metaTitle !== undefined ? (input.metaTitle || null) : (existing?.metaTitle || null),
-        authorizedSignatory: input.authorizedSignatory || null,
-        signatoryTitle: input.signatoryTitle || null,
-        signatoryPhone: input.signatoryPhone || null,
-        signatoryEmail: input.signatoryEmail || null,
+
+      // بناء كائن التحديث بدقة بحسب الصلاحيات الممنوحة فقط
+      const settingsData: any = {
         updatedBy: ctx.user.id,
       };
+
+      if (canEditBasic) {
+        settingsData.organizationName = input.organizationName !== undefined ? input.organizationName : (existing?.organizationName || "جمعية تمام للعناية بالمساجد");
+        settingsData.organizationNameShort = input.organizationNameShort !== undefined ? (input.organizationNameShort || null) : (existing?.organizationNameShort || null);
+        settingsData.officialReportsName = input.officialReportsName !== undefined ? (input.officialReportsName || null) : (existing?.officialReportsName || null);
+        settingsData.licenseNumber = input.licenseNumber !== undefined ? (input.licenseNumber || null) : (existing?.licenseNumber || null);
+        settingsData.aboutOrganization = input.aboutOrganization !== undefined ? (input.aboutOrganization || null) : (existing?.aboutOrganization || null);
+        settingsData.address = input.address !== undefined ? (input.address || null) : (existing?.address || null);
+        settingsData.city = input.city !== undefined ? (input.city || null) : (existing?.city || null);
+        settingsData.phone = input.phone !== undefined ? (input.phone || null) : (existing?.phone || null);
+        settingsData.email = input.email !== undefined ? (input.email || null) : (existing?.email || null);
+        settingsData.website = input.website !== undefined ? (input.website || null) : (existing?.website || null);
+        settingsData.metaTitle = input.metaTitle !== undefined ? (input.metaTitle || null) : (existing?.metaTitle || null);
+      }
+
+      if (canEditSupervision) {
+        settingsData.administrativeSupervisor = input.administrativeSupervisor !== undefined ? (input.administrativeSupervisor || null) : (existing?.administrativeSupervisor || null);
+        settingsData.technicalSupervisor = input.technicalSupervisor !== undefined ? (input.technicalSupervisor || null) : (existing?.technicalSupervisor || null);
+      }
+
+      if (canEditOfficials) {
+        settingsData.boardChairmanName = input.boardChairmanName !== undefined ? (input.boardChairmanName || null) : (existing?.boardChairmanName || null);
+        settingsData.executiveDirectorName = input.executiveDirectorName !== undefined ? (input.executiveDirectorName || null) : (existing?.executiveDirectorName || null);
+        settingsData.accountantName = input.accountantName !== undefined ? (input.accountantName || null) : (existing?.accountantName || null);
+        settingsData.pmoManagerName = input.pmoManagerName !== undefined ? (input.pmoManagerName || null) : (existing?.pmoManagerName || null);
+        settingsData.csrManagerName = input.csrManagerName !== undefined ? (input.csrManagerName || null) : (existing?.csrManagerName || null);
+        settingsData.authorizedSignatory = input.authorizedSignatory !== undefined ? (input.authorizedSignatory || null) : (existing?.authorizedSignatory || null);
+        settingsData.signatoryTitle = input.signatoryTitle !== undefined ? (input.signatoryTitle || null) : (existing?.signatoryTitle || null);
+        settingsData.signatoryPhone = input.signatoryPhone !== undefined ? (input.signatoryPhone || null) : (existing?.signatoryPhone || null);
+        settingsData.signatoryEmail = input.signatoryEmail !== undefined ? (input.signatoryEmail || null) : (existing?.signatoryEmail || null);
+      }
+
+      if (canEditBanks) {
+        settingsData.bankName = input.bankName !== undefined ? (input.bankName || null) : (existing?.bankName || null);
+        settingsData.bankAccountName = input.bankAccountName !== undefined ? (input.bankAccountName || null) : (existing?.bankAccountName || null);
+        settingsData.iban = input.iban !== undefined ? (input.iban || null) : (existing?.iban || null);
+      }
+
+      if (canEditContracts) {
+        settingsData.contractPrefix = input.contractPrefix !== undefined ? (input.contractPrefix || "CON") : (existing?.contractPrefix || "CON");
+        settingsData.contractFooterText = input.contractFooterText !== undefined ? (input.contractFooterText || null) : (existing?.contractFooterText || null);
+        settingsData.contractTermsAndConditions = input.contractTermsAndConditions !== undefined ? (input.contractTermsAndConditions || null) : (existing?.contractTermsAndConditions || null);
+      }
+
+      if (canEditBrandingColors) {
+        settingsData.colorPrimary1 = input.colorPrimary1 || existing?.colorPrimary1 || "#09707e";
+        settingsData.colorPrimary2 = input.colorPrimary2 || existing?.colorPrimary2 || "#0891b2";
+        settingsData.colorSecondary1 = input.colorSecondary1 || existing?.colorSecondary1 || "#6366f1";
+        settingsData.colorSecondary2 = input.colorSecondary2 || existing?.colorSecondary2 || "#f59e0b";
+        settingsData.colorSecondary3 = input.colorSecondary3 || existing?.colorSecondary3 || "#ef4444";
+        settingsData.colorSecondary4 = input.colorSecondary4 || existing?.colorSecondary4 || "#8b5cf6";
+        settingsData.colorSecondary5 = input.colorSecondary5 || existing?.colorSecondary5 || "#10b981";
+        if (input.metaTitle !== undefined) {
+          settingsData.metaTitle = input.metaTitle || null;
+        }
+      }
+
+      if (canEditBrandingLogos) {
+        if (input.logoUrl !== undefined) {
+          settingsData.logoUrl = input.logoUrl || null;
+        }
+        if (input.stampUrl !== undefined) {
+          settingsData.stampUrl = input.stampUrl || null;
+        }
+        if (input.secondaryLogoUrl !== undefined) {
+          settingsData.secondaryLogoUrl = input.secondaryLogoUrl || null;
+        }
+      }
+
+      if (canEditSupervision || canEditBrandingLogos) {
+        if (input.technicalSupervisorLogoUrl !== undefined) {
+          settingsData.technicalSupervisorLogoUrl = input.technicalSupervisorLogoUrl || null;
+        }
+        if (input.administrativeSupervisorLogoUrl !== undefined) {
+          settingsData.administrativeSupervisorLogoUrl = input.administrativeSupervisorLogoUrl || null;
+        }
+      }
 
       if (existingSettings.length === 0) {
         // إنشاء إعدادات جديدة
@@ -253,6 +522,7 @@ export const organizationRouter = router({
         }
       }
 
+      invalidateSeoCache();
       return { success: true, message: "تم حفظ إعدادات الجمعية بنجاح" };
     }),
 
@@ -268,21 +538,25 @@ export const organizationRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من صلاحية المستخدم
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasEditPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_basic") ||
-          userPermissions.includes("settings_org.edit_signers") ||
-          userPermissions.includes("settings_org.edit_banks") ||
-          userPermissions.includes("settings_org.edit_contracts") ||
-          userPermissions.includes("settings_branding.edit");
-        if (!hasEditPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية رفع الشعارات" });
-        }
+      // التحقق من صلاحية المستخدم بحسب الصلاحيات الفعلية الدقيقة دون تجاوز
+      const { calculateUserPermissions } = await import("../permissions");
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+
+      const canUploadBranding = 
+        userPermissions.includes("*") ||
+        userPermissions.includes("settings_branding.upload_logos") ||
+        userPermissions.includes("settings_branding.edit");
+
+      const canUploadSupervision =
+        userPermissions.includes("*") ||
+        userPermissions.includes("settings_org.edit_supervision") ||
+        canUploadBranding;
+
+      const isSupervisionLogo = input.type === "technical_supervision" || input.type === "admin_supervision";
+      const hasUploadPerm = isSupervisionLogo ? canUploadSupervision : canUploadBranding;
+
+      if (!hasUploadPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية رفع أو تحديث الشعارات" });
       }
 
       // استيراد دالة التخزين
@@ -350,6 +624,7 @@ export const organizationRouter = router({
           .where(eq(organizationSettings.id, existingSettings[0].id));
       }
 
+      invalidateSeoCache();
       return { success: true, url };
     }),
 
@@ -439,7 +714,8 @@ export const organizationRouter = router({
         const userPermissions = await calculateUserPermissions(ctx.user.id);
         const hasSignersPerm = 
           userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_signers");
+          userPermissions.includes("settings_org.edit_signers") ||
+          userPermissions.includes("settings_org.signers_add");
         if (!hasSignersPerm) {
           throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل صلاحيات التوقيع" });
         }
@@ -652,16 +928,13 @@ export const organizationRouter = router({
 
       await ensureSignatoriesUserIdColumn(db);
 
-      // التحقق من الصلاحية
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasSignersPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_signers");
-        if (!hasSignersPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية إضافة مفوضين" });
-        }
+      // التحقق من الصلاحية الدقيقة
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      const hasSignersPerm = 
+        userPermissions.includes("settings_org.signers_add") ||
+        userPermissions.includes("*");
+      if (!hasSignersPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية إضافة مفوض توقيع" });
       }
 
       // إذا كان المفوض الجديد افتراضي، ألغِ الافتراضي من الآخرين
@@ -724,16 +997,13 @@ export const organizationRouter = router({
 
       await ensureSignatoriesUserIdColumn(db);
 
-      // التحقق من الصلاحية
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasSignersPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_signers");
-        if (!hasSignersPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل المفوضين" });
-        }
+      // التحقق من الصلاحية الدقيقة
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      const hasSignersPerm = 
+        userPermissions.includes("settings_org.signers_edit") ||
+        userPermissions.includes("*");
+      if (!hasSignersPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعديل بيانات المفوض" });
       }
 
       // إذا كان المفوض افتراضي، ألغِ الافتراضي من الآخرين
@@ -778,16 +1048,13 @@ export const organizationRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من الصلاحية
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasSignersPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_signers");
-        if (!hasSignersPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية حذف المفوضين" });
-        }
+      // التحقق من الصلاحية الدقيقة
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      const hasSignersPerm = 
+        userPermissions.includes("settings_org.signers_delete") ||
+        userPermissions.includes("*");
+      if (!hasSignersPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية حذف مفوض التوقيع" });
       }
 
       // تعطيل بدلاً من الحذف
@@ -805,16 +1072,13 @@ export const organizationRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من الصلاحية
-      const allowedRoles = ["admin", "super_admin", "system_admin", "general_manager", "projects_office", "corporate_comm"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasSignersPerm = 
-          userPermissions.includes("settings.edit") ||
-          userPermissions.includes("settings_org.edit_signers");
-        if (!hasSignersPerm) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعيين المفوض الافتراضي" });
-        }
+      // التحقق من الصلاحية الدقيقة
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      const hasSignersPerm = 
+        userPermissions.includes("settings_org.signers_set_default") ||
+        userPermissions.includes("*");
+      if (!hasSignersPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تعيين مفوض التوقيع كافتراضي" });
       }
 
       // إلغاء الافتراضي من الجميع

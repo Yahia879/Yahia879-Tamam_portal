@@ -5,11 +5,12 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Plus, Edit2, Trash2, ChevronRight, FolderOpen, Tag, ArrowRight, Search, Settings2, GripVertical } from "lucide-react";
+import { Plus, Edit2, Trash2, ChevronRight, FolderOpen, Tag, ArrowRight, Search, Settings2, GripVertical, Lock } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface Category {
   id: number;
@@ -19,15 +20,19 @@ interface Category {
   sortOrder: number | null;
   isActive: boolean | null;
   valuesCount?: number;
+  metadata?: any;
 }
 
 // تعريف أسماء التصنيفات بالعربية
 const categoryTypeNames: Record<string, string> = {
+  sedana_categories: "تصنيفات سدانة",
+  sedana_items: "أصناف خدمات سدانة",
   boq_category: "تصنيفات جداول الكميات",
   bank: "البنوك",
   city: "المدن",
   boq_unit: "الوحدات",
   funding_support: "التمويل / الدعم",
+  donation_purposes: "مصارف التبرعات",
   main_projects: "اسم المشروع الرئيسي",
   sadad_billers: "معلومات المفوتر",
 };
@@ -36,11 +41,20 @@ import { useAuth } from "@/_core/hooks/useAuth";
 
 export default function CategoriesManagement() {
   const { user } = useAuth();
-  const isAdmin = ["super_admin", "system_admin"].includes(user?.role || "");
-  const userPermissions = (user as any)?.permissions ?? [];
-  const canAdd = isAdmin || userPermissions.includes("settings_categories.add");
-  const canEdit = isAdmin || userPermissions.includes("settings_categories.edit");
-  const canDelete = isAdmin || userPermissions.includes("settings_categories.delete");
+  const { data: userPermissions = [] } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user }
+  );
+  const hasPerm = (p: string) => 
+    userPermissions.includes("*") || 
+    userPermissions.includes(p);
+
+  const canView = hasPerm("settings_categories.view");
+  const canAdd = hasPerm("settings_categories.add");
+  const canEdit = hasPerm("settings_categories.edit");
+  const canReorder = hasPerm("settings_categories.reorder");
+  const canDelete = hasPerm("settings_categories.delete");
+  const canAccessCategories = canView || canAdd || canEdit || canReorder || canDelete;
 
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [isAddValueOpen, setIsAddValueOpen] = useState(false);
@@ -51,6 +65,16 @@ export default function CategoriesManagement() {
   const [valueForm, setValueForm] = useState({
     name: "",
     nameAr: "",
+  });
+
+  const [sedanaForm, setSedanaForm] = useState({
+    category: "",
+    monthlyLimit: 0,
+    quarterlyLimit: 0,
+    semiAnnualLimit: 0,
+    oneTimeLimit: 0,
+    unit: "شهر",
+    defaultQuantity: 0,
   });
 
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -66,7 +90,7 @@ export default function CategoriesManagement() {
   });
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
-    if (!canEdit) return;
+    if (!canReorder) return;
     setDraggedIndex(index);
     e.dataTransfer.effectAllowed = "move";
   };
@@ -120,7 +144,7 @@ export default function CategoriesManagement() {
   }, [allCategories]);
 
   // الحصول على أنواع التصنيفات الفريدة
-  const categoryTypes = ["boq_category", "bank", "city", "boq_unit", "funding_support", "main_projects", "sadad_billers"];
+  const categoryTypes = ["sedana_categories", "sedana_items", "boq_category", "bank", "city", "boq_unit", "funding_support", "donation_purposes", "main_projects", "sadad_billers"];
 
   const parentCategory = useMemo(() => {
     if (!selectedType) return null;
@@ -192,6 +216,29 @@ export default function CategoriesManagement() {
         nameAr: valueForm.nameAr,
         type: selectedType,
       });
+    } else if (selectedType === "sedana_items") {
+      const randomSuffix = Math.random().toString(36).substring(2, 8);
+      const generatedName = `sedana_${Date.now()}_${randomSuffix}`;
+      createCategoryMutation.mutate({
+        name: generatedName,
+        nameAr: valueForm.nameAr,
+        type: selectedType,
+        metadata: {
+          category: sedanaForm.category,
+          monthlyLimit: Number(sedanaForm.monthlyLimit) || 0,
+          quarterlyLimit: Number(sedanaForm.quarterlyLimit) || 0,
+          semiAnnualLimit: Number(sedanaForm.semiAnnualLimit) || 0,
+          oneTimeLimit: Number(sedanaForm.oneTimeLimit) || 0,
+          limits: {
+            'شهري': Number(sedanaForm.monthlyLimit) || 0,
+            'ربع سنوي': Number(sedanaForm.quarterlyLimit) || 0,
+            'نصف سنوي': Number(sedanaForm.semiAnnualLimit) || 0,
+            'مرة واحدة': Number(sedanaForm.oneTimeLimit) || 0,
+          },
+          unit: sedanaForm.unit,
+          defaultQuantity: Number(sedanaForm.defaultQuantity) || 0,
+        },
+      });
     } else {
       // Generate a unique English identifier for the database
       const randomSuffix = Math.random().toString(36).substring(2, 8);
@@ -220,6 +267,27 @@ export default function CategoriesManagement() {
         nameAr: valueForm.nameAr,
         type: selectedType,
       });
+    } else if (selectedType === "sedana_items") {
+      updateCategoryMutation.mutate({
+        id: editingValue.id,
+        nameAr: valueForm.nameAr,
+        type: selectedType,
+        metadata: {
+          category: sedanaForm.category,
+          monthlyLimit: Number(sedanaForm.monthlyLimit) || 0,
+          quarterlyLimit: Number(sedanaForm.quarterlyLimit) || 0,
+          semiAnnualLimit: Number(sedanaForm.semiAnnualLimit) || 0,
+          oneTimeLimit: Number(sedanaForm.oneTimeLimit) || 0,
+          limits: {
+            'شهري': Number(sedanaForm.monthlyLimit) || 0,
+            'ربع سنوي': Number(sedanaForm.quarterlyLimit) || 0,
+            'نصف سنوي': Number(sedanaForm.semiAnnualLimit) || 0,
+            'مرة واحدة': Number(sedanaForm.oneTimeLimit) || 0,
+          },
+          unit: sedanaForm.unit,
+          defaultQuantity: Number(sedanaForm.defaultQuantity) || 0,
+        },
+      });
     } else {
       updateCategoryMutation.mutate({
         id: editingValue.id,
@@ -230,10 +298,27 @@ export default function CategoriesManagement() {
     }
   };
 
+  // تصنيفات سدانة المعرفة في النظام ديناميكياً
+  const boqCategories = useMemo(() => {
+    return (allCategories || [])
+      .filter((c: any) => c.type === "sedana_categories")
+      .map((c: any) => (c.nameAr || c.name || "").trim())
+      .filter(Boolean);
+  }, [allCategories]);
+
   const openAddValue = () => {
     setValueForm({
       name: "",
       nameAr: "",
+    });
+    setSedanaForm({
+      category: boqCategories[0] || "",
+      monthlyLimit: 0,
+      quarterlyLimit: 0,
+      semiAnnualLimit: 0,
+      oneTimeLimit: 0,
+      unit: "شهر",
+      defaultQuantity: 0,
     });
     setIsAddValueOpen(true);
   };
@@ -244,13 +329,25 @@ export default function CategoriesManagement() {
       name: value.name,
       nameAr: value.nameAr,
     });
+    const meta = value.metadata || {};
+    const limits = meta.limits || {};
+    setSedanaForm({
+      category: meta.category || boqCategories[0] || "",
+      monthlyLimit: limits['شهري'] ?? (meta.monthlyLimit || 0),
+      quarterlyLimit: limits['ربع سنوي'] ?? (meta.quarterlyLimit || 0),
+      semiAnnualLimit: limits['نصف سنوي'] ?? (meta.semiAnnualLimit || 0),
+      oneTimeLimit: limits['مرة واحدة'] ?? (meta.oneTimeLimit || 0),
+      unit: meta.unit || "شهر",
+      defaultQuantity: meta.defaultQuantity || 0,
+    });
     setIsEditValueOpen(true);
   };
 
   // Filter values based on search
   const filteredValues = selectedCategoryValues.filter((val: Category) =>
     val.nameAr.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    val.name.toLowerCase().includes(searchTerm.toLowerCase())
+    val.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (val.metadata?.category && String(val.metadata.category).toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
   // Filter types based on search when no type is selected
@@ -260,35 +357,49 @@ export default function CategoriesManagement() {
   );
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+    <DashboardLayout tabletNavigation>
+      <div className="w-full min-w-0 max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-4 overflow-x-hidden space-y-5 sm:space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <Link href="/settings">
-              <Button variant="ghost" size="icon" type="button">
+              <Button variant="ghost" size="icon" type="button" className="min-h-10 min-w-10 shrink-0">
                 <ArrowRight className="w-5 h-5" />
               </Button>
             </Link>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">إدارة التصنيفات</h1>
-              <p className="text-sm text-gray-500">إدارة المدن والجهات والبنوك والوحدات المستخدمة في البوابة</p>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-2xl font-bold text-gray-900">إدارة التصنيفات</h1>
+              <p className="text-xs sm:text-sm text-gray-500">إدارة المدن والجهات والبنوك والوحدات المستخدمة في البوابة</p>
             </div>
           </div>
         </div>
 
-        {/* Search */}
-        <div className="relative w-full sm:max-w-md">
-          <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <Input
-            placeholder={selectedType ? "بحث في القيم..." : "بحث في التصنيفات..."}
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="pr-10 h-9 text-sm w-full"
-          />
-        </div>
+        {!canAccessCategories ? (
+          <Card className="border border-red-200/60 dark:border-red-900/30 bg-red-50/20 dark:bg-red-900/10 p-6 sm:p-8 rounded-2xl text-center">
+            <div className="max-w-md mx-auto space-y-3">
+              <div className="p-3 bg-red-100 dark:bg-red-900/30 text-red-600 rounded-full w-fit mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">تم حجب صلاحيات إدارة التصنيفات</h3>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                تم إلغاء أو سحب صلاحيات قسم إدارة التصنيفات عن حسابك، لا يمكنك استعراض أو تعديل التصنيفات حالياً.
+              </p>
+            </div>
+          </Card>
+        ) : (
+          <>
+            {/* Search */}
+            <div className="relative w-full sm:max-w-md">
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <Input
+                placeholder={selectedType ? "بحث في القيم..." : "بحث في التصنيفات..."}
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pr-10 h-10 text-sm max-md:text-base w-full"
+              />
+            </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
           {/* Categories Types List */}
           <div className={`lg:col-span-1 ${selectedType ? "hidden lg:block" : "block"}`}>
             <Card className="border-0 shadow-sm">
@@ -364,12 +475,12 @@ export default function CategoriesManagement() {
                         {filteredValues.length} قيمة
                       </CardDescription>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => setSelectedType(null)}
-                        className="flex-1 sm:flex-none h-8 text-xs sm:text-sm"
+                        className="flex-1 sm:flex-none min-h-10 sm:h-9 text-xs sm:text-sm"
                       >
                         رجوع
                       </Button>
@@ -377,51 +488,161 @@ export default function CategoriesManagement() {
                         <Button 
                           size="sm" 
                           onClick={openAddValue}
-                          className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 h-8 text-xs sm:text-sm"
+                          className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 min-h-10 sm:h-9 text-xs sm:text-sm"
                         >
                           <Plus className="w-4 h-4 ml-1" />
                           إضافة قيمة
                         </Button>
                       )}
                       <Dialog open={isAddValueOpen} onOpenChange={setIsAddValueOpen}>
-                        <DialogContent className="w-[95vw] max-w-md p-4 sm:p-6">
-                          <DialogHeader>
-                            <DialogTitle className="text-lg sm:text-xl">إضافة قيمة جديدة</DialogTitle>
-                            <DialogDescription className="text-xs sm:text-sm">إضافة قيمة إلى {categoryTypeNames[selectedType] || selectedType}</DialogDescription>
+                        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6 text-right font-sans" dir="rtl">
+                          <DialogHeader className="text-right sm:text-right">
+                            <DialogTitle className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-200 text-right">إضافة قيمة جديدة</DialogTitle>
+                            <DialogDescription className="text-xs sm:text-sm text-muted-foreground text-right">إضافة قيمة إلى {categoryTypeNames[selectedType] || selectedType}</DialogDescription>
                           </DialogHeader>
-                          <div className="space-y-4 py-4">
+                          <div className="space-y-4 py-4 text-right">
                             <div>
-                              <label className="block text-sm font-medium mb-2">
-                                {selectedType === "sadad_billers" ? "اسم المفوتر *" : "القيمة بالعربية *"}
+                              <label className="block text-sm font-medium mb-2 text-right">
+                                {selectedType === "sadad_billers" ? "اسم المفوتر *" : selectedType === "sedana_items" ? "اسم الصنف *" : "القيمة بالعربية *"}
                               </label>
                               <Input
-                                placeholder={selectedType === "sadad_billers" ? "مثال: الشركة السعودية للكهرباء" : "مثال: الرياض"}
+                                placeholder={selectedType === "sadad_billers" ? "مثال: الشركة السعودية للكهرباء" : selectedType === "sedana_items" ? "مثال: صابون سائل للأيدي" : "مثال: الرياض"}
                                 value={valueForm.nameAr}
                                 onChange={(e) => setValueForm({ ...valueForm, nameAr: e.target.value })}
-                                className="h-9"
+                                className="h-10 sm:h-9 max-md:text-base text-right"
+                                dir="rtl"
                               />
                             </div>
                             {selectedType === "sadad_billers" && (
                               <div>
-                                <label className="block text-sm font-medium mb-2">رمز/رقم المفوتر *</label>
+                                <label className="block text-sm font-medium mb-2 text-right">رمز/رقم المفوتر *</label>
                                 <Input
                                   placeholder="مثال: 002"
                                   value={valueForm.name}
                                   onChange={(e) => setValueForm({ ...valueForm, name: e.target.value })}
-                                  className="h-9"
+                                  className="h-10 sm:h-9 max-md:text-base text-right"
+                                  dir="rtl"
                                 />
                               </div>
                             )}
+                            {selectedType === "sedana_items" && (
+                              <>
+                                <div>
+                                  <label className="block text-sm font-medium mb-1 text-right">التصنيف *</label>
+                                  <Select
+                                    value={sedanaForm.category}
+                                    onValueChange={(val) => setSedanaForm({ ...sedanaForm, category: val })}
+                                  >
+                                    <SelectTrigger className="h-10 sm:h-9 text-right text-xs" dir="rtl">
+                                      <SelectValue placeholder="اختر التصنيف..." />
+                                    </SelectTrigger>
+                                    <SelectContent dir="rtl">
+                                      {boqCategories.map((cat) => (
+                                        <SelectItem key={cat} value={cat}>
+                                          {cat}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+
+                                <div>
+                                  <label className="block text-sm font-medium mb-1 text-right">وحدة القياس *</label>
+                                  <Input
+                                    placeholder="مثال: شهر"
+                                    value={sedanaForm.unit}
+                                    onChange={(e) => setSedanaForm({ ...sedanaForm, unit: e.target.value })}
+                                    className="h-10 sm:h-9 text-right text-xs max-md:text-base"
+                                    dir="rtl"
+                                  />
+                                </div>
+
+                                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 text-right">
+                                    حدود التوريد (الحد المسموح لكل فترة):
+                                  </label>
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-3 text-xs">
+                                      <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">1. شهري:</span>
+                                      <div className="flex-1 flex items-center gap-1.5">
+                                        <Input
+                                          type="number"
+                                          inputMode="numeric"
+                                          min="0"
+                                          placeholder="0"
+                                          value={sedanaForm.monthlyLimit}
+                                          onChange={(e) => setSedanaForm({ ...sedanaForm, monthlyLimit: Number(e.target.value) })}
+                                          className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                                          dir="rtl"
+                                        />
+                                        <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3 text-xs">
+                                      <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">2. ربع سنوي:</span>
+                                      <div className="flex-1 flex items-center gap-1.5">
+                                        <Input
+                                          type="number"
+                                          inputMode="numeric"
+                                          min="0"
+                                          placeholder="0"
+                                          value={sedanaForm.quarterlyLimit}
+                                          onChange={(e) => setSedanaForm({ ...sedanaForm, quarterlyLimit: Number(e.target.value) })}
+                                          className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                                          dir="rtl"
+                                        />
+                                        <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3 text-xs">
+                                      <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">3. نصف سنوي:</span>
+                                      <div className="flex-1 flex items-center gap-1.5">
+                                        <Input
+                                          type="number"
+                                          inputMode="numeric"
+                                          min="0"
+                                          placeholder="0"
+                                          value={sedanaForm.semiAnnualLimit}
+                                          onChange={(e) => setSedanaForm({ ...sedanaForm, semiAnnualLimit: Number(e.target.value) })}
+                                          className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                                          dir="rtl"
+                                        />
+                                        <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3 text-xs">
+                                      <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">4. مرة واحدة:</span>
+                                      <div className="flex-1 flex items-center gap-1.5">
+                                        <Input
+                                          type="number"
+                                          inputMode="numeric"
+                                          min="0"
+                                          placeholder="0"
+                                          value={sedanaForm.oneTimeLimit}
+                                          onChange={(e) => setSedanaForm({ ...sedanaForm, oneTimeLimit: Number(e.target.value) })}
+                                          className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                                          dir="rtl"
+                                        />
+                                        <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              </>
+                            )}
                           </div>
-                          <DialogFooter className="flex flex-col sm:flex-row gap-2">
-                            <Button variant="outline" onClick={() => setIsAddValueOpen(false)} className="w-full sm:w-auto h-9 text-sm">إلغاء</Button>
+                          <DialogFooter className="flex flex-col sm:flex-row gap-2 justify-start sm:justify-start">
                             <Button 
                               onClick={handleAddValue} 
                               disabled={createCategoryMutation.isPending} 
-                              className="w-full sm:w-auto h-9 text-sm"
+                              className="w-full sm:w-auto h-10 sm:h-9 text-sm font-bold bg-primary text-primary-foreground"
                             >
                               {createCategoryMutation.isPending ? "جاري الإضافة..." : "إضافة"}
                             </Button>
+                            <Button variant="outline" onClick={() => setIsAddValueOpen(false)} className="w-full sm:w-auto h-10 sm:h-9 text-sm">إلغاء</Button>
                           </DialogFooter>
                         </DialogContent>
                       </Dialog>
@@ -430,78 +651,121 @@ export default function CategoriesManagement() {
                 </CardHeader>
                 <CardContent className="p-0">
                   {filteredValues.length === 0 ? (
-                    <div className="p-8 sm:p-12 text-center text-gray-500">
-                      <Tag className="w-10 h-10 sm:w-12 sm:h-12 mx-auto mb-3 text-gray-300" />
+                    <div className="p-8 sm:p-12 text-center text-gray-500 space-y-3">
+                      <Tag className="w-10 h-10 sm:w-12 sm:h-12 mx-auto text-gray-300" />
                       <p className="font-medium text-sm sm:text-base">لا توجد قيم لهذا التصنيف</p>
-                      <p className="text-xs sm:text-sm mt-1">أضف قيماً جديدة باستخدام زر "إضافة قيمة"</p>
+                      <p className="text-xs sm:text-sm">أضف قيماً جديدة باستخدام زر "إضافة قيمة"</p>
                     </div>
                   ) : (
                     <>
                       {/* Desktop View Table */}
-                      <div className="hidden md:block overflow-x-auto">
+                      <div className="hidden lg:block overflow-x-auto">
                         <Table>
-                          <TableHeader>
-                            <TableRow>
-                              {canEdit && <TableHead className="w-12 text-center"></TableHead>}
-                              <TableHead className="text-right w-12">#</TableHead>
-                              <TableHead className="text-right">
-                                {selectedType === "sadad_billers" ? "اسم المفوتر" : "القيمة بالعربية"}
+                          <TableHeader className="bg-slate-50/80 dark:bg-slate-900/60">
+                            <TableRow className="border-b border-border/80">
+                              {canReorder && <TableHead className="w-12 text-center py-3.5"></TableHead>}
+                              <TableHead className="text-right w-12 py-3.5 font-bold text-xs">#</TableHead>
+                              <TableHead className="text-right py-3.5 font-bold text-xs min-w-[180px]">
+                                {selectedType === "sadad_billers" ? "اسم المفوتر" : selectedType === "sedana_items" ? "اسم الصنف" : "القيمة بالعربية"}
                               </TableHead>
                               {selectedType === "sadad_billers" && (
-                                <TableHead className="text-right">رمز/رقم المفوتر</TableHead>
+                                <TableHead className="text-right py-3.5 font-bold text-xs">رمز/رقم المفوتر</TableHead>
                               )}
-                              <TableHead className="w-24 text-center">الإجراءات</TableHead>
+                              {selectedType === "sedana_items" && (
+                                <>
+                                  <TableHead className="text-center py-3.5 font-bold text-xs w-36">التصنيف</TableHead>
+                                  <TableHead className="text-center py-3.5 font-bold text-xs w-28">وحدة القياس</TableHead>
+                                  <TableHead className="text-center py-3.5 font-bold text-xs min-w-[260px]">حدود التوريد</TableHead>
+                                </>
+                              )}
+                              {(canEdit || canDelete) && (
+                                <TableHead className="w-24 text-center py-3.5 font-bold text-xs">الإجراءات</TableHead>
+                              )}
                             </TableRow>
                           </TableHeader>
                           <TableBody>
                             {filteredValues.map((value: Category, index: number) => (
                               <TableRow 
                                 key={value.id}
-                                draggable={canEdit}
+                                draggable={canReorder}
                                 onDragStart={(e) => handleDragStart(e, index)}
                                 onDragOver={handleDragOver}
                                 onDrop={(e) => handleDrop(e, index)}
-                                className={canEdit ? "cursor-grab active:cursor-grabbing hover:bg-slate-50 transition-colors" : ""}
+                                className={canReorder ? "cursor-grab active:cursor-grabbing hover:bg-slate-50 transition-colors" : ""}
                               >
-                                {canEdit && (
+                                {canReorder && (
                                   <TableCell className="text-center cursor-grab text-gray-400 hover:text-gray-600 w-12">
                                     <GripVertical className="w-4 h-4 mx-auto" />
                                   </TableCell>
                                 )}
                                 <TableCell className="text-gray-500">{index + 1}</TableCell>
-                                <TableCell className="font-medium">{value.nameAr}</TableCell>
+                                <TableCell>
+                                  <div className="font-medium">{value.nameAr}</div>
+                                </TableCell>
                                 {selectedType === "sadad_billers" && (
                                   <TableCell className="font-mono">{value.name}</TableCell>
                                 )}
-                                <TableCell>
-                                  <div className="flex items-center justify-center gap-1">
-                                    {canEdit && (
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => openEditValue(value)}
-                                        className="h-8 w-8 p-0"
-                                      >
-                                        <Edit2 className="w-4 h-4 text-blue-500" />
-                                      </Button>
-                                    )}
-                                    {canDelete && (
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => {
-                                          if (confirm("هل أنت متأكد من حذف هذه القيمة؟")) {
-                                            deleteCategoryMutation.mutate({ id: value.id });
-                                          }
-                                        }}
-                                        disabled={deleteCategoryMutation.isPending}
-                                        className="h-8 w-8 p-0"
-                                      >
-                                        <Trash2 className="w-4 h-4 text-red-500" />
-                                      </Button>
-                                    )}
-                                  </div>
-                                </TableCell>
+                                {selectedType === "sedana_items" && (
+                                  <>
+                                    <TableCell className="text-center py-3.5">
+                                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-800 dark:text-cyan-300 border border-cyan-200/80 dark:border-cyan-800/60">
+                                        {value.metadata?.category || "—"}
+                                      </span>
+                                    </TableCell>
+                                    <TableCell className="text-center py-3.5 text-xs font-medium text-foreground">{value.metadata?.unit || "قطعة"}</TableCell>
+                                    <TableCell className="text-center py-3.5">
+                                      <div className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[11px]">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                          <span className="text-[10px] font-sans text-muted-foreground">شهري:</span>
+                                          <strong>{value.metadata?.limits?.['شهري'] ?? value.metadata?.monthlyLimit ?? 0}</strong>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                          <span className="text-[10px] font-sans text-muted-foreground">ربع سنوي:</span>
+                                          <strong>{value.metadata?.limits?.['ربع سنوي'] ?? value.metadata?.quarterlyLimit ?? 0}</strong>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                          <span className="text-[10px] font-sans text-muted-foreground">نصف سنوي:</span>
+                                          <strong>{value.metadata?.limits?.['نصف سنوي'] ?? value.metadata?.semiAnnualLimit ?? 0}</strong>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                          <span className="text-[10px] font-sans text-muted-foreground">مرة واحدة:</span>
+                                          <strong>{value.metadata?.limits?.['مرة واحدة'] ?? value.metadata?.oneTimeLimit ?? 0}</strong>
+                                        </span>
+                                      </div>
+                                    </TableCell>
+                                  </>
+                                )}
+                                {(canEdit || canDelete) && (
+                                  <TableCell>
+                                    <div className="flex items-center justify-center gap-1">
+                                      {canEdit && (
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => openEditValue(value)}
+                                          className="h-8 w-8 p-0"
+                                        >
+                                          <Edit2 className="w-4 h-4 text-blue-500" />
+                                        </Button>
+                                      )}
+                                      {canDelete && (
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => {
+                                            if (confirm("هل أنت متأكد من حذف هذه القيمة؟")) {
+                                              deleteCategoryMutation.mutate({ id: value.id });
+                                            }
+                                          }}
+                                          disabled={deleteCategoryMutation.isPending}
+                                          className="h-8 w-8 p-0"
+                                        >
+                                          <Trash2 className="w-4 h-4 text-red-500" />
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                )}
                               </TableRow>
                             ))}
                           </TableBody>
@@ -509,59 +773,99 @@ export default function CategoriesManagement() {
                       </div>
 
                       {/* Mobile View Cards */}
-                      <div className="md:hidden divide-y">
+                      <div className="lg:hidden divide-y">
                         {filteredValues.map((value: Category, index: number) => (
                           <div 
                             key={value.id} 
-                            draggable={canEdit}
+                            draggable={canReorder}
                             onDragStart={(e) => handleDragStart(e, index)}
                             onDragOver={handleDragOver}
                             onDrop={(e) => handleDrop(e, index)}
-                            className={`p-4 space-y-2 ${canEdit ? "cursor-grab active:cursor-grabbing hover:bg-slate-50 transition-colors" : ""}`}
+                            className={`p-4 space-y-2 ${canReorder ? "cursor-grab active:cursor-grabbing hover:bg-slate-50 transition-colors" : ""}`}
                           >
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-1.5">
-                                {canEdit && <GripVertical className="w-4 h-4 text-gray-400" />}
+                                {canReorder && <GripVertical className="w-4 h-4 text-gray-400" />}
                                 <span className="text-[10px] text-gray-400 font-mono">#{index + 1}</span>
                               </div>
-                              <div className="flex items-center gap-2">
-                                {canEdit && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => openEditValue(value)}
-                                    className="h-8 w-8 p-0"
-                                  >
-                                    <Edit2 className="w-4 h-4 text-blue-500" />
-                                  </Button>
-                                )}
-                                {canDelete && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => {
-                                      if (confirm("هل أنت متأكد من حذف هذه القيمة؟")) {
-                                        deleteCategoryMutation.mutate({ id: value.id });
-                                      }
-                                    }}
-                                    disabled={deleteCategoryMutation.isPending}
-                                    className="h-8 w-8 p-0 border-red-100 hover:bg-red-50"
-                                  >
-                                    <Trash2 className="w-4 h-4 text-red-500" />
-                                  </Button>
-                                )}
-                              </div>
+                              {(canEdit || canDelete) && (
+                                <div className="flex items-center gap-2">
+                                  {canEdit && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => openEditValue(value)}
+                                      className="h-9 w-9 p-0"
+                                    >
+                                      <Edit2 className="w-4 h-4 text-blue-500" />
+                                    </Button>
+                                  )}
+                                  {canDelete && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => {
+                                        if (confirm("هل أنت متأكد من حذف هذه القيمة؟")) {
+                                          deleteCategoryMutation.mutate({ id: value.id });
+                                        }
+                                      }}
+                                      disabled={deleteCategoryMutation.isPending}
+                                      className="h-9 w-9 p-0 border-red-100 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="w-4 h-4 text-red-500" />
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <div>
                               <p className="text-[10px] text-gray-500 mb-0.5">
-                                {selectedType === "sadad_billers" ? "اسم المفوتر" : "بالعربية"}
+                                {selectedType === "sadad_billers" ? "اسم المفوتر" : selectedType === "sedana_items" ? "اسم الصنف" : "بالعربية"}
                               </p>
                               <p className="text-sm font-bold">{value.nameAr}</p>
+                              {selectedType === "sedana_items" && value.metadata?.description && (
+                                <p className="text-xs text-muted-foreground mt-0.5">{value.metadata.description}</p>
+                              )}
                             </div>
                             {selectedType === "sadad_billers" && (
                               <div>
                                 <p className="text-[10px] text-gray-500 mb-0.5">رمز/رقم المفوتر</p>
                                 <p className="text-sm font-mono font-bold">{value.name}</p>
+                              </div>
+                            )}
+                            {selectedType === "sedana_items" && (
+                              <div className="text-xs pt-2.5 mt-2 border-t border-dashed border-border/60 space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-muted-foreground text-[10px]">التصنيف:</span>
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-800 dark:text-cyan-300 border border-cyan-200/80 dark:border-cyan-800/60">
+                                    {value.metadata?.category || "—"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-muted-foreground text-[10px]">وحدة القياس:</span>
+                                  <span className="font-medium text-foreground">{value.metadata?.unit || "قطعة"}</span>
+                                </div>
+                                <div className="pt-1">
+                                  <span className="text-muted-foreground block text-[10px] mb-1">حدود التوريد:</span>
+                                  <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                      <span className="text-[10px] font-sans text-muted-foreground">شهري:</span>
+                                      <strong>{value.metadata?.limits?.['شهري'] ?? value.metadata?.monthlyLimit ?? 0}</strong>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                      <span className="text-[10px] font-sans text-muted-foreground">ربع سنوي:</span>
+                                      <strong>{value.metadata?.limits?.['ربع سنوي'] ?? value.metadata?.quarterlyLimit ?? 0}</strong>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                      <span className="text-[10px] font-sans text-muted-foreground">نصف سنوي:</span>
+                                      <strong>{value.metadata?.limits?.['نصف سنوي'] ?? value.metadata?.semiAnnualLimit ?? 0}</strong>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+                                      <span className="text-[10px] font-sans text-muted-foreground">مرة واحدة:</span>
+                                      <strong>{value.metadata?.limits?.['مرة واحدة'] ?? value.metadata?.oneTimeLimit ?? 0}</strong>
+                                    </span>
+                                  </div>
+                                </div>
                               </div>
                             )}
                           </div>
@@ -587,45 +891,162 @@ export default function CategoriesManagement() {
 
         {/* Edit Value Dialog */}
         <Dialog open={isEditValueOpen} onOpenChange={setIsEditValueOpen}>
-          <DialogContent className="w-[95vw] max-w-md p-4 sm:p-6">
-            <DialogHeader>
-              <DialogTitle className="text-lg sm:text-xl">تعديل القيمة</DialogTitle>
-              <DialogDescription className="text-xs sm:text-sm">تعديل بيانات القيمة</DialogDescription>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6 text-right font-sans" dir="rtl">
+            <DialogHeader className="text-right sm:text-right">
+              <DialogTitle className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-200 text-right">تعديل القيمة</DialogTitle>
+              <DialogDescription className="text-xs sm:text-sm text-muted-foreground text-right">تعديل بيانات القيمة</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-4">
+            <div className="space-y-4 py-4 text-right">
               <div>
-                <label className="block text-sm font-medium mb-2">
-                  {selectedType === "sadad_billers" ? "اسم المفوتر *" : "القيمة بالعربية *"}
+                <label className="block text-sm font-medium mb-2 text-right">
+                  {selectedType === "sadad_billers" ? "اسم المفوتر *" : selectedType === "sedana_items" ? "اسم الصنف *" : "القيمة بالعربية *"}
                 </label>
                 <Input
                   value={valueForm.nameAr}
                   onChange={(e) => setValueForm({ ...valueForm, nameAr: e.target.value })}
-                  className="h-9"
+                  className="h-10 sm:h-9 max-md:text-base text-right"
+                  dir="rtl"
                 />
               </div>
               {selectedType === "sadad_billers" && (
                 <div>
-                  <label className="block text-sm font-medium mb-2">رمز/رقم المفوتر *</label>
+                  <label className="block text-sm font-medium mb-2 text-right">رمز/رقم المفوتر *</label>
                   <Input
                     value={valueForm.name}
                     onChange={(e) => setValueForm({ ...valueForm, name: e.target.value })}
-                    className="h-9"
+                    className="h-10 sm:h-9 max-md:text-base text-right"
+                    dir="rtl"
                   />
                 </div>
               )}
+              {selectedType === "sedana_items" && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium mb-1 text-right">التصنيف *</label>
+                    <Select
+                      value={sedanaForm.category}
+                      onValueChange={(val) => setSedanaForm({ ...sedanaForm, category: val })}
+                    >
+                      <SelectTrigger className="h-10 sm:h-9 text-right text-xs" dir="rtl">
+                        <SelectValue placeholder="اختر التصنيف..." />
+                      </SelectTrigger>
+                      <SelectContent dir="rtl">
+                        {sedanaForm.category && !boqCategories.includes(sedanaForm.category) && (
+                          <SelectItem value={sedanaForm.category}>
+                            {sedanaForm.category}
+                          </SelectItem>
+                        )}
+                        {boqCategories.map((cat) => (
+                          <SelectItem key={cat} value={cat}>
+                            {cat}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-1 text-right">وحدة القياس *</label>
+                    <Input
+                      placeholder="مثال: قطعة، لتر، كرتون..."
+                      value={sedanaForm.unit}
+                      onChange={(e) => setSedanaForm({ ...sedanaForm, unit: e.target.value })}
+                      className="h-10 sm:h-9 text-right text-xs max-md:text-base"
+                      dir="rtl"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 text-right">
+                      حدود التوريد (الحد المسموح لكل فترة):
+                    </label>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">1. شهري:</span>
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            placeholder="0"
+                            value={sedanaForm.monthlyLimit}
+                            onChange={(e) => setSedanaForm({ ...sedanaForm, monthlyLimit: Number(e.target.value) })}
+                            className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                            dir="rtl"
+                          />
+                          <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">2. ربع سنوي:</span>
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            placeholder="0"
+                            value={sedanaForm.quarterlyLimit}
+                            onChange={(e) => setSedanaForm({ ...sedanaForm, quarterlyLimit: Number(e.target.value) })}
+                            className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                            dir="rtl"
+                          />
+                          <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">3. نصف سنوي:</span>
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            placeholder="0"
+                            value={sedanaForm.semiAnnualLimit}
+                            onChange={(e) => setSedanaForm({ ...sedanaForm, semiAnnualLimit: Number(e.target.value) })}
+                            className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                            dir="rtl"
+                          />
+                          <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="font-semibold text-slate-600 dark:text-slate-400 w-24 text-right">4. مرة واحدة:</span>
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            placeholder="0"
+                            value={sedanaForm.oneTimeLimit}
+                            onChange={(e) => setSedanaForm({ ...sedanaForm, oneTimeLimit: Number(e.target.value) })}
+                            className="h-9 sm:h-8 text-right font-mono text-xs max-md:text-base"
+                            dir="rtl"
+                          />
+                          <span className="text-[11px] text-muted-foreground">{sedanaForm.unit}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-            <DialogFooter className="flex flex-col sm:flex-row gap-2">
-              <Button variant="outline" onClick={() => setIsEditValueOpen(false)} className="w-full sm:w-auto h-9 text-sm">إلغاء</Button>
+            <DialogFooter className="flex flex-col sm:flex-row gap-2 justify-start sm:justify-start">
               <Button 
                 onClick={handleUpdateValue} 
                 disabled={updateCategoryMutation.isPending} 
-                className="w-full sm:w-auto h-9 text-sm"
+                className="w-full sm:w-auto h-10 sm:h-9 text-sm font-bold bg-primary text-primary-foreground"
               >
                 {updateCategoryMutation.isPending ? "جاري الحفظ..." : "حفظ"}
               </Button>
+              <Button variant="outline" onClick={() => setIsEditValueOpen(false)} className="w-full sm:w-auto h-10 sm:h-9 text-sm">إلغاء</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </>
+        )}
       </div>
     </DashboardLayout>
   );

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useLocation, useParams } from "wouter";
+import { useLocation, useParams, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,7 +27,8 @@ import {   ArrowRight,
   Camera,
   FileText,
   AlertCircle,
-  Star
+  Star,
+  MessageSquare
 } from "lucide-react";
 
 // حالات المسجد
@@ -43,7 +44,13 @@ export default function FieldInspectionForm() {
   const [, navigate] = useLocation();
   const params = useParams<{ requestId: string }>();
   const requestId = parseInt(params.requestId || "0");
+  const interventionType = new URLSearchParams(useSearch()).get("intervene");
+  const isIntervention = interventionType === "field_visit";
+  const scopedType = "field_visit" as const;
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { data: livePermissions, isLoading: permissionsLoading } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 }, { enabled: !!user, staleTime: 0, refetchOnWindowFocus: true },
+  );
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
@@ -90,7 +97,7 @@ export default function FieldInspectionForm() {
 
   // جلب بيانات الطلب
   const { data: requestData, isLoading: requestLoading } = trpc.requests.getById.useQuery(
-    { id: requestId },
+    { id: requestId, ...(isIntervention ? { reportType: scopedType, reportAccess: "intervene" as const } : {}) },
     { enabled: requestId > 0 }
   );
 
@@ -171,6 +178,44 @@ export default function FieldInspectionForm() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fieldVisitData, user]);
 
+  const [reportPrefilled, setReportPrefilled] = useState(false);
+
+  // ملء بيانات تقرير المعاينة السابقة (إن وجد) تلقائياً
+  useEffect(() => {
+    if (requestData?.fieldReports && requestData.fieldReports.length > 0 && !reportPrefilled) {
+      const report = requestData.fieldReports[0];
+      setFormData(prev => ({
+        ...prev,
+        mosqueCondition: report.mosqueCondition || prev.mosqueCondition || "",
+        conditionRating: report.conditionRating || prev.conditionRating || "",
+        menPrayerLength: report.menPrayerLength != null ? String(report.menPrayerLength) : prev.menPrayerLength,
+        menPrayerWidth: report.menPrayerWidth != null ? String(report.menPrayerWidth) : prev.menPrayerWidth,
+        menPrayerHeight: report.menPrayerHeight != null ? String(report.menPrayerHeight) : prev.menPrayerHeight,
+        womenPrayerLength: report.womenPrayerLength != null ? String(report.womenPrayerLength) : prev.womenPrayerLength,
+        womenPrayerWidth: report.womenPrayerWidth != null ? String(report.womenPrayerWidth) : prev.womenPrayerWidth,
+        womenPrayerHeight: report.womenPrayerHeight != null ? String(report.womenPrayerHeight) : prev.womenPrayerHeight,
+        requiredNeeds: report.requiredNeeds || report.findings || prev.requiredNeeds || "",
+        generalDescription: report.generalDescription || prev.generalDescription || "",
+        teamMember1: report.teamMember1 || prev.teamMember1 || "",
+        teamMember2: report.teamMember2 || prev.teamMember2 || "",
+        teamMember3: report.teamMember3 || prev.teamMember3 || "",
+        teamMember4: report.teamMember4 || prev.teamMember4 || "",
+        teamMember5: report.teamMember5 || prev.teamMember5 || "",
+      }));
+
+      if (report.womenPrayerExists != null) {
+        setWomenPrayerExists(Boolean(report.womenPrayerExists));
+      }
+      if (report.beneficiaryInfoAccuracyRating) {
+        setAccuracyRating(Number(report.beneficiaryInfoAccuracyRating));
+      }
+      if (report.beneficiaryInfoAccuracyNotes) {
+        setAccuracyNotes(report.beneficiaryInfoAccuracyNotes);
+      }
+      setReportPrefilled(true);
+    }
+  }, [requestData?.fieldReports, reportPrefilled]);
+
   // mutation لرفع المرفقات
   const uploadAttachments = trpc.storage.uploadMultipleAttachments.useMutation();
 
@@ -187,21 +232,21 @@ export default function FieldInspectionForm() {
 
   // التحقق من تسجيل الدخول والصلاحيات
   useEffect(() => {
-    if (!authLoading) {
+    if (!authLoading && !permissionsLoading) {
       if (!isAuthenticated) {
         toast.error("يجب تسجيل الدخول للوصول لهذه الصفحة");
         navigate("/login");
       } else {
-        const userPermissions = (user as any)?.permissions ?? [];
-        const hasIntervenePerm = userPermissions.includes("pending_reports.intervene");
+        const userPermissions = livePermissions ?? (user as any)?.permissions ?? [];
+        const hasIntervenePerm = userPermissions.includes("pending_reports.intervene_field_visit");
         const hasFieldTeamPerm = userPermissions.includes("requests.manage_as_field_team");
-        if (user?.role !== 'field_team' && !hasFieldTeamPerm && !['super_admin', 'system_admin'].includes(user?.role || "") && !hasIntervenePerm) {
+        if (isIntervention ? !hasIntervenePerm : (user?.role !== 'field_team' && !hasFieldTeamPerm && !['super_admin', 'system_admin'].includes(user?.role || "") && !hasIntervenePerm)) {
           toast.error("ليس لديك صلاحية لرفع تقرير الزيارة الميدانية");
           navigate(`/requests/${requestId}`);
         }
       }
     }
-  }, [authLoading, isAuthenticated, user, navigate, requestId]);
+  }, [authLoading, permissionsLoading, livePermissions, isIntervention, isAuthenticated, user, navigate, requestId]);
 
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -223,6 +268,7 @@ export default function FieldInspectionForm() {
     try {
       await createReport.mutateAsync({
         requestId,
+        intervention: isIntervention,
         visitDate: new Date().toISOString(),
         mosqueCondition: formData.mosqueCondition,
         conditionRating: formData.conditionRating as "excellent" | "good" | "fair" | "poor" | "critical",
@@ -296,10 +342,23 @@ export default function FieldInspectionForm() {
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white py-4 md:py-8" dir="rtl">
       <div className="container max-w-4xl mx-auto px-4 overflow-x-hidden">
+        {/* شريط الأدوات العلوي (زر الرجوع) */}
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 w-8 sm:h-9 sm:w-auto p-0 sm:px-3 text-muted-foreground hover:text-foreground"
+            onClick={() => navigate(`/requests/${requestId}`)}
+          >
+            <ArrowRight className="w-4 h-4 ml-2" />
+            <span className="hidden sm:inline">رجوع للطلب</span>
+          </Button>
+        </div>
+
         {/* العنوان */}
         <div className="text-center mb-6 md:mb-8">
-          <h1 className="text-xl md:text-3xl font-bold text-gray-900 mb-2">نموذج المعاينة الميدانية</h1>
-          <p className="text-sm md:text-base text-gray-600">توثيق حالة المسجد فنياً وتحديد الاحتياجات</p>
+          <h1 className="text-xl md:text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">نموذج المعاينة الميدانية</h1>
+          <p className="text-sm md:text-base text-gray-600 dark:text-gray-400">توثيق حالة المسجد فنياً وتحديد الاحتياجات</p>
         </div>
 
         {/* شريط التقدم */}
@@ -325,6 +384,32 @@ export default function FieldInspectionForm() {
 
         {currentStep === 1 && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            {/* ملاحظات وتوجيهات جدولة الزيارة الميدانية */}
+            {requestData.fieldVisitNotes && (
+              <Card className="mb-6 border border-primary/20 bg-gradient-to-br from-primary/10 via-primary/5 to-card shadow-xs overflow-hidden rounded-2xl">
+                <CardHeader className="p-4 md:p-6 pb-2">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-xl bg-primary/15 text-primary shrink-0 shadow-xs">
+                      <MessageSquare className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base md:text-lg font-bold text-foreground">
+                        ملاحظات وتوجيهات جدولة الزيارة الميدانية
+                      </CardTitle>
+                      <CardDescription className="text-xs md:text-sm text-muted-foreground mt-0.5">
+                        التعليمات والملاحظات المسجلة أثناء جدولة الزيارة لفريق المعاينة
+                      </CardDescription>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="p-4 md:p-6 pt-2">
+                  <div className="p-4 rounded-xl bg-card border border-border text-foreground text-sm md:text-base leading-relaxed whitespace-pre-wrap font-medium shadow-xs">
+                    {requestData.fieldVisitNotes}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             {/* البيانات الأساسية */}
             <Card className="mb-6 border-0 shadow-sm">
           <CardHeader className="p-4 md:p-6 pb-2">
@@ -636,9 +721,42 @@ export default function FieldInspectionForm() {
             />
             {attachments.length > 0 && (
               <p className="text-xs md:text-sm text-primary font-bold mt-3 bg-primary/5 px-3 py-1.5 rounded-lg inline-block">
-                تم إرفاق {attachments.length} صورة توثيقية
+                تم إرفاق {attachments.length} صورة توثيقية جديدة
               </p>
             )}
+
+            {(() => {
+              const existingPhotos = (requestData?.attachments || []).filter(
+                (att: any) => att.category === "site_photo" || (att.fileType && att.fileType.startsWith("image/"))
+              );
+              if (existingPhotos.length === 0) return null;
+              return (
+                <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2 flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5 text-primary" />
+                    <span>الصور التوثيقية المرفوعة مسبقاً ({existingPhotos.length} صورة):</span>
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {existingPhotos.map((photo: any, index: number) => (
+                      <div key={photo.id || index} className="relative group rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 aspect-video flex items-center justify-center">
+                        {photo.fileUrl ? (
+                          <img
+                            src={photo.fileUrl}
+                            alt={photo.fileName || `صورة ${index + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="text-center p-2">
+                            <Camera className="w-5 h-5 text-slate-400 mx-auto mb-1" />
+                            <span className="text-[10px] text-slate-500 truncate block max-w-[100px]">{photo.fileName || `صورة ${index + 1}`}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
           </div>

@@ -6,12 +6,18 @@ import { getDb } from "../db";
 import { finalReports, mosqueRequests, projects, mosques, users, contractsEnhanced, contractPayments, payments } from "../../drizzle/schema";
 import { calculateUserPermissions } from "../permissions";
 
+function canReadFinalReports(permissions: string[]) {
+  return ["pending_reports.view_final_report", "requests.view_details", "requests.upload_final_report", "projects.view", "projects.view_details"]
+    .some(permission => permissions.includes(permission));
+}
+
 export const finalReportsRouter = router({
   // إنشاء تقرير ختامي جديد
   create: protectedProcedure
     .input(
       z.object({
         requestId: z.number(),
+        intervention: z.boolean().optional(),
         projectId: z.number().optional(),
         summary: z.string().min(1, "الملخص مطلوب"),
         achievements: z.string().optional(),
@@ -38,8 +44,8 @@ export const finalReportsRouter = router({
       const allowedRoles = ["super_admin", "system_admin", "projects_office", "project_manager"];
       const userPerms = await calculateUserPermissions(ctx.user.id);
       const hasUploadFinalReportPerm = userPerms.includes("requests.upload_final_report");
-      const hasIntervenePerm = userPerms.includes("pending_reports.intervene");
-      if (!allowedRoles.includes(ctx.user.role) && !hasUploadFinalReportPerm && !hasIntervenePerm) {
+      const hasIntervenePerm = userPerms.includes("pending_reports.intervene_final_report");
+      if (input.intervention ? !hasIntervenePerm : (!allowedRoles.includes(ctx.user.role) && !hasUploadFinalReportPerm && !hasIntervenePerm)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لرفع التقرير الختامي" });
       }
 
@@ -109,30 +115,55 @@ export const finalReportsRouter = router({
 
         const totalPaymentsSum = unifiedPayments.reduce((sum, p) => sum + parseFloat(p.amount || "0"), 0);
         const totalContractsSum = projectContracts.reduce((sum, c) => sum + parseFloat(c.amount || "0"), 0);
+        const totalPaidSum = unifiedPayments.filter(p => p.status === "paid").reduce((sum, p) => sum + parseFloat(p.amount || "0"), 0);
 
-        // التحقق من وجود دفعات أولاً
-        if (unifiedPayments.length === 0) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "لا يمكن الانتقال لمرحلة الاستلام: لا توجد دفعات مسجلة للمشروع.",
-          });
-        }
+        const hasClosingPayment = projectContracts.some((c: any) => {
+          let sched: any = null;
+          try {
+            sched = typeof c.paymentScheduleJson === "string" ? JSON.parse(c.paymentScheduleJson) : c.paymentScheduleJson;
+          } catch (e) {}
+          return sched?.hasFinalPayment === true;
+        }) || allContractPayments.some(cp => cp.phaseName?.includes("الختامية") || cp.phaseName?.includes("ختامية"));
 
-        // التحقق من أن جميع الدفعات مسددة
-        const allPaid = unifiedPayments.every(p => p.status === "paid");
-        if (!allPaid) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "لا يمكن الانتقال لمرحلة الاستلام: يجب أن تكون جميع الدفعات حالتها 'مسدد'.",
-          });
-        }
+        if (hasClosingPayment) {
+          // في حال وجود دفعة ختامية: التحقق فقط من سداد كامل مبالغ أعمال العقد للانتقال لمرحلة الاستلام
+          if (unifiedPayments.length === 0) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "لا يمكن الانتقال لمرحلة الاستلام: لا توجد دفعات مسجلة للمشروع.",
+            });
+          }
+          if (totalPaidSum < (totalContractsSum - 0.05)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `لا يمكن الانتقال لمرحلة الاستلام: يجب سداد كامل مبلغ أعمال العقد أولاً للانتقال للاستلام. إجمالي المسدد (${totalPaidSum.toLocaleString()} ر.س) من إجمالي العقد (${totalContractsSum.toLocaleString()} ر.س).`,
+            });
+          }
+        } else {
+          // التحقق من وجود دفعات أولاً
+          if (unifiedPayments.length === 0) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "لا يمكن الانتقال لمرحلة الاستلام: لا توجد دفعات مسجلة للمشروع.",
+            });
+          }
 
-        // التحقق من تساوي إجمالي قيم المدفوعات مع إجمالي قيمة العقد
-        if (Math.abs(totalPaymentsSum - totalContractsSum) >= 0.01) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `لا يمكن الانتقال لمرحلة الاستلام: إجمالي قيم المدفوعات (${totalPaymentsSum}) لا يساوي إجمالي قيمة العقد (${totalContractsSum}).`,
-          });
+          // التحقق من أن جميع الدفعات مسددة
+          const allPaid = unifiedPayments.every(p => p.status === "paid");
+          if (!allPaid) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "لا يمكن الانتقال لمرحلة الاستلام: يجب أن تكون جميع الدفعات حالتها 'مسدد'.",
+            });
+          }
+
+          // التحقق من تساوي إجمالي قيم المدفوعات مع إجمالي قيمة العقد
+          if (Math.abs(totalPaymentsSum - totalContractsSum) >= 0.01) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `لا يمكن الانتقال لمرحلة الاستلام: إجمالي قيم المدفوعات (${totalPaymentsSum}) لا يساوي إجمالي قيمة العقد (${totalContractsSum}).`,
+            });
+          }
         }
       }
 
@@ -189,9 +220,16 @@ export const finalReportsRouter = router({
   // جلب التقارير الختامية لطلب معين
   getByRequestId: protectedProcedure
     .input(z.object({ requestId: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) return [];
+      const userPermissions = await calculateUserPermissions(ctx.user.id);
+      if (!canReadFinalReports(userPermissions) && !userPermissions.includes("pending_reports.intervene_final_report")) {
+        const [request] = await db.select().from(mosqueRequests).where(eq(mosqueRequests.id, input.requestId)).limit(1);
+        if (!request || (request.userId !== ctx.user.id && request.finalReportAssignedTo !== ctx.user.id)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض التقارير الختامية" });
+        }
+      }
       return await db.select().from(finalReports)
         .where(eq(finalReports.requestId, input.requestId))
         .orderBy(desc(finalReports.createdAt));
@@ -199,8 +237,12 @@ export const finalReportsRouter = router({
 
   // جلب تقرير ختامي بالمعرف مع تفاصيل كاملة
   getWithDetails: protectedProcedure
-    .input(z.object({ reportId: z.number() }))
-    .query(async ({ input }) => {
+    .input(z.object({ reportId: z.number(), reportSource: z.literal("pending_reports").optional() }))
+    .query(async ({ input, ctx }) => {
+      const viewerPermissions = await calculateUserPermissions(ctx.user.id);
+      if (input.reportSource && !viewerPermissions.includes("pending_reports.view_final_report")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض التقارير الختامية" });
+      }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
@@ -215,6 +257,10 @@ export const finalReportsRouter = router({
       const requestResult = await db.select().from(mosqueRequests)
         .where(eq(mosqueRequests.id, report.requestId)).limit(1);
       const request = requestResult[0] || null;
+      if (!canReadFinalReports(viewerPermissions) && request?.userId !== ctx.user.id &&
+          request?.finalReportAssignedTo !== ctx.user.id && report.preparedBy !== ctx.user.id) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض التقارير الختامية" });
+      }
 
       // جلب بيانات المسجد
       let mosque = null;
@@ -258,7 +304,10 @@ export const finalReportsRouter = router({
 
   // جلب جميع التقارير الختامية
   list: protectedProcedure
-    .query(async () => {
+    .query(async ({ ctx }) => {
+      if (!canReadFinalReports(await calculateUserPermissions(ctx.user.id))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض التقارير الختامية" });
+      }
       const db = await getDb();
       if (!db) return [];
       return await db.select().from(finalReports)

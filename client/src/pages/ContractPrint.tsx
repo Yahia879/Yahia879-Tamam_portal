@@ -4,9 +4,10 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ArrowRight, Printer, Loader2, FileText, PenTool } from "lucide-react";
-import { usePermission } from "@/hooks/usePermission";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText } from "@shared/tafqeet";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 
 
 const DURATION_UNITS: Record<string, string> = {
@@ -43,6 +44,40 @@ function toHijriDate(date: Date): string {
   // Remove any trailing direction marks or spaces
   formatted = formatted.replace(/[\s\u200e\u200f]+$/, "");
   return `${formatted} هـ`;
+}
+
+// تنسيق التاريخ الهجري للعقد مع استخدام التاريخ المخزن إن وُجد أو حسابه كاحتياطي
+function formatContractHijriDate(hijriStr?: string | null, fallbackDate?: Date): string {
+  if (!hijriStr || !hijriStr.trim()) {
+    return fallbackDate ? toHijriDate(fallbackDate) : "";
+  }
+  // Normalize Arabic-Indic digits to Western digits first for parsing
+  const normalized = hijriStr.replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  const clean = normalized.replace(/[^0-9/]/g, "").trim();
+  const parts = clean.split("/").filter(Boolean);
+  if (parts.length === 3) {
+    let year = parts[0];
+    let month = parts[1];
+    let day = parts[2];
+    if (year.length === 4) {
+      // YYYY/MM/DD
+    } else if (day.length === 4) {
+      // DD/MM/YYYY
+      const temp = year;
+      year = day;
+      day = temp;
+    }
+    const dayNum = parseInt(day, 10);
+    const monthNum = parseInt(month, 10);
+    const yearNum = parseInt(year, 10);
+    if (!isNaN(dayNum) && !isNaN(monthNum) && !isNaN(yearNum)) {
+      const toArabicDigits = (num: number | string) =>
+        String(num).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[parseInt(d, 10)]);
+      return `${toArabicDigits(dayNum)}/${toArabicDigits(monthNum)}/${toArabicDigits(yearNum)} هـ`;
+    }
+  }
+  const trimmed = hijriStr.trim();
+  return trimmed.includes("هـ") ? trimmed : `${trimmed} هـ`;
 }
 
 function getArabicDayName(date: Date): string {
@@ -127,14 +162,15 @@ export default function ContractPrint() {
   const params = useParams<{ id: string }>();
   const [, navigate] = useLocation();
   const hasViewPermission = usePermission("contracts.view");
+  const canExportContract = usePermission("contracts.export");
   const hasContractSignPermission = usePermission("contracts.sign");
   const { user: currentUser } = useAuth();
+  const hasUserSignPerm = hasContractSignPermission;
+
   
   const [showFirstPartySignature, setShowFirstPartySignature] = useState(true);
 
   // التحقق من أن المستخدم الحالي هو المدير التنفيذي ولديه صلاحية توقيع العقود وتوقيع رقمي
-  const userPermissionsList = (currentUser as any)?.permissions || [];
-  const hasUserSignPerm = hasContractSignPermission || userPermissionsList.includes("contracts.sign");
   const isExecutiveDirectorRole = 
     (currentUser as any)?.customRole?.nameAr === "المدير التنفيذي" ||
     currentUser?.name === "المدير التنفيذي" ||
@@ -148,11 +184,11 @@ export default function ContractPrint() {
 
   const { data, isLoading, error } = trpc.contracts.getById.useQuery(
     { id: parseInt(params.id || "0") },
-    { enabled: !!params.id }
+    { enabled: !!params.id, refetchOnMount: "always", staleTime: 0 }
   );
 
   const handlePrint = () => {
-    window.print();
+    if (canExportContract) window.print();
   };
 
   if (isLoading) {
@@ -163,7 +199,7 @@ export default function ContractPrint() {
     );
   }
 
-  if (!hasViewPermission) {
+  if (!hasViewPermission || !canExportContract) {
     return (
       <div className="flex items-center justify-center min-h-screen text-red-500 font-bold" dir="rtl">
         عذراً، لا تملك صلاحية عرض تقرير طباعة العقد.
@@ -195,7 +231,9 @@ export default function ContractPrint() {
     (contract as any)?.signatory?.signatureUrl ||
     null;
 
-  const contractDate = contract.contractDate ? new Date(contract.contractDate) : new Date();
+  const contractDate = contract.contractDate 
+    ? new Date(contract.contractDate) 
+    : (contract.startDate ? new Date(contract.startDate) : new Date());
 
   let parsedCustomClauses: { title: string, description: string }[] = [];
   if (contract.customClausesJson) {
@@ -223,6 +261,39 @@ export default function ContractPrint() {
     ? clauseValues
     : parsedClauseValues;
 
+  let parsedPaymentSchedule: any = null;
+  if (contract.paymentScheduleJson) {
+    try {
+      parsedPaymentSchedule = typeof contract.paymentScheduleJson === 'string'
+        ? JSON.parse(contract.paymentScheduleJson)
+        : contract.paymentScheduleJson;
+      if (typeof parsedPaymentSchedule === 'string') {
+        parsedPaymentSchedule = JSON.parse(parsedPaymentSchedule);
+      }
+    } catch (e) {
+      console.error("Error parsing paymentScheduleJson:", e);
+    }
+  }
+
+  const isMilestonesContract = Boolean(
+    (contract as any)?.paymentSystem === "milestones" ||
+    parsedPaymentSchedule?.paymentSystem === "milestones"
+  );
+
+  const effectiveMilestones: any[] = (() => {
+    if (!isMilestonesContract) return [];
+    if (parsedPaymentSchedule && Array.isArray(parsedPaymentSchedule.schedule) && parsedPaymentSchedule.schedule.length > 0) {
+      return parsedPaymentSchedule.schedule;
+    }
+    if (Array.isArray(parsedPaymentSchedule) && parsedPaymentSchedule.length > 0) {
+      return parsedPaymentSchedule;
+    }
+    if (payments && payments.length > 0) {
+      return payments;
+    }
+    return [];
+  })();
+
   // دالة لاستبدال المتغيرات في نصوص البنود
   const replaceVariables = (content: string) => {
     if (!content) return "";
@@ -240,6 +311,8 @@ export default function ContractPrint() {
       "{{secondPartyName}}": contract.secondPartyName || "",
       "{{contractNumber}}": contract.contractNumber || "",
       "{{contractDate}}": contractDate.toLocaleDateString('ar-SA'),
+      "{{contractDateHijri}}": formatContractHijriDate(contract.contractDateHijri, contractDate),
+      "{{contract_date_hijri}}": formatContractHijriDate(contract.contractDateHijri, contractDate),
       "{{contractAmount}}": parseFloat(contract.contractAmount).toLocaleString('ar-SA'),
       "{{contractAmountText}}": contract.contractAmountText || "",
       "{{duration}}": contract.duration?.toString() || "",
@@ -320,7 +393,7 @@ export default function ContractPrint() {
 
             {/* مقدمة العقد */}
             <p className="text-center mb-6 text-gray-700 text-sm sm:text-base leading-relaxed">
-              إنه في يوم {getArabicDayName(contractDate)} بتاريخ {toHijriDate(contractDate)} الموافق {contractDate.toLocaleDateString('ar-SA')} فقد تم الاتفاق بين كل من:
+              إنه في يوم {getArabicDayName(contractDate)} بتاريخ {formatContractHijriDate(contract.contractDateHijri, contractDate)} الموافق {contractDate.toLocaleDateString('ar-SA')} فقد تم الاتفاق بين كل من:
             </p>
 
             {/* الطرف الأول */}
@@ -398,7 +471,7 @@ export default function ContractPrint() {
 
 
             {/* التمهيد */}
-            {contract.introTemplate && (
+            {(contract.customIntro || contract.introTemplate) && (
               <div className="mb-6 break-inside-avoid">
                 <h3 
                   className="font-bold py-2 px-4 rounded mb-3 flex items-center leading-none text-sm sm:text-base text-right"
@@ -407,7 +480,7 @@ export default function ContractPrint() {
                   تمهيد:
                 </h3>
                 <div className="text-xs sm:text-sm text-gray-700 leading-relaxed whitespace-pre-wrap pr-2 sm:pr-4 text-right break-words">
-                  {replaceVariables(contract.introTemplate)}
+                  {replaceVariables(contract.customIntro || contract.introTemplate || "")}
                 </div>
               </div>
             )}
@@ -456,13 +529,15 @@ export default function ContractPrint() {
               </div>
             )}
 
-            {/* المدة وجدول الدفعات */}
+            {/* المدة وجدول الدفعات أو المستخلصات */}
             <div className="mb-6 break-inside-avoid">
               <h3 
                 className="font-bold py-2 px-4 rounded mb-3 flex items-center leading-none text-sm sm:text-base"
                 style={{ backgroundColor: '#1a5f4a', color: 'white', minHeight: '40px' }}
               >
-                المدة وجدول الدفعات:
+                {isMilestonesContract 
+                  ? (effectiveMilestones && effectiveMilestones.length > 0 ? "المدة وجدول المستخلصات والمراحل:" : "مدة العقد:") 
+                  : "المدة وجدول الدفعات:"}
               </h3>
               <div className="pr-2 sm:pr-4">
                 {/* مدة العقد وتواريخه */}
@@ -470,7 +545,7 @@ export default function ContractPrint() {
                   <div>
                     <span className="text-gray-600 font-medium">تاريخ بداية العقد:</span>{" "}
                     <span className="font-semibold text-gray-900">
-                      {contract.startDate ? `${new Date(contract.startDate).toLocaleDateString('ar-SA')} م (${toHijriDate(new Date(contract.startDate))})` : "----"}
+                      {contract.startDate ? `${new Date(contract.startDate).toLocaleDateString('ar-SA')} م (${formatContractHijriDate(contract.contractDateHijri, new Date(contract.startDate))})` : "----"}
                     </span>
                   </div>
                   <div>
@@ -484,45 +559,102 @@ export default function ContractPrint() {
                   </div>
                 </div>
 
-                {/* جدول الدفعات */}
-                <div className="text-xs sm:text-sm mb-6">
-                  <p className="mb-2 font-medium text-gray-800">جدول استحقاق الدفعات المالية المعتمدة:</p>
-                  {payments && payments.length > 0 ? (
-                    <div className="overflow-x-auto border border-gray-200 rounded-lg">
-                      <table className="w-full border-collapse text-right text-xs sm:text-sm">
-                        <thead>
-                          <tr className="bg-gray-100/80 border-b border-gray-200">
-                            <th className="py-2.5 px-3 font-bold text-gray-700 w-12 border-l border-gray-200">م</th>
-                            <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">اسم الدفعة / المرحلة</th>
-                            <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">قيمة الدفعة</th>
-                            <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">النسبة</th>
-                            <th className="py-2.5 px-3 font-bold text-gray-700">تاريخ الاستحقاق المتوقع</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {payments.map((p: any, idx: number) => {
-                            const pAmount = parseFloat(p.amount);
-                            const totalContractAmount = parseFloat(contract.contractAmount) || 1;
-                            const percentage = Math.round((pAmount / totalContractAmount) * 100);
-                            return (
-                              <tr key={p.id} className="border-b border-gray-200 last:border-b-0">
-                                <td className="py-2.5 px-3 border-l border-gray-200 font-mono text-gray-600">{idx + 1}</td>
-                                <td className="py-2.5 px-3 border-l border-gray-200 font-semibold text-gray-900">{p.phaseName || p.description || `الدفعة ${idx + 1}`}</td>
-                                <td className="py-2.5 px-3 border-l border-gray-200 font-bold text-[#1a5f4a]">{pAmount.toLocaleString('ar-SA')} ريال</td>
-                                <td className="py-2.5 px-3 border-l border-gray-200 font-mono text-gray-600">{p.completionPercentage || percentage}%</td>
-                                <td className="py-2.5 px-3 text-gray-600">
-                                  {p.dueDate ? new Date(p.dueDate).toLocaleDateString('ar-SA') : "عند الانتهاء من المرحلة"}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                {/* جدول الدفعات أو المستخلصات */}
+                {isMilestonesContract ? (
+                  effectiveMilestones && effectiveMilestones.length > 0 ? (
+                    <div className="text-xs sm:text-sm mb-6">
+                      <div className="mb-2">
+                        <p className="font-medium text-gray-800">جدول استحقاق ومراحل المستخلصات بحسب نسبة الإنجاز:</p>
+                      </div>
+                      <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                        <table className="w-full border-collapse text-right text-xs sm:text-sm">
+                          <thead>
+                            <tr className="bg-gray-100/80 border-b border-gray-200">
+                              <th className="py-2.5 px-3 font-bold text-gray-700 w-12 border-l border-gray-200">م</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">اسم المستخلص / المرحلة</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">نسبة الإنجاز المستهدفة</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">التاريخ المتوقع</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700">وصف أعمال ومراحل المستخلص</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {effectiveMilestones.map((m: any, idx: number) => {
+                              const comp = m.completionPercentage !== undefined && m.completionPercentage !== null && m.completionPercentage !== ""
+                                ? m.completionPercentage
+                                : "--";
+                              return (
+                                <tr key={m.id || idx} className="border-b border-gray-200 last:border-b-0">
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-mono text-gray-600">{idx + 1}</td>
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-semibold text-gray-900">
+                                    <div>{m.name || m.phaseName || `مستخلص ${idx + 1}`}</div>
+                                  </td>
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-bold text-[#1a5f4a]">
+                                    <span className="font-mono">
+                                      {comp}%
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 border-l border-gray-200 text-gray-600 font-mono">
+                                    {m.dueDate ? (String(m.dueDate).includes('T') ? String(m.dueDate).split('T')[0] : String(m.dueDate).split(' ')[0]) : "عند الإنجاز"}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-gray-700 leading-relaxed">
+                                    {m.description || m.notes || "----"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  ) : (
-                    <p className="text-xs sm:text-sm text-gray-500 italic pr-2">لا يوجد جدول دفعات محدد لهذا العقد.</p>
-                  )}
-                </div>
+                  ) : null
+                ) : (
+                  <div className="text-xs sm:text-sm mb-6">
+                    <p className="mb-2 font-medium text-gray-800">جدول استحقاق الدفعات المالية المعتمدة:</p>
+                    {payments && payments.length > 0 ? (
+                      <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                        <table className="w-full border-collapse text-right text-xs sm:text-sm">
+                          <thead>
+                            <tr className="bg-gray-100/80 border-b border-gray-200">
+                              <th className="py-2.5 px-3 font-bold text-gray-700 w-12 border-l border-gray-200">م</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">اسم الدفعة / المرحلة</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">قيمة الدفعة</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700 border-l border-gray-200">نسبة الإنجاز المتحققة</th>
+                              <th className="py-2.5 px-3 font-bold text-gray-700">تاريخ الاستحقاق المتوقع</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {payments.map((p: any, idx: number) => {
+                              const pAmount = parseFloat(p.amount);
+                              const totalContractAmount = parseFloat(contract.contractAmount) || 1;
+                              const percentage = Math.round((pAmount / totalContractAmount) * 100);
+                              return (
+                                <tr key={p.id} className="border-b border-gray-200 last:border-b-0">
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-mono text-gray-600">{idx + 1}</td>
+                                      <td className="py-2.5 px-3 border-l border-gray-200 text-gray-900">
+                                        <div className="font-semibold">{p.phaseName || p.name || p.description || `الدفعة ${idx + 1}`}</div>
+                                      </td>
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-bold text-[#1a5f4a]">
+                                    <span className="inline-flex items-center gap-1">
+                                      {pAmount.toLocaleString('ar-SA')} <SaudiRiyal className="w-3.5 h-3.5 inline align-middle mx-0.5" />
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 border-l border-gray-200 font-mono text-gray-600">
+                                    {(p.completionPercentage !== undefined && p.completionPercentage !== null && p.completionPercentage !== "") ? p.completionPercentage : percentage}%
+                                  </td>
+                                  <td className="py-2.5 px-3 text-gray-600">
+                                    {p.dueDate ? new Date(p.dueDate).toLocaleDateString('ar-SA') : "عند الانتهاء من المرحلة"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-xs sm:text-sm text-gray-500 italic pr-2">لا يوجد جدول دفعات محدد لهذا العقد.</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -535,8 +667,8 @@ export default function ContractPrint() {
                 القيمة المالية وتفاصيل الحساب:
               </h3>
               <div className="pr-2 sm:pr-4">
-                <p className="text-xs sm:text-sm text-gray-700 mb-4">
-                  قيمة العقد: ({parseFloat(contract.contractAmount).toLocaleString('ar-SA')} ريال – {contract.contractAmountText || numberToArabicText(parseFloat(contract.contractAmount))})
+                <p className="text-xs sm:text-sm text-gray-700 mb-4 inline-flex items-center gap-1">
+                  قيمة العقد: ({parseFloat(contract.contractAmount).toLocaleString('ar-SA')} <SaudiRiyal className="w-3.5 h-3.5 inline align-middle mx-0.5" /> – {contract.contractAmountText || numberToArabicText(parseFloat(contract.contractAmount))})
                 </p>
                 <div className="text-xs sm:text-sm">
                   <p className="mb-2 font-medium">يتم تحويل الدفعات على حساب الطرف الثاني وفقاً للتفاصيل التالية:</p>

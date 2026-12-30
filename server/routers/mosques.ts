@@ -1,11 +1,21 @@
 import { z } from "zod";
 import { router, publicProcedure, protectedProcedure } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
+import { searchMosqueLocations } from "../_core/mosqueLocationSearch";
 import { getDb } from "../db";
-import { mosques, mosqueImages, auditLogs, mosqueRequests, InsertMosque, users } from "../../drizzle/schema";
-import { eq, and, like, desc, sql } from "drizzle-orm";
-import { notifyNewMosque, notifyMosqueApproval } from "./notifications";
-import { checkPermission } from "../permissions";
+import { mosques, mosqueImages, auditLogs, mosqueRequests, mawasimRequests, InsertMosque, users } from "../../drizzle/schema";
+import { eq, and, like, desc, sql, or, ne } from "drizzle-orm";
+import { notifyNewMosque, notifyMosqueApproval, createNotification } from "./notifications";
+import { checkPermission, calculateUserPermissions } from "../permissions";
+import { normalizeMosqueApprovalStatus } from "../../shared/mosqueMapStatus";
+import { mosqueHasImam } from "../../shared/mosquePermissions";
+
+async function hasRecordedImam(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, mosque: Pick<typeof mosques.$inferSelect, "imamName" | "registeredBy">) {
+  if (mosqueHasImam(mosque)) return true;
+  if (mosque.registeredBy === null) return false;
+  const [registrant] = await db.select({ requesterType: users.requesterType }).from(users).where(eq(users.id, mosque.registeredBy)).limit(1);
+  return mosqueHasImam({ registeredByUser: registrant });
+}
 
 // مخطط إنشاء مسجد جديد
 const createMosqueSchema = z.object({
@@ -19,8 +29,12 @@ const createMosqueSchema = z.object({
   governorate: z.string().optional(), // المحافظة
   center: z.string().optional(), // المركز
   area: z.number().optional(), // مساحة المسجد
+  menLengthCm: z.number().int().min(1).max(100_000).optional(), // طول المسجد / مصلى الرجال (سم)
+  menWidthCm: z.number().int().min(1).max(100_000).optional(), // عرض المسجد / مصلى الرجال (سم)
   capacity: z.number().optional(), // عدد المصلين
   hasPrayerHall: z.boolean().optional(), // هل يوجد مصلى
+  womenLengthCm: z.number().int().min(1).max(100_000).optional(), // طول مصلى النساء (سم)
+  womenWidthCm: z.number().int().min(1).max(100_000).optional(), // عرض مصلى النساء (سم)
   mosqueAge: z.number().optional(), // عمر المسجد بالسنوات
   imamName: z.string().optional(),
   imamPhone: z.string().optional(),
@@ -44,12 +58,16 @@ const searchMosquesSchema = z.object({
 });
 
 export const mosquesRouter = router({
+  searchLocations: protectedProcedure
+    .input(z.object({ query: z.string().trim().min(2).max(120) }))
+    .mutation(({ input }) => searchMosqueLocations(input.query)),
+
   // إنشاء مسجد جديد
   create: protectedProcedure
     .input(createMosqueSchema)
     .mutation(async ({ input, ctx }) => {
       const hasCreatePerm = await checkPermission(ctx.user.id, "mosques.create");
-      if (!["super_admin", "system_admin", "projects_office", "service_requester"].includes(ctx.user.role) && !hasCreatePerm) {
+      if (ctx.user.role !== "service_requester" && !hasCreatePerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لإضافة المساجد" });
       }
 
@@ -67,8 +85,12 @@ export const mosquesRouter = router({
         governorate: input.governorate || null,
         center: input.center || null,
         area: input.area ? input.area.toString() : null,
+        menLengthCm: input.menLengthCm ?? null,
+        menWidthCm: input.menWidthCm ?? null,
         capacity: input.capacity || null,
         hasPrayerHall: input.hasPrayerHall ?? false,
+        womenLengthCm: input.womenLengthCm ?? null,
+        womenWidthCm: input.womenWidthCm ?? null,
         mosqueAge: input.mosqueAge || null,
         imamName: input.imamName || null,
         imamPhone: input.imamPhone || null,
@@ -102,6 +124,10 @@ export const mosquesRouter = router({
   update: protectedProcedure
     .input(updateMosqueSchema)
     .mutation(async ({ input, ctx }) => {
+      const hasEditPerm = await checkPermission(ctx.user.id, "mosques.edit");
+      if (ctx.user.role !== "service_requester" && !hasEditPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لتعديل هذا المسجد" });
+      }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
@@ -113,11 +139,12 @@ export const mosquesRouter = router({
 
       // التحقق من الصلاحية
       const isOwner = existingMosque[0].registeredBy === ctx.user.id;
-      const hasEditPerm = await checkPermission(ctx.user.id, "mosques.edit");
-      const isAdmin = ["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) || hasEditPerm;
-      
-      if (!isOwner && !isAdmin) {
+      if (ctx.user.role === "service_requester" && !isOwner) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لتعديل هذا المسجد" });
+      }
+      if ([input.imamName, input.imamPhone, input.imamEmail].some(value => value?.trim()) &&
+          !(await hasRecordedImam(db, existingMosque[0])) && !(await checkPermission(ctx.user.id, "mosques.add_imam"))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لإضافة إمام للمسجد" });
       }
 
       const { id, ...updateData } = input;
@@ -133,8 +160,12 @@ export const mosquesRouter = router({
       if (updateData.governorate !== undefined) updateValues.governorate = updateData.governorate;
       if (updateData.center !== undefined) updateValues.center = updateData.center;
       if (updateData.area !== undefined) updateValues.area = updateData.area?.toString();
+      if (updateData.menLengthCm !== undefined) updateValues.menLengthCm = updateData.menLengthCm;
+      if (updateData.menWidthCm !== undefined) updateValues.menWidthCm = updateData.menWidthCm;
       if (updateData.capacity !== undefined) updateValues.capacity = updateData.capacity;
       if (updateData.hasPrayerHall !== undefined) updateValues.hasPrayerHall = updateData.hasPrayerHall;
+      if (updateData.womenLengthCm !== undefined) updateValues.womenLengthCm = updateData.womenLengthCm;
+      if (updateData.womenWidthCm !== undefined) updateValues.womenWidthCm = updateData.womenWidthCm;
       if (updateData.mosqueAge !== undefined) updateValues.mosqueAge = updateData.mosqueAge;
       if (updateData.imamName !== undefined) updateValues.imamName = updateData.imamName;
       if (updateData.imamPhone !== undefined) updateValues.imamPhone = updateData.imamPhone;
@@ -160,6 +191,13 @@ export const mosquesRouter = router({
   getById: protectedProcedure
     .input(z.object({ id: z.number() }))
     .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "service_requester" &&
+          !(await checkPermission(ctx.user.id, "mosques.view_details")) &&
+          !(await checkPermission(ctx.user.id, "mosques.edit")) &&
+          !(await checkPermission(ctx.user.id, "mosques.add_imam")) &&
+          !(await checkPermission(ctx.user.id, "mosque_map.view_details"))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض تفاصيل المسجد" });
+      }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
@@ -184,6 +222,7 @@ export const mosquesRouter = router({
       const row = result[0];
       const mosque = {
         ...row.mosque,
+        approvalStatus: normalizeMosqueApprovalStatus(row.mosque.approvalStatus),
         registeredByUser: row.registeredByUserName ? {
           name: row.registeredByUserName,
           phone: row.registeredByUserPhone,
@@ -204,7 +243,27 @@ export const mosquesRouter = router({
       // الحصول على صور المسجد
       const images = await db.select().from(mosqueImages).where(eq(mosqueImages.mosqueId, input.id));
 
-      return { ...mosque, images };
+      // قياسات مصليات المسجد (من جدول المساجد أولاً، ثم آخر طلب مواسم غير مرفوض كمرجع إضافي)
+      const mosqueMen = row.mosque.menLengthCm && row.mosque.menWidthCm
+        ? { lengthCm: row.mosque.menLengthCm, widthCm: row.mosque.menWidthCm }
+        : null;
+      const mosqueWomen = row.mosque.womenLengthCm && row.mosque.womenWidthCm
+        ? { lengthCm: row.mosque.womenLengthCm, widthCm: row.mosque.womenWidthCm }
+        : null;
+      let prayerHallDimensions = mosqueMen || mosqueWomen ? { men: mosqueMen, women: mosqueWomen } : null;
+      if (!prayerHallDimensions || !prayerHallDimensions.men || (row.mosque.hasPrayerHall && !prayerHallDimensions.women)) {
+        const seasonalRows = await db
+          .select({ snapshot: mawasimRequests.snapshot })
+          .from(mawasimRequests)
+          .where(and(eq(mawasimRequests.mosqueId, input.id), ne(mawasimRequests.status, "rejected")))
+          .orderBy(desc(mawasimRequests.createdAt), desc(mawasimRequests.id));
+        const latestWithMen = seasonalRows.find(item => Boolean(item.snapshot?.men))?.snapshot;
+        const men = mosqueMen ?? latestWithMen?.men ?? null;
+        const women = mosqueWomen ?? latestWithMen?.women ?? null;
+        prayerHallDimensions = men || women ? { men, women } : null;
+      }
+
+      return { ...mosque, images, prayerHallDimensions };
     }),
 
   // البحث والفلترة في المساجد
@@ -253,23 +312,118 @@ export const mosquesRouter = router({
       const countResult = await countQuery;
       const total = countResult[0]?.count || 0;
 
-      return { mosques: results, total };
+      return { mosques: results.map(mosque => ({ ...mosque, approvalStatus: normalizeMosqueApprovalStatus(mosque.approvalStatus) })), total };
     }),
 
-  // الحصول على المساجد المسجلة بواسطة المستخدم الحالي
-  getMyMosques: protectedProcedure.query(async ({ ctx }) => {
-    const db = await getDb();
-    if (!db) return [];
+  // الحصول على المساجد المسجلة بواسطة المستخدم الحالي (مع الفلترة والبحث والصفحات)
+  getMyMosques: protectedProcedure
+    .input(z.object({
+      search: z.string().optional(),
+      status: z.string().optional(),
+      city: z.string().optional(),
+      page: z.number().default(1),
+      limit: z.number().default(9),
+    }).optional())
+    .query(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) {
+        return {
+          mosques: [],
+          total: 0,
+          page: 1,
+          limit: 9,
+          totalPages: 0,
+          stats: { total: 0, approved: 0, pending: 0, rejected: 0 }
+        };
+      }
 
-    return await db.select().from(mosques).where(eq(mosques.registeredBy, ctx.user.id)).orderBy(desc(mosques.createdAt));
-  }),
+      const page = Math.max(1, input?.page || 1);
+      const limit = Math.max(1, input?.limit || 9);
+      const offset = (page - 1) * limit;
+
+      const conditions: any[] = [eq(mosques.registeredBy, ctx.user.id)];
+
+      if (input?.search && input.search.trim()) {
+        const term = input.search.trim();
+        conditions.push(
+          or(
+            sql`${mosques.name} LIKE ${`%${term}%`}`,
+            sql`${mosques.city} LIKE ${`%${term}%`}`,
+            sql`${mosques.district} LIKE ${`%${term}%`}`,
+            sql`${mosques.governorate} LIKE ${`%${term}%`}`,
+            sql`${mosques.address} LIKE ${`%${term}%`}`
+          )!
+        );
+      }
+
+      if (input?.status && input.status !== "all") {
+        conditions.push(eq(mosques.approvalStatus, input.status as any));
+      }
+
+      if (input?.city && input.city !== "all") {
+        conditions.push(eq(mosques.city, input.city));
+      }
+
+      // 1. حساب إحصائيات المستخدم الإجمالية
+      const statsRows = await db.select({
+        approvalStatus: mosques.approvalStatus,
+        count: sql<number>`count(*)`,
+      }).from(mosques)
+        .where(eq(mosques.registeredBy, ctx.user.id))
+        .groupBy(mosques.approvalStatus);
+
+      const stats = {
+        total: 0,
+        approved: 0,
+        pending: 0,
+        rejected: 0,
+      };
+
+      for (const row of statsRows) {
+        const count = Number(row.count) || 0;
+        const approvalStatus = normalizeMosqueApprovalStatus(row.approvalStatus);
+        stats.total += count;
+        if (approvalStatus === "approved") {
+          stats.approved += count;
+        } else if (approvalStatus === "pending") {
+          stats.pending += count;
+        } else if (approvalStatus === "rejected") {
+          stats.rejected += count;
+        }
+      }
+
+      // 2. حساب إجمالي عدد النتائج المفلترة
+      const countResult = await db.select({
+        count: sql<number>`count(*)`,
+      }).from(mosques)
+        .where(and(...conditions));
+
+      const total = Number(countResult[0]?.count) || 0;
+      const totalPages = Math.ceil(total / limit);
+
+      // 3. جلب المساجد بالصفحات
+      const results = await db.select().from(mosques)
+        .where(and(...conditions))
+        .orderBy(desc(mosques.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      return {
+        mosques: results.map(mosque => ({ ...mosque, approvalStatus: normalizeMosqueApprovalStatus(mosque.approvalStatus) })),
+        total,
+        page,
+        limit,
+        totalPages,
+        stats,
+      };
+    }),
 
   // اعتماد مسجد
   approve: protectedProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const hasApprovePerm = await checkPermission(ctx.user.id, "mosques.approve");
-      if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) && !hasApprovePerm) {
+      if (!hasApprovePerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لاعتماد المساجد" });
       }
 
@@ -307,13 +461,18 @@ export const mosquesRouter = router({
   reject: protectedProcedure
     .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const hasApprovePerm = await checkPermission(ctx.user.id, "mosques.approve");
-      if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) && !hasApprovePerm) {
+      const hasRejectPerm = await checkPermission(ctx.user.id, "mosques.reject");
+      if (!hasRejectPerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لرفض المساجد" });
       }
 
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+
+      const [mosque] = await db.select().from(mosques).where(eq(mosques.id, input.id)).limit(1);
+      if (!mosque) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "المسجد غير موجود" });
+      }
 
       await db.update(mosques).set({
         approvalStatus: "rejected",
@@ -328,6 +487,19 @@ export const mosquesRouter = router({
         newValues: { reason: input.reason },
       });
 
+      // إرسال إشعار لمقدم طلب تسجيل المسجد
+      if (mosque.registeredBy) {
+        await createNotification({
+          userId: mosque.registeredBy,
+          type: "mosque",
+          title: "رفض طلب تسجيل المسجد",
+          message: `تم رفض طلب تسجيل المسجد الخاص بك: ${mosque.name}${input.reason ? ` بسبب: ${input.reason}` : ""}`,
+          relatedType: "mosque",
+          relatedId: input.id,
+          triggerId: "beneficiary_mosque_rejected",
+        });
+      }
+
       return { success: true, message: "تم رفض المسجد" };
     }),
 
@@ -336,7 +508,7 @@ export const mosquesRouter = router({
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const hasDeletePerm = await checkPermission(ctx.user.id, "mosques.delete");
-      if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) && !hasDeletePerm) {
+      if (!hasDeletePerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لحذف المساجد" });
       }
 
@@ -385,9 +557,11 @@ export const mosquesRouter = router({
       imamEmail: z.string().email().optional().or(z.literal('')),
     }))
     .mutation(async ({ input, ctx }) => {
-      const hasEditPerm = await checkPermission(ctx.user.id, "mosques.edit");
-      if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) && !hasEditPerm) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لتعديل بيانات الإمام" });
+      const permissions = await calculateUserPermissions(ctx.user.id);
+      const canAddImam = permissions.includes("mosques.add_imam");
+      const canEditImam = permissions.includes("mosques.edit");
+      if (!canAddImam && !canEditImam) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لتسجيل بيانات الإمام" });
       }
 
       const db = await getDb();
@@ -397,6 +571,10 @@ export const mosquesRouter = router({
 
       if (!originalMosque) {
         throw new TRPCError({ code: "NOT_FOUND", message: "المسجد غير موجود" });
+      }
+      const hasImam = await hasRecordedImam(db, originalMosque);
+      if (hasImam ? !canEditImam : !canAddImam) {
+        throw new TRPCError({ code: "FORBIDDEN", message: hasImam ? "ليس لديك صلاحية لتعديل بيانات الإمام" : "ليس لديك صلاحية لإضافة إمام للمسجد" });
       }
 
       await db.update(mosques).set({
@@ -462,14 +640,16 @@ export const mosquesRouter = router({
   // الحصول على المساجد قيد الاعتماد
   getPendingMosques: protectedProcedure.query(async ({ ctx }) => {
     const hasApprovePerm = await checkPermission(ctx.user.id, "mosques.approve");
-    if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role) && !hasApprovePerm) {
+    const hasRejectPerm = await checkPermission(ctx.user.id, "mosques.reject");
+    if (!hasApprovePerm && !hasRejectPerm) {
       throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض المساجد قيد الاعتماد" });
     }
 
     const db = await getDb();
     if (!db) return [];
 
-    return await db.select().from(mosques).where(eq(mosques.approvalStatus, "pending")).orderBy(desc(mosques.createdAt));
+    const results = await db.select().from(mosques).where(eq(mosques.approvalStatus, "pending")).orderBy(desc(mosques.createdAt));
+    return results.map(mosque => ({ ...mosque, approvalStatus: normalizeMosqueApprovalStatus(mosque.approvalStatus) }));
   }),
 
   // الحصول على قائمة المدن
@@ -528,7 +708,11 @@ export const mosquesRouter = router({
       total: total[0]?.count || 0,
       byCity: Object.fromEntries(byCity.map(c => [c.city, c.count])),
       byGovernorate: Object.fromEntries(byGovernorate.filter(g => g.governorate).map(g => [g.governorate, g.count])),
-      byApprovalStatus: Object.fromEntries(byApprovalStatus.map(s => [s.status, s.count])),
+      byApprovalStatus: byApprovalStatus.reduce((counts, row) => {
+        const status = normalizeMosqueApprovalStatus(row.status);
+        counts[status] = (counts[status] ?? 0) + Number(row.count);
+        return counts;
+      }, {} as Record<string, number>),
     };
   }),
 });

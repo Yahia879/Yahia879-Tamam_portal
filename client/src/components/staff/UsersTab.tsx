@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PermissionGuard } from "@/components/PermissionGuard";
+import { usePermission } from "@/hooks/usePermission";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -37,15 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-  PaginationEllipsis,
-} from "@/components/ui/pagination";
+import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import {
   Search,
   MoreVertical,
@@ -65,6 +58,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 
 const ROLE_OPTIONS = [
+  { value: "board_chairman", label: "رئيس مجلس الإدارة" },
+  { value: "board_member", label: "عضو مجلس الإدارة" },
   { value: "general_manager", label: "المدير التنفيذي" },
   { value: "system_admin", label: "مدير نظام" },
   { value: "projects_office", label: "مكتب المشاريع" },
@@ -73,6 +68,8 @@ const ROLE_OPTIONS = [
   { value: "field_team", label: "فريق ميداني" },
   { value: "quick_response", label: "استجابة سريعة" },
   { value: "corporate_comm", label: "علاقات مؤسسية" },
+  { value: "procurement_officer", label: "مسؤول المشتريات" },
+  { value: "dashboard_viewer", label: "مستخدم لوحة المعلومات" },
 ];
 
 export interface UsersTabProps {
@@ -82,10 +79,23 @@ export interface UsersTabProps {
 
 export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProps) {
   const { user: currentUser } = useAuth();
+  const canEdit = usePermission("staff_users.edit");
+  const canCustomize = usePermission("staff_users.customize");
+  const canSuspend = usePermission("staff_users.suspend");
+  const canActivate = usePermission("staff_users.activate");
+  const canDelete = usePermission("staff_users.delete");
+  const showActions = canEdit || canCustomize || canSuspend || canActivate || canDelete;
+  const hasActionsForUser = (user: { id: number; role: string; status: string }) =>
+    canEdit || canCustomize || (
+      user.id !== currentUser?.id && user.role !== "super_admin" && (
+        canDelete || (user.status === "active" ? canSuspend : canActivate)
+      )
+    );
   const [, setLocation] = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const [page, setPage, resetPage] = usePersistedPage("staff_users_page");
   const limit = 20;
+  const isFirstMount = useRef(true);
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
@@ -115,8 +125,12 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
   const { data: customRoles } = trpc.permissions.getRoles.useQuery();
 
   useEffect(() => {
-    setPage(1);
-  }, [searchQuery]);
+    if (isFirstMount.current) {
+      isFirstMount.current = false;
+      return;
+    }
+    resetPage();
+  }, [searchQuery, resetPage]);
 
   const createUser = trpc.users.create.useMutation({
     onSuccess: (data) => {
@@ -228,22 +242,12 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
   ) || [];
 
   const getRoleBadge = (user: { role: string; customRole?: { id: string; nameAr: string } | null }) => {
-    // إذا كان للمستخدم دور مخصص موجود، نستخدم التنسيق الرمادي الفاتح المطور
-    if (user.customRole) {
-      return (
-        <Badge 
-          variant="outline" 
-          className="bg-[#f9fafb] text-gray-600 border-gray-200 px-3 py-0.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors"
-        >
-          {user.customRole.nameAr}
-        </Badge>
-      );
-    }
-
-    // الأدوار الأساسية الثابتة - تستخدم التنسيق الزمردي الناعم (Soft Emerald)
     const roleMap: Record<string, string> = {
+      board_chairman: "رئيس مجلس الإدارة",
+      board_member: "عضو مجلس الإدارة",
       general_manager: "المدير التنفيذي",
       executive_director: "المدير التنفيذي",
+      financial_manager: "المدير المالي",
       system_admin: "مدير نظام",
       super_admin: "المدير العام",
       projects_office: "مكتب المشاريع",
@@ -253,15 +257,41 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
       quick_response: "فريق الاستجابة السريعة",
       corporate_comm: "الاتصال المؤسسي",
       service_requester: "طالب خدمة",
+      procurement_officer: "مسؤول المشتريات",
+      dashboard_viewer: "مستخدم لوحة المعلومات",
     };
-    const roleLabel = roleMap[user.role] || user.role;
+
+    let label = "";
+
+    // 1. فحص الدور المخصص إذا كان ينتمي لأحد الأدوار الثابتة أولاً أو له مسمى عربي مدون
+    if (user.customRole?.id && roleMap[user.customRole.id]) {
+      label = roleMap[user.customRole.id];
+    } else if (user.customRole?.nameAr && user.customRole.nameAr.trim() !== "") {
+      label = user.customRole.nameAr;
+    } else if (user.role && roleMap[user.role]) {
+      label = roleMap[user.role];
+    } else if (user.role && user.role.trim() !== "") {
+      label = user.role;
+    } else if (user.customRole?.id) {
+      label = user.customRole.id;
+    }
+
+    if (!label || label.trim() === "") {
+      label = "رئيس مجلس الإدارة";
+    }
+
+    const isCustomRole = Boolean(user.customRole?.nameAr && !roleMap[user.customRole?.id || ""]);
 
     return (
       <Badge 
         variant="outline" 
-        className="bg-[#e6f4f1] text-[#007055] border-emerald-100 px-3 py-0.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors"
+        className={
+          isCustomRole 
+            ? "bg-[#f9fafb] text-gray-700 border-gray-200 px-3 py-0.5 rounded-full text-[12px] font-bold whitespace-nowrap transition-colors"
+            : "bg-[#e6f4f1] text-[#007055] border-emerald-100 px-3 py-0.5 rounded-full text-[12px] font-bold whitespace-nowrap transition-colors"
+        }
       >
-        {roleLabel}
+        {label}
       </Badge>
     );
   };
@@ -343,13 +373,13 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                   <TableHead className="text-right">الدور</TableHead>
                   <TableHead className="text-right">الحالة</TableHead>
                   <TableHead className="text-right">تاريخ الإنشاء</TableHead>
-                  <TableHead className="text-left">إجراءات</TableHead>
+                  {showActions && <TableHead className="text-left">إجراءات</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={showActions ? 6 : 5} className="text-center py-12 text-muted-foreground">
                       {searchQuery ? "لا توجد نتائج للبحث" : "لا يوجد موظفون مسجلون بعد"}
                     </TableCell>
                   </TableRow>
@@ -370,8 +400,9 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                       <TableCell>
                         {new Date(user.createdAt).toLocaleDateString("ar-SA")}
                       </TableCell>
-                      <TableCell className="text-left">
-                        <DropdownMenu>
+                      {showActions && (
+                        <TableCell className="text-left">
+                        {hasActionsForUser(user) && <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
                               <MoreVertical className="h-4 w-4" />
@@ -386,7 +417,7 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                                 </Link>
                               </DropdownMenuItem>
                             </PermissionGuard>
-                            <PermissionGuard permission="staff_users.edit">
+                            <PermissionGuard permission="staff_users.customize">
                               <DropdownMenuItem asChild>
                                 <Link href={`/users/${user.id}/permissions`}>
                                   <Shield className="ml-2 h-4 w-4" />
@@ -394,14 +425,19 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                                 </Link>
                               </DropdownMenuItem>
                             </PermissionGuard>
-                            {user.id !== currentUser?.id && user.role !== "super_admin" && (
+                            {user.id !== currentUser?.id && user.role !== "super_admin" && user.status === "active" && (
                               <PermissionGuard permission="staff_users.suspend">
                                 <DropdownMenuItem onClick={() => handleToggleStatus(user.id, user.status)}>
-                                  {user.status === "active" ? (
-                                    <><UserX className="ml-2 h-4 w-4" />إيقاف الحساب</>
-                                  ) : (
-                                    <><UserCheck className="ml-2 h-4 w-4" />تنشيط الحساب</>
-                                  )}
+                                  <UserX className="ml-2 h-4 w-4" />
+                                  إيقاف الحساب
+                                </DropdownMenuItem>
+                              </PermissionGuard>
+                            )}
+                            {user.id !== currentUser?.id && user.role !== "super_admin" && user.status !== "active" && (
+                              <PermissionGuard permission="staff_users.activate">
+                                <DropdownMenuItem onClick={() => handleToggleStatus(user.id, user.status)}>
+                                  <UserCheck className="ml-2 h-4 w-4" />
+                                  تنشيط الحساب
                                 </DropdownMenuItem>
                               </PermissionGuard>
                             )}
@@ -417,8 +453,9 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                               </PermissionGuard>
                             )}
                           </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
+                        </DropdownMenu>}
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))
                 )}
@@ -448,7 +485,7 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                       <div className="text-xs text-muted-foreground">{user.email}</div>
                     </div>
                   </div>
-                  <DropdownMenu>
+                  {hasActionsForUser(user) && <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
                         <MoreVertical className="h-4 w-4" />
@@ -463,7 +500,7 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                           </Link>
                         </DropdownMenuItem>
                       </PermissionGuard>
-                      <PermissionGuard permission="staff_users.edit">
+                      <PermissionGuard permission="staff_users.customize">
                         <DropdownMenuItem asChild>
                           <Link href={`/users/${user.id}/permissions`}>
                             <Shield className="ml-2 h-4 w-4" />
@@ -471,14 +508,19 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                           </Link>
                         </DropdownMenuItem>
                       </PermissionGuard>
-                      {user.id !== currentUser?.id && user.role !== "super_admin" && (
+                      {user.id !== currentUser?.id && user.role !== "super_admin" && user.status === "active" && (
                         <PermissionGuard permission="staff_users.suspend">
                           <DropdownMenuItem onClick={() => handleToggleStatus(user.id, user.status)}>
-                            {user.status === "active" ? (
-                              <><UserX className="ml-2 h-4 w-4" />إيقاف الحساب</>
-                            ) : (
-                              <><UserCheck className="ml-2 h-4 w-4" />تنشيط الحساب</>
-                            )}
+                            <UserX className="ml-2 h-4 w-4" />
+                            إيقاف الحساب
+                          </DropdownMenuItem>
+                        </PermissionGuard>
+                      )}
+                      {user.id !== currentUser?.id && user.role !== "super_admin" && user.status !== "active" && (
+                        <PermissionGuard permission="staff_users.activate">
+                          <DropdownMenuItem onClick={() => handleToggleStatus(user.id, user.status)}>
+                            <UserCheck className="ml-2 h-4 w-4" />
+                            تنشيط الحساب
                           </DropdownMenuItem>
                         </PermissionGuard>
                       )}
@@ -494,7 +536,7 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
                         </PermissionGuard>
                       )}
                     </DropdownMenuContent>
-                  </DropdownMenu>
+                  </DropdownMenu>}
                 </div>
                 
                 <div className="grid grid-cols-2 gap-4 py-2 border-y border-dashed">
@@ -522,65 +564,15 @@ export default function UsersTab({ openAddModal, setOpenAddModal }: UsersTabProp
           )}
         </div>
 
-        {/* Pagination UI */}
-        {totalPages > 1 && (
-          <div className="py-6 flex justify-center overflow-x-auto">
-            <Pagination className="w-auto">
-              <PaginationContent className="flex-nowrap gap-1 sm:gap-2">
-                <PaginationItem>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page === 1}
-                    className="gap-1 h-9 px-2 sm:px-4"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                    <span className="hidden sm:inline">السابق</span>
-                  </Button>
-                </PaginationItem>
-                
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
-                    // إظهار الصفحات القريبة من الصفحة الحالية فقط إذا كان العدد كبيراً
-                    if (totalPages > 5) {
-                      if (p !== 1 && p !== totalPages && Math.abs(p - page) > 1) {
-                        if (p === 2 && page > 3) return <PaginationItem key={p}><PaginationEllipsis className="w-6" /></PaginationItem>;
-                        if (p === totalPages - 1 && page < totalPages - 2) return <PaginationItem key={p}><PaginationEllipsis className="w-6" /></PaginationItem>;
-                        return null;
-                      }
-                    }
-                    
-                    return (
-                      <PaginationItem key={p}>
-                        <PaginationLink
-                          onClick={() => setPage(p)}
-                          isActive={page === p}
-                          className="cursor-pointer w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm p-0 flex items-center justify-center"
-                        >
-                          {p}
-                        </PaginationLink>
-                      </PaginationItem>
-                    );
-                  })}
-                </div>
-
-                <PaginationItem>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={page === totalPages}
-                    className="gap-1 h-9 px-2 sm:px-4"
-                  >
-                    <span className="hidden sm:inline">التالي</span>
-                    <ChevronLeft className="h-4 w-4" />
-                  </Button>
-                </PaginationItem>
-              </PaginationContent>
-            </Pagination>
-          </div>
-        )}
+        {/* Enhanced Pagination */}
+        <EnhancedPagination
+          currentPage={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          totalItems={totalCount}
+          itemsPerPage={limit}
+          className="mt-6"
+        />
       </div>
 
       {/* Add User Dialog */}

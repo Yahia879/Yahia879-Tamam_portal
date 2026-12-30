@@ -1,9 +1,12 @@
 import { useState, useEffect } from "react";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
+import { isFollowUpReport } from "@shared/followUpReport";
+import { FollowUpReportPrint } from "@/components/project-reports/FollowUpReportPrint";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Printer, AlertTriangle, FileText, CheckCircle2, Clock, Target, Activity, Eye, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import {
   Dialog,
   DialogContent,
@@ -151,18 +154,17 @@ export default function ProjectReportPrintPage() {
   // جلب إعدادات الجمعية
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
 
-  useEffect(() => {
-    if (report) {
-      const originalTitle = document.title;
-      document.title = `${report.reportNumber || report.id} - ${report.title}`;
-      return () => {
-        document.title = originalTitle;
-      };
-    }
-  }, [report]);
+  useDocumentTitle(report ? `${report.reportNumber || report.id} - ${report.title}` : "طباعة تقرير المشروع");
 
   const handlePrint = () => {
+    const prevTitle = document.title;
+    if (report) {
+      document.title = `${report.reportNumber || report.id} - ${report.title}`;
+    }
     window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 1000);
   };
 
   if (isReportLoading) {
@@ -171,6 +173,13 @@ export default function ProjectReportPrintPage() {
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#1a5f4a]" />
       </div>
     );
+  }
+
+  if (report && isFollowUpReport(report)) {
+    return <FollowUpReportPrint report={report} organization={orgSettings} onBack={handleBack} onPrint={handlePrint} />;
+  }
+  if (!report && new URLSearchParams(window.location.search).get("type") === "follow-up") {
+    return <p className="p-6 text-center" dir="rtl">تعذّر العثور على تقرير المتابعة.</p>;
   }
 
   // منع معاينة وطباعة التقرير إذا كان غير معتمد أو توجد بيانات ناقصة
@@ -630,9 +639,9 @@ export default function ProjectReportPrintPage() {
                           </div>
                         )}
                         {data.recommendations && (
-                          <div>
-                            <h4 className="font-bold text-foreground mb-1">■ التوصيات والمقترحات:</h4>
-                            <p className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-md border border-gray-200 dark:border-slate-800 text-foreground whitespace-pre-wrap">{data.recommendations}</p>
+                          <div className="p-3 bg-amber-50/60 dark:bg-amber-950/20 rounded-md border border-amber-200 dark:border-amber-800">
+                            <h4 className="font-bold text-amber-900 dark:text-amber-400 mb-1">■ توصية إدارة المشاريع:</h4>
+                            <p className="text-foreground whitespace-pre-wrap">{data.recommendations}</p>
                           </div>
                         )}
                       </div>

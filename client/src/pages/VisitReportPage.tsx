@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ProjectSearchSelect } from "@/components/ProjectSearchSelect";
 import { FileUpload, UploadedFile } from "@/components/FileUpload";
 import { ReportHeaderTabs } from "@/components/project-reports/ReportHeaderTabs";
 import { ReportPrintPreviewModal } from "@/components/project-reports/ReportPrintPreviewModal";
@@ -211,18 +212,12 @@ export default function VisitReportPage({ showLayout = true }: { showLayout?: bo
                     <span>اسم المشروع</span>
                     <span className="text-red-500 font-bold mr-1">*</span>
                   </Label>
-                  <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
-                    <SelectTrigger className="h-10 border-border/80 bg-background font-medium">
-                      <SelectValue placeholder="اختر المشروع المزار" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {projectOptions.map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs py-2">
-                          <span className="font-semibold">{p.name}</span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <ProjectSearchSelect
+                    projects={projectOptions}
+                    value={selectedProjectId}
+                    onValueChange={setSelectedProjectId}
+                    placeholder="ابحث واختر المشروع المزار..."
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -348,24 +343,24 @@ export default function VisitReportPage({ showLayout = true }: { showLayout?: bo
           </Card>
 
           {/* Footer Action Bar */}
-          <div className="flex items-center justify-end gap-3 p-4 bg-card border border-border/80 rounded-xl shadow-xs">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 sm:gap-3 p-3.5 sm:p-4 bg-card border border-border/80 rounded-xl shadow-xs">
             <Button
               type="button"
               variant="outline"
               disabled={!selectedProjectId || isSubmitting}
               onClick={() => handleSaveDraft("مسودة")}
-              className="gap-2 text-xs font-bold border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-10 max-lg:min-h-11 gap-2 text-xs font-bold border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-50"
             >
-              <Save className="w-4 h-4" />
+              <Save className="w-4 h-4 shrink-0" />
               حفظ كمسودة
             </Button>
             <Button
               type="button"
               disabled={!selectedProjectId || isSubmitting}
               onClick={() => handleSaveDraft("معتمد")}
-              className="gap-2 text-xs font-bold bg-[#1a5f4a] hover:bg-[#154d3c] text-white disabled:opacity-50"
+              className="w-full sm:w-auto min-h-10 max-lg:min-h-11 gap-2 text-xs font-bold bg-[#1a5f4a] hover:bg-[#154d3c] text-white disabled:opacity-50"
             >
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               إنشاء التقرير
             </Button>
           </div>
@@ -390,5 +385,5 @@ export default function VisitReportPage({ showLayout = true }: { showLayout?: bo
       </div>
     );
 
-  return showLayout ? <DashboardLayout>{content}</DashboardLayout> : content;
+  return showLayout ? <DashboardLayout tabletNavigation>{content}</DashboardLayout> : content;
 }

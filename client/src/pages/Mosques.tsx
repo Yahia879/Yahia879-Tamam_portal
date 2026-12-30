@@ -22,16 +22,9 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationEllipsis,
-  PaginationItem,
-  PaginationLink,
-} from "@/components/ui/pagination";
 import { Link } from "wouter";
+import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { trpc } from "@/lib/trpc";
-import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
 import {
   DropdownMenu,
@@ -58,6 +51,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { PermissionGuard } from "@/components/PermissionGuard";
+import { usePermission } from "@/hooks/usePermission";
 
 // حالات الاعتماد
 const APPROVAL_STATUS = {
@@ -67,11 +61,18 @@ const APPROVAL_STATUS = {
 };
 
 export default function Mosques() {
-  const { user } = useAuth();
+  const canApproveMosques = usePermission("mosques.approve");
+  const canRejectMosques = usePermission("mosques.reject");
+  const canViewDetailsMosques = usePermission("mosques.view_details");
+  const canEditMosques = usePermission("mosques.edit");
+  const canDeleteMosques = usePermission("mosques.delete");
+  const hasMosqueMenuActions = canViewDetailsMosques || canEditMosques || canDeleteMosques;
+  const hasMosqueActions = canApproveMosques || canRejectMosques || hasMosqueMenuActions;
+
   const [search, setSearch] = useState("");
   const [cityFilter, setCityFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [page, setPage] = useState(1);
+  const [page, setPage, resetPage] = usePersistedPage("mosques_table_page");
   const limit = 10;
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -142,34 +143,37 @@ export default function Mosques() {
   const pendingCount = stats?.byApprovalStatus?.pending || 0;
 
   const handleApprove = (mosqueId: number) => {
+    if (!canApproveMosques) return;
     approveMutation.mutate({ id: mosqueId });
   };
 
   const handleReject = () => {
-    if (selectedMosqueId) {
+    if (selectedMosqueId && canRejectMosques) {
       rejectMutation.mutate({ id: selectedMosqueId, reason: rejectReason });
     }
   };
 
   const openRejectDialog = (mosqueId: number) => {
+    if (!canRejectMosques) return;
     setSelectedMosqueId(mosqueId);
     setRejectDialogOpen(true);
   };
 
   const openDeleteDialog = (mosqueId: number) => {
+    if (!canDeleteMosques) return;
     setSelectedMosqueId(mosqueId);
     setDeleteDialogOpen(true);
   };
 
   const handleDelete = () => {
-    if (selectedMosqueId) {
+    if (selectedMosqueId && canDeleteMosques) {
       deleteMutation.mutate({ id: selectedMosqueId });
     }
   };
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+    <DashboardLayout tabletNavigation>
+      <div className="min-w-0 space-y-4 sm:space-y-6">
         {/* العنوان والإجراءات */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -178,7 +182,7 @@ export default function Mosques() {
           </div>
           <PermissionGuard permission="mosques.create">
             <Link href="/mosques/new">
-              <Button className="gradient-primary text-white w-full sm:w-auto">
+              <Button className="gradient-primary text-white w-full sm:w-auto max-lg:min-h-11 pointer-coarse:min-h-11">
                 <Plus className="w-4 h-4 ml-2" />
                 إضافة مسجد
               </Button>
@@ -187,15 +191,15 @@ export default function Mosques() {
         </div>
 
         {/* بطاقات الإحصائيات */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card className="border-0 shadow-sm">
-            <CardContent className="p-4 md:p-6">
-              <div className="flex items-center justify-between">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4">
+          <Card className="border-0 shadow-sm max-lg:py-0">
+            <CardContent className="p-2.5 sm:p-4 lg:p-6">
+              <div className="flex items-center justify-between max-lg:gap-1.5">
                 <div>
                   <p className="text-xs md:text-sm text-muted-foreground">إجمالي المساجد</p>
                   <p className="text-xl md:text-2xl font-bold text-foreground mt-1">{stats?.total || 0}</p>
                 </div>
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-lg bg-primary/10 flex items-center justify-center">
+                <div className="size-8 sm:size-10 lg:size-12 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center">
                   <Building2 className="w-5 h-5 md:w-6 md:h-6 text-primary" />
                 </div>
               </div>
@@ -203,15 +207,15 @@ export default function Mosques() {
           </Card>
 
           {/* بطاقة المساجد قيد المراجعة */}
-          <PermissionGuard permission="mosques.approve">
-            <Card className={`border-0 shadow-sm ${pendingCount > 0 ? 'ring-2 ring-yellow-400' : ''}`}>
-              <CardContent className="p-4 md:p-6">
-                <div className="flex items-center justify-between">
+          <PermissionGuard anyPermission={["mosques.approve", "mosques.reject"]}>
+            <Card className={`border-0 shadow-sm max-lg:py-0 ${pendingCount > 0 ? 'ring-2 ring-yellow-400' : ''}`}>
+              <CardContent className="p-2.5 sm:p-4 lg:p-6">
+                <div className="flex items-center justify-between max-lg:gap-1.5">
                   <div>
                     <p className="text-xs md:text-sm text-muted-foreground">قيد المراجعة</p>
                     <p className="text-xl md:text-2xl font-bold text-yellow-600 mt-1">{pendingCount}</p>
                   </div>
-                  <div className="w-10 h-10 md:w-12 md:h-12 rounded-lg bg-yellow-100 flex items-center justify-center">
+                  <div className="size-8 sm:size-10 lg:size-12 shrink-0 rounded-lg bg-yellow-100 flex items-center justify-center">
                     <Clock className="w-5 h-5 md:w-6 md:h-6 text-yellow-600" />
                   </div>
                 </div>
@@ -219,7 +223,7 @@ export default function Mosques() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="mt-3 w-full text-xs md:text-sm text-yellow-600 border-yellow-300 hover:bg-yellow-50"
+                    className="mt-3 w-full max-lg:min-h-11 pointer-coarse:min-h-11 max-lg:px-1 max-lg:whitespace-normal text-xs lg:text-sm text-yellow-600 border-yellow-300 hover:bg-yellow-50"
                     onClick={() => {
                       setStatusFilter("pending");
                       setPage(1);
@@ -232,28 +236,28 @@ export default function Mosques() {
             </Card>
           </PermissionGuard>
 
-          <Card className="border-0 shadow-sm">
-            <CardContent className="p-4 md:p-6">
-              <div className="flex items-center justify-between">
+          <Card className="border-0 shadow-sm max-lg:py-0">
+            <CardContent className="p-2.5 sm:p-4 lg:p-6">
+              <div className="flex items-center justify-between max-lg:gap-1.5">
                 <div>
                   <p className="text-xs md:text-sm text-muted-foreground">المدن</p>
                   <p className="text-xl md:text-2xl font-bold text-foreground mt-1">{Object.keys(stats?.byCity || {}).length}</p>
                 </div>
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-lg bg-blue-100 flex items-center justify-center">
+                <div className="size-8 sm:size-10 lg:size-12 shrink-0 rounded-lg bg-blue-100 flex items-center justify-center">
                   <MapPin className="w-5 h-5 md:w-6 md:h-6 text-blue-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="border-0 shadow-sm">
-            <CardContent className="p-4 md:p-6">
-              <div className="flex items-center justify-between">
+          <Card className="border-0 shadow-sm max-lg:py-0">
+            <CardContent className="p-2.5 sm:p-4 lg:p-6">
+              <div className="flex items-center justify-between max-lg:gap-1.5">
                 <div>
                   <p className="text-xs md:text-sm text-muted-foreground">المعتمدة</p>
                   <p className="text-xl md:text-2xl font-bold text-green-600 mt-1">{stats?.byApprovalStatus?.approved || 0}</p>
                 </div>
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-lg bg-green-100 flex items-center justify-center">
+                <div className="size-8 sm:size-10 lg:size-12 shrink-0 rounded-lg bg-green-100 flex items-center justify-center">
                   <CheckCircle className="w-5 h-5 md:w-6 md:h-6 text-green-600" />
                 </div>
               </div>
@@ -262,26 +266,26 @@ export default function Mosques() {
         </div>
 
         {/* فلاتر البحث */}
-        <Card className="border-0 shadow-sm">
+        <Card className="border-0 shadow-sm max-lg:py-0">
           <CardContent className="p-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div className="md:col-span-2 relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+              <div className="sm:col-span-2 relative">
                 <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input
                   placeholder="البحث عن مسجد..."
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    setPage(1);
+                    resetPage();
                   }}
-                  className="pr-10 h-10"
+                  className="pr-10 h-10 max-lg:min-h-11 pointer-coarse:min-h-11 max-md:text-base"
                 />
               </div>
               <Select value={cityFilter} onValueChange={(val) => {
                 setCityFilter(val);
-                setPage(1);
+                resetPage();
               }}>
-                <SelectTrigger className="w-full h-10">
+                <SelectTrigger className="w-full min-w-0 h-10 max-lg:min-h-11 pointer-coarse:min-h-11">
                   <SelectValue placeholder="المدينة" />
                 </SelectTrigger>
                 <SelectContent>
@@ -291,12 +295,12 @@ export default function Mosques() {
                   ))}
                 </SelectContent>
               </Select>
-              <PermissionGuard permission="mosques.approve">
+              <PermissionGuard anyPermission={["mosques.approve", "mosques.reject"]}>
                 <Select value={statusFilter} onValueChange={(val) => {
                   setStatusFilter(val);
-                  setPage(1);
+                  resetPage();
                 }}>
-                  <SelectTrigger className="w-full h-10">
+                  <SelectTrigger className="w-full min-w-0 h-10 max-lg:min-h-11 pointer-coarse:min-h-11">
                     <SelectValue placeholder="حالة الاعتماد" />
                   </SelectTrigger>
                   <SelectContent>
@@ -312,7 +316,7 @@ export default function Mosques() {
         </Card>
 
         {/* جدول المساجد / عرض الكروت للموبايل */}
-        <Card className="border-0 shadow-sm overflow-hidden">
+        <Card className="border-0 shadow-sm overflow-hidden max-lg:py-0">
           <CardContent className="p-0">
             {isLoading ? (
               <div className="p-8 text-center">
@@ -322,7 +326,7 @@ export default function Mosques() {
             ) : mosques.length > 0 ? (
               <>
                 {/* عرض الجدول للشاشات الكبيرة */}
-                <div className="hidden md:block overflow-x-auto">
+                <div className="hidden lg:block overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -330,10 +334,12 @@ export default function Mosques() {
                         <TableHead className="text-right">المدينة</TableHead>
                         <TableHead className="text-right">المحافظة</TableHead>
                         <TableHead className="text-right">عدد المصلين</TableHead>
-                        <PermissionGuard permission="mosques.approve">
+                        <PermissionGuard anyPermission={["mosques.approve", "mosques.reject"]}>
                           <TableHead className="text-right">الحالة</TableHead>
                         </PermissionGuard>
-                        <TableHead className="text-right">الإجراءات</TableHead>
+                        {hasMosqueActions && (
+                          <TableHead className="text-right">الإجراءات</TableHead>
+                        )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -363,7 +369,7 @@ export default function Mosques() {
                                 </div>
                               ) : "-"}
                             </TableCell>
-                            <PermissionGuard permission="mosques.approve">
+                            <PermissionGuard anyPermission={["mosques.approve", "mosques.reject"]}>
                               <TableCell>
                                 <Badge className={`${status.color} flex items-center gap-1 w-fit whitespace-nowrap`}>
                                   <StatusIcon className="w-3 h-3" />
@@ -371,69 +377,73 @@ export default function Mosques() {
                                 </Badge>
                               </TableCell>
                             </PermissionGuard>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <PermissionGuard permission="mosques.approve">
-                                  {mosque.approvalStatus === "pending" && (
-                                    <>
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="text-green-600 border-green-300 hover:bg-green-50"
-                                        onClick={() => handleApprove(mosque.id)}
-                                        disabled={approveMutation.isPending}
-                                      >
-                                        <CheckCircle className="w-4 h-4 ml-1" />
-                                        اعتماد
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="text-red-600 border-red-300 hover:bg-red-50"
-                                        onClick={() => openRejectDialog(mosque.id)}
-                                        disabled={rejectMutation.isPending}
-                                      >
-                                        <XCircle className="w-4 h-4 ml-1" />
-                                        رفض
-                                      </Button>
-                                    </>
-                                  )}
-                                </PermissionGuard>
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <Button variant="ghost" size="icon">
-                                      <MoreVertical className="w-4 h-4" />
+                            {hasMosqueActions && (
+                              <TableCell>
+                                <div className="flex items-center gap-2">
+                                  {!["approved", "rejected"].includes(mosque.approvalStatus || "") && <PermissionGuard permission="mosques.approve">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="text-green-600 border-green-300 hover:bg-green-50"
+                                      onClick={() => handleApprove(mosque.id)}
+                                      disabled={approveMutation.isPending}
+                                      title="اعتماد المسجد"
+                                    >
+                                      <CheckCircle className="w-4 h-4 ml-1" />
+                                      اعتماد
                                     </Button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <Link href={`/mosques/${mosque.id}`}>
-                                      <DropdownMenuItem className="cursor-pointer">
-                                        <Eye className="w-4 h-4 ml-2" />
-                                        عرض التفاصيل
-                                      </DropdownMenuItem>
-                                    </Link>
-                                    <PermissionGuard permission="mosques.edit">
-                                      <Link href={`/mosques/${mosque.id}/edit`}>
-                                        <DropdownMenuItem className="cursor-pointer">
-                                          <Edit className="w-4 h-4 ml-2" />
-                                          تعديل
+                                  </PermissionGuard>}
+                                  {!["approved", "rejected"].includes(mosque.approvalStatus || "") && <PermissionGuard permission="mosques.reject">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="text-red-600 border-red-300 hover:bg-red-50"
+                                      onClick={() => openRejectDialog(mosque.id)}
+                                      disabled={rejectMutation.isPending}
+                                      title="رفض المسجد"
+                                    >
+                                      <XCircle className="w-4 h-4 ml-1" />
+                                      رفض
+                                    </Button>
+                                  </PermissionGuard>}
+                                  {hasMosqueMenuActions && <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button variant="ghost" size="icon">
+                                        <MoreVertical className="w-4 h-4" />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      <PermissionGuard permission="mosques.view_details">
+                                        <Link href={`/mosques/${mosque.id}`}>
+                                          <DropdownMenuItem className="cursor-pointer">
+                                            <Eye className="w-4 h-4 ml-2" />
+                                            عرض التفاصيل
+                                          </DropdownMenuItem>
+                                        </Link>
+                                      </PermissionGuard>
+                                      <PermissionGuard permission="mosques.edit">
+                                        <Link href={`/mosques/${mosque.id}/edit`}>
+                                          <DropdownMenuItem className="cursor-pointer">
+                                            <Edit className="w-4 h-4 ml-2" />
+                                            تعديل
+                                          </DropdownMenuItem>
+                                        </Link>
+                                      </PermissionGuard>
+                                      <PermissionGuard permission="mosques.delete">
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          className="cursor-pointer text-destructive focus:text-destructive"
+                                          onClick={() => openDeleteDialog(mosque.id)}
+                                        >
+                                          <Trash2 className="w-4 h-4 ml-2" />
+                                          حذف
                                         </DropdownMenuItem>
-                                      </Link>
-                                    </PermissionGuard>
-                                    <PermissionGuard permission="mosques.delete">
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        className="cursor-pointer text-destructive focus:text-destructive"
-                                        onClick={() => openDeleteDialog(mosque.id)}
-                                      >
-                                        <Trash2 className="w-4 h-4 ml-2" />
-                                        حذف
-                                      </DropdownMenuItem>
-                                    </PermissionGuard>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
-                              </div>
-                            </TableCell>
+                                      </PermissionGuard>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>}
+                                </div>
+                              </TableCell>
+                            )}
                           </TableRow>
                         );
                       })}
@@ -442,24 +452,24 @@ export default function Mosques() {
                 </div>
 
                 {/* عرض الكروت للموبايل */}
-                <div className="md:hidden divide-y divide-border">
+                <div className="grid gap-2.5 p-2.5 sm:grid-cols-2 sm:gap-3 sm:p-4 lg:hidden">
                   {mosques.map((mosque: any) => {
                     const status = APPROVAL_STATUS[mosque.approvalStatus as keyof typeof APPROVAL_STATUS] || APPROVAL_STATUS.pending;
                     const StatusIcon = status.icon;
 
                     return (
-                      <div key={mosque.id} className={`p-4 ${mosque.approvalStatus === "pending" ? "bg-yellow-50/30" : ""}`}>
+                      <div key={mosque.id} className={`flex min-w-0 flex-col justify-between rounded-xl border p-3 sm:p-4 ${mosque.approvalStatus === "pending" ? "border-yellow-400/50 bg-yellow-50/40 dark:bg-yellow-950/20" : "border-border"}`}>
                         <div className="flex justify-between items-start gap-3 mb-3">
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                               <Building2 className="w-5 h-5 text-primary" />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-bold text-foreground truncate">{mosque.name}</p>
-                              <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
-                                <span className="flex items-center gap-1">
-                                  <MapPin className="w-3 h-3" />
-                                  {mosque.city}
+                              <p className="font-bold text-foreground wrap-anywhere">{mosque.name}</p>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-muted-foreground">
+                                <span className="flex items-start gap-1">
+                                  <MapPin className="w-3 h-3 mt-0.5 shrink-0" />
+                                  <span className="wrap-anywhere">{[mosque.city, mosque.governorate].filter(Boolean).join(" · ")}</span>
                                 </span>
                                 {mosque.capacity && (
                                   <span className="flex items-center gap-1">
@@ -470,75 +480,83 @@ export default function Mosques() {
                               </div>
                             </div>
                           </div>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <MoreVertical className="w-4 h-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <Link href={`/mosques/${mosque.id}`}>
-                                <DropdownMenuItem className="cursor-pointer text-sm">
-                                  <Eye className="w-4 h-4 ml-2" />
-                                  عرض التفاصيل
-                                </DropdownMenuItem>
-                              </Link>
-                              <PermissionGuard permission="mosques.edit">
-                                <Link href={`/mosques/${mosque.id}/edit`}>
-                                  <DropdownMenuItem className="cursor-pointer text-sm">
-                                    <Edit className="w-4 h-4 ml-2" />
-                                    تعديل
+                          {hasMosqueMenuActions && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button aria-label="إجراءات المسجد" variant="ghost" size="icon" className="size-11 shrink-0">
+                                  <MoreVertical className="w-4 h-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <PermissionGuard permission="mosques.view_details">
+                                  <Link href={`/mosques/${mosque.id}`}>
+                                    <DropdownMenuItem className="min-h-11 cursor-pointer text-sm">
+                                      <Eye className="w-4 h-4 ml-2" />
+                                      عرض التفاصيل
+                                    </DropdownMenuItem>
+                                  </Link>
+                                </PermissionGuard>
+                                <PermissionGuard permission="mosques.edit">
+                                  <Link href={`/mosques/${mosque.id}/edit`}>
+                                    <DropdownMenuItem className="min-h-11 cursor-pointer text-sm">
+                                      <Edit className="w-4 h-4 ml-2" />
+                                      تعديل
+                                    </DropdownMenuItem>
+                                  </Link>
+                                </PermissionGuard>
+                                <PermissionGuard permission="mosques.delete">
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    className="min-h-11 cursor-pointer text-destructive focus:text-destructive text-sm"
+                                    onClick={() => openDeleteDialog(mosque.id)}
+                                  >
+                                    <Trash2 className="w-4 h-4 ml-2" />
+                                    حذف
                                   </DropdownMenuItem>
-                                </Link>
-                              </PermissionGuard>
-                              <PermissionGuard permission="mosques.delete">
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  className="cursor-pointer text-destructive focus:text-destructive text-sm"
-                                  onClick={() => openDeleteDialog(mosque.id)}
-                                >
-                                  <Trash2 className="w-4 h-4 ml-2" />
-                                  حذف
-                                </DropdownMenuItem>
-                              </PermissionGuard>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                                </PermissionGuard>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                          <PermissionGuard permission="mosques.approve">
+                          <PermissionGuard anyPermission={["mosques.approve", "mosques.reject"]}>
                             <Badge className={`${status.color} flex items-center gap-1 text-[10px] md:text-xs py-0.5 h-auto`}>
                               <StatusIcon className="w-3 h-3" />
                               {status.label}
                             </Badge>
                           </PermissionGuard>
 
-                          <PermissionGuard permission="mosques.approve">
-                            {mosque.approvalStatus === "pending" && (
-                              <div className="flex items-center gap-2">
+                          {!["approved", "rejected"].includes(mosque.approvalStatus || "") && (canApproveMosques || canRejectMosques) && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!["approved", "rejected"].includes(mosque.approvalStatus || "") && <PermissionGuard permission="mosques.approve">
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 text-[11px] text-green-600 border-green-300 hover:bg-green-50 px-2"
+                                  className="h-11 text-xs text-green-600 border-green-300 hover:bg-green-50 px-2.5"
                                   onClick={() => handleApprove(mosque.id)}
                                   disabled={approveMutation.isPending}
+                                  title="اعتماد المسجد"
                                 >
                                   <CheckCircle className="w-3 h-3 ml-1" />
                                   اعتماد
                                 </Button>
+                              </PermissionGuard>}
+                              {!["approved", "rejected"].includes(mosque.approvalStatus || "") && <PermissionGuard permission="mosques.reject">
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 text-[11px] text-red-600 border-red-300 hover:bg-red-50 px-2"
+                                  className="h-11 text-xs text-red-600 border-red-300 hover:bg-red-50 px-2.5"
                                   onClick={() => openRejectDialog(mosque.id)}
                                   disabled={rejectMutation.isPending}
+                                  title="رفض المسجد"
                                 >
                                   <XCircle className="w-3 h-3 ml-1" />
                                   رفض
                                 </Button>
-                              </div>
-                            )}
-                          </PermissionGuard>
+                              </PermissionGuard>}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -546,73 +564,31 @@ export default function Mosques() {
                 </div>
 
                 {/* Pagination UI */}
-                {totalPages > 1 && (
-                  <div className="py-6 flex justify-center border-t border-border/40 bg-slate-50/20 dark:bg-slate-900/10">
-                    <Pagination className="w-auto">
-                      <PaginationContent className="flex-nowrap gap-1 sm:gap-2">
-                        <PaginationItem>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPage((p) => Math.max(1, p - 1))}
-                            disabled={page === 1}
-                            className="gap-1 h-9 px-2 sm:px-4"
-                          >
-                            <ChevronRight className="h-4 w-4" />
-                            <span className="hidden sm:inline">السابق</span>
-                          </Button>
-                        </PaginationItem>
-                        
-                        <div className="flex items-center gap-1">
-                          {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
-                            if (totalPages > 5) {
-                              if (p !== 1 && p !== totalPages && Math.abs(p - page) > 1) {
-                                if (p === 2 && page > 3) return <PaginationItem key={p}><PaginationEllipsis className="w-6" /></PaginationItem>;
-                                if (p === totalPages - 1 && page < totalPages - 2) return <PaginationItem key={p}><PaginationEllipsis className="w-6" /></PaginationItem>;
-                                return null;
-                              }
-                            }
-                            
-                            return (
-                              <PaginationItem key={p}>
-                                <PaginationLink
-                                  onClick={() => setPage(p)}
-                                  isActive={page === p}
-                                  className="cursor-pointer w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm p-0 flex items-center justify-center"
-                                >
-                                  {p}
-                                </PaginationLink>
-                              </PaginationItem>
-                            );
-                          })}
-                        </div>
-
-                        <PaginationItem>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                            disabled={page === totalPages}
-                            className="gap-1 h-9 px-2 sm:px-4"
-                          >
-                            <span className="hidden sm:inline">التالي</span>
-                            <ChevronLeft className="h-4 w-4" />
-                          </Button>
-                        </PaginationItem>
-                      </PaginationContent>
-                    </Pagination>
-                  </div>
-                )}
+                <EnhancedPagination
+                  page={page}
+                  totalPages={totalPages}
+                  onPageChange={(newPage) => {
+                    setPage(newPage);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  totalItems={total}
+                  itemsPerPage={limit}
+                  itemName="مسجد"
+                  itemNamePlural="مساجد"
+                  className="max-sm:px-2 max-sm:[&_button]:px-2 pointer-coarse:[&_button]:min-h-11"
+                />
               </>
             ) : (
               <div className="p-8 text-center">
                 <Building2 className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
                 <p className="text-muted-foreground">لا توجد مساجد مسجلة</p>
-                <Link href="/mosques/new">
-                  <Button className="mt-4 gradient-primary text-white">
-                    إضافة مسجد جديد
-                  </Button>
-                </Link>
+                <PermissionGuard permission="mosques.create">
+                  <Link href="/mosques/new">
+                    <Button className="mt-4 gradient-primary text-white">
+                      إضافة مسجد جديد
+                    </Button>
+                  </Link>
+                </PermissionGuard>
               </div>
             )}
           </CardContent>
@@ -620,8 +596,8 @@ export default function Mosques() {
       </div>
 
       {/* نافذة سبب الرفض */}
-      <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
-        <DialogContent>
+      <Dialog open={rejectDialogOpen && canRejectMosques} onOpenChange={setRejectDialogOpen}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto max-sm:p-4 pointer-coarse:[&_button]:min-h-11">
           <DialogHeader>
             <DialogTitle>رفض المسجد</DialogTitle>
             <DialogDescription>
@@ -652,8 +628,8 @@ export default function Mosques() {
       </Dialog>
 
       {/* نافذة تأكيد الحذف */}
-      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent>
+      <Dialog open={deleteDialogOpen && canDeleteMosques} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto max-sm:p-4 pointer-coarse:[&_button]:min-h-11">
           <DialogHeader>
             <DialogTitle className="text-destructive flex items-center gap-2">
               <Trash2 className="w-5 h-5" />

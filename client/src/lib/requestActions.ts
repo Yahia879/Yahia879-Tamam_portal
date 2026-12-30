@@ -23,6 +23,7 @@ export function getActiveAction(
     requestTrack?: string | null;
     quickReports?: any[];
     userPermissions?: string[];
+    programType?: string | null;
   }
 ): ActiveAction | null {
   const config = ACTION_CONFIGS[currentStage as keyof typeof ACTION_CONFIGS];
@@ -61,11 +62,14 @@ export function getActiveAction(
   let actionButton = 'actionButton' in config ? config.actionButton : undefined;
   let allowedRoles = config.allowedRoles;
 
-  const hasReport = requestData?.quickReports && requestData.quickReports.length > 0;
+  const latestQuickReport = requestData?.quickReports && requestData.quickReports.length > 0
+    ? requestData.quickReports[requestData.quickReports.length - 1]
+    : null;
+  const isQuickReportSubmitted = !!latestQuickReport && latestQuickReport.status !== 'draft' && latestQuickReport.status !== 'reverted';
 
   // تخصيص مرحلة التنفيذ لمسار الاستجابة السريعة
   if (currentStage === 'execution' && requestData?.requestTrack === 'quick_response') {
-    if (hasReport) {
+    if (isQuickReportSubmitted) {
       title = "تم تقديم تقرير الاستجابة السريعة";
       description = "تم تقديم واعتماد تقرير الاستجابة السريعة بنجاح. يمكنك استعراض التفاصيل بالضغط على الزر أدناه.";
       icon = "Zap";
@@ -85,22 +89,23 @@ export function getActiveAction(
       icon = "Zap";
       iconColor = "text-purple-600";
       actionButton = {
-        label: "رفع تقرير الاستجابة السريعة",
+        label: (requestData?.quickReports && requestData.quickReports.length > 0) ? "رفع تقرير الاستجابة السريعة" : "رفع تقرير الاستجابة السريعة",
         redirectUrl: "/requests/:requestId/quick-response",
       };
       
       // الأدوار المسموح لها برفع التقرير في الاستجابة السريعة
-      const allowedQRRoles = ["quick_response"];
+      const allowedQRRoles = ["quick_response", "super_admin", "system_admin", "projects_office", "project_manager"];
       hasRole = Boolean(userRole && allowedQRRoles.includes(userRole)) || hasQuickResponsePerm;
       
-      // يجب أن يكون المستخدم هو المسؤول المسند إليه الطلب
-      isAssignedToUser = Boolean(requestData && requestData.assignedTo === requestData.userId);
+      // المدراء والمسؤول المخصص يمكنهم رفع التقرير
+      const isManagement = Boolean(userRole && ["super_admin", "system_admin", "projects_office"].includes(userRole));
+      isAssignedToUser = isManagement || Boolean(requestData && requestData.assignedTo === requestData.userId);
       allowedRoles = allowedQRRoles;
     }
   }
 
   // تخصيص لمسار الاستجابة السريعة في حالة الإغلاق مع وجود تقرير
-  if (currentStage === 'closed' && requestData?.requestTrack === 'quick_response' && hasReport) {
+  if (currentStage === 'closed' && requestData?.requestTrack === 'quick_response' && isQuickReportSubmitted) {
     title = "تم تقديم تقرير الاستجابة السريعة";
     description = "تم تقديم واعتماد تقرير الاستجابة السريعة بنجاح وإغلاق الطلب. يمكنك استعراض التفاصيل بالضغط على الزر أدناه.";
     icon = "CheckCircle";
@@ -114,6 +119,31 @@ export function getActiveAction(
     hasRole = Boolean(userRole && allowedQRRoles.includes(userRole)) || hasQuickResponsePerm;
     isAssignedToUser = true;
     allowedRoles = allowedQRRoles;
+  }
+
+  // تخصيص لبرنامج سدانة: دراسة وتدقيق الاحتياج والمرحلة الرابعة (تأمين الطلب والتعاقد)
+  if (requestData?.programType === 'sedana') {
+    if (['submitted', 'initial_review', 'technical_eval'].includes(currentStage)) {
+      title = "دراسة وتدقيق الاحتياج السنوي (سدانة)";
+      description = "راجع بنود سلة الاحتياجات السنوية للمسجد واضبط الكميات المعتمدة في الجدول أدناه لاعتمادها والانتقال للتقييم المالي واعتماد العرض.";
+      actionButton = {
+        label: "الانتقال للتقييم المالي واعتماد العرض",
+        nextStage: "financial_eval_and_approval",
+      };
+    } else if (currentStage === 'contracting') {
+      title = "اعتماد نوع التوريد";
+      description = "اختر مسار توريد بنود المشروع لكل مورد: عقد توريد وخدمات، أمر شراء داخلي لإدارة المشتريات، أو خطاب مسؤولية مجتمعية.";
+      icon = "FileSignature";
+      iconColor = "text-cyan-600";
+      actionButton = {
+        label: "تحديد نوع التوريد",
+        redirectUrl: "/requests/:requestId/procurement",
+      };
+    }
+
+    const hasSedanaManage = Boolean((userRole && ['super_admin', 'system_admin'].includes(userRole)) || userPerms.includes("sedana_requests.manage") || userPerms.includes("*"));
+    hasRole = hasSedanaManage;
+    isAssignedToUser = hasSedanaManage;
   }
 
   const canPerformAction = Boolean(hasRole && isAssignedToUser);

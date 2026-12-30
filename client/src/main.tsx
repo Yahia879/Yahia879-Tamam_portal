@@ -9,6 +9,19 @@ import App from "./App";
 import "./index.css";
 
 import { isAuthRedirecting, setAuthRedirecting, setSuspensionMessage } from "@/lib/authGuard";
+import { toast } from "sonner";
+import { installWebRuntimeLog, runtimeLogLink } from "@/lib/runtimeLog";
+
+installWebRuntimeLog();
+
+// اعتراض وتطهير أي رسائل خطأ غامضة مثل "Unexpected token <" أو "Unexpected ..." لتحويلها لرسالة واضحة للمستخدم
+const originalToastError = toast.error;
+(toast as any).error = (message: any, data?: any) => {
+  if (typeof message === "string" && /unexpect|<|syntaxerror|not valid json/i.test(message)) {
+    return originalToastError("حدث خطأ حاول مرة أخرى", data);
+  }
+  return originalToastError(message, data);
+};
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -86,14 +99,54 @@ queryClient.getMutationCache().subscribe(event => {
 
 const trpcClient = trpc.createClient({
   links: [
+    runtimeLogLink,
     httpBatchLink({
       url: "/api/trpc",
+      headers: { "X-Manara-Client": "web" },
       transformer: superjson,
-      fetch(input, init) {
-        return globalThis.fetch(input, {
+      async fetch(input, init) {
+        const response = await globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
         });
+
+        // حماية من خطأ Unexpected token < أو Unable to transform response في حال إرجاع الخادم أو البروكسي صفحة HTML (مثل خطأ 502 أو 500)
+        const contentType = response.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          try {
+            const urlStr = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            const isBatch = urlStr.includes("batch=1");
+            const errorObj = {
+              error: superjson.serialize({
+                message: "حدث خطأ مؤقت في الاستجابة من الخادم، يرجى المحاولة مرة أخرى",
+                code: -32603,
+                data: {
+                  code: "INTERNAL_SERVER_ERROR",
+                  httpStatus: response.status || 500,
+                },
+              }),
+            };
+            let bodyPayload: unknown = errorObj;
+            if (isBatch) {
+              const pathPart = urlStr.split("?")[0] || "";
+              const procSegment = pathPart.split("/api/trpc/")[1] || "";
+              const batchCount = procSegment ? procSegment.split(",").length : 1;
+              bodyPayload = Array.from({ length: Math.max(1, batchCount) }, () => errorObj);
+            }
+            const headers = new Headers({ "content-type": "application/json" });
+            const requestId = response.headers.get("x-request-id");
+            if (requestId) headers.set("x-request-id", requestId);
+            return new Response(JSON.stringify(bodyPayload), {
+              status: response.status >= 400 ? response.status : 500,
+              statusText: response.statusText,
+              headers,
+            });
+          } catch {
+            return response;
+          }
+        }
+
+        return response;
       },
     }),
   ],

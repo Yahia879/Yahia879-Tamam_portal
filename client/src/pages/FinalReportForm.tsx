@@ -12,6 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -19,7 +20,6 @@ import {
   ArrowRight,
   FileText,
   Calendar,
-  DollarSign,
   AlertCircle,
   Loader2,
   XCircle,
@@ -27,8 +27,12 @@ import {
 
 export default function FinalReportForm() {
   const { user } = useAuth();
+  const { data: livePermissions, isLoading: permissionsLoading } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 }, { enabled: !!user, staleTime: 0, refetchOnWindowFocus: true },
+  );
   const search = useSearch();
   const params = new URLSearchParams(search);
+  const isIntervention = params.get("intervene") === "final_report";
   const requestIdStr = params.get("requestId");
   const requestId = requestIdStr ? parseInt(requestIdStr) : null;
   const [, setLocation] = useLocation();
@@ -49,7 +53,7 @@ export default function FinalReportForm() {
 
   // جلب بيانات الطلب
   const { data: request, isLoading: requestLoading } = trpc.requests.getById.useQuery(
-    { id: requestId! },
+    { id: requestId!, ...(isIntervention ? { reportType: "final_report" as const, reportAccess: "intervene" as const } : {}) },
     { enabled: !!requestId }
   );
 
@@ -125,17 +129,33 @@ export default function FinalReportForm() {
     },
   });
 
+  const totalPaidSum = projectPayments
+    .filter((p: any) => p.status === 'paid')
+    .reduce((sum: number, p: any) => sum + parseFloat(p.amount || "0"), 0);
+
+  const hasClosingPayment = projectContracts.some((c: any) => {
+    let sched: any = null;
+    try {
+      sched = typeof c.paymentScheduleJson === "string" ? JSON.parse(c.paymentScheduleJson) : c.paymentScheduleJson;
+    } catch (e) {}
+    return sched?.hasFinalPayment === true;
+  }) || projectPayments.some((p: any) => p.description?.includes("الختامية") || p.description?.includes("ختامية"));
+
   const hasPayments = projectPayments.length > 0;
   const allPaymentsPaid = hasPayments && projectPayments.every((p: any) => p.status === 'paid');
   const paymentsMatchContracts = hasPayments && Math.abs(totalPaymentsSum - totalContractsSum) < 0.01;
 
-  const isTransitionDisabled = request?.currentStage === "execution" && (!allPaymentsPaid || !paymentsMatchContracts);
+  const isTransitionDisabled = request?.currentStage === "execution" && (
+    hasClosingPayment
+      ? totalPaidSum < (totalContractsSum - 0.05)
+      : (!allPaymentsPaid || !paymentsMatchContracts)
+  );
 
   const isNotInExecution = request && request.currentStage !== "execution" && request.currentStage !== "handover";
   
   // التحقق من الصلاحيات والتعيين
-  const userPermissions = (user as any)?.permissions || [];
-  const hasIntervenePerm = userPermissions.includes("pending_reports.intervene");
+  const userPermissions = livePermissions ?? (user as any)?.permissions ?? [];
+  const hasIntervenePerm = userPermissions.includes("pending_reports.intervene_final_report");
   const isAdmin = user && ["super_admin", "system_admin"].includes(user.role);
   const isAssigned = !request?.finalReportAssignedTo || 
                      (user && request.finalReportAssignedTo === user.id) || 
@@ -144,13 +164,13 @@ export default function FinalReportForm() {
   const isCorpComm = user?.role === 'corporate_comm' || 
                      userPermissions.includes("requests.upload_final_report") || 
                      hasIntervenePerm;
-  const hasAccess = isAssigned && isCorpComm;
+  const hasAccess = isIntervention ? hasIntervenePerm : isAssigned && isCorpComm;
 
   const isDisabled = isNotInExecution || isTransitionDisabled || !hasAccess;
 
   // توجيه تلقائي في حالة عدم الصلاحية
   useEffect(() => {
-    if (!requestLoading && !reportsLoading && !projectLoading) {
+    if (!requestLoading && !reportsLoading && !projectLoading && !permissionsLoading) {
       if (isNotInExecution) {
         toast.error("الطلب ليس في مرحلة التنفيذ أو الاستلام");
         setLocation(`/requests/${requestId}`);
@@ -161,7 +181,7 @@ export default function FinalReportForm() {
         setLocation(`/requests/${requestId}`);
       }
     }
-  }, [requestLoading, reportsLoading, projectLoading, isNotInExecution, isTransitionDisabled, request, hasAccess, requestId, setLocation]);
+  }, [requestLoading, reportsLoading, projectLoading, permissionsLoading, isNotInExecution, isTransitionDisabled, request, hasAccess, requestId, setLocation]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,6 +200,7 @@ export default function FinalReportForm() {
     setIsSubmitting(true);
     createFinalReportMutation.mutate({
       requestId,
+      intervention: isIntervention,
       summary: summary.trim(),
       achievements: achievements.trim() || undefined,
       challenges: challenges.trim() || undefined,
@@ -355,7 +376,7 @@ export default function FinalReportForm() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="contractAmount" className="font-semibold flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-purple-600" />
+                  <SaudiRiyal className="w-4 h-4" />
                   تكلفة المشروع <span className="text-red-500">*</span>
                 </Label>
                 <Input
@@ -370,7 +391,7 @@ export default function FinalReportForm() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="totalCost" className="font-semibold flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-green-600" />
+                  <SaudiRiyal className="w-4 h-4" />
                   التكلفة التنفيذ الفعلية <span className="text-red-500">*</span>
                 </Label>
                 <Input

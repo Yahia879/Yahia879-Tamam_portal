@@ -1,5 +1,6 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
+import { isDashboardViewerUser } from "@/lib/dashboardViewer";
 import { useEffect } from "react";
 import RequesterNotesResponseScreen from "./RequesterNotesResponseScreen";
 import RequesterPendingScreen from "./RequesterPendingScreen";
@@ -11,18 +12,22 @@ interface ProtectedRouteProps {
 
 export default function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
   const { user, loading } = useAuth();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
 
   useEffect(() => {
     if (!loading) {
       if (!user) {
-        navigate("/login");
+        const redirectTarget =
+          location && location.startsWith("/") && !location.startsWith("//") && location !== "/"
+            ? `/login?redirect=${encodeURIComponent(location)}`
+            : "/login";
+        navigate(redirectTarget);
       } else if (allowedRoles && !allowedRoles.includes(user.role)) {
         // If they are a requester but the route is not for them, send them to /requester
         if (user.role === "service_requester") {
           navigate("/requester");
         } else {
-          navigate("/dashboard");
+          navigate(isDashboardViewerUser(user) ? "/information-dashboard" : "/dashboard");
         }
       }
     }

@@ -11,40 +11,35 @@ import {
   FolderKanban, 
   Search, 
   ArrowRight,
-  Calendar,
-  DollarSign,
-  Loader2,
-  Plus,
-  Trash2,
-  Building2,
-  CheckCircle2,
-  Building,
-  User,
-  FileText,
-  Sparkles,
-  Layers,
-  AlertTriangle,
-  Check,
-  Coins,
-  FileSpreadsheet,
+  Loader2, 
+  Plus, 
+  Trash2, 
+  Building2, 
+  CheckCircle2, 
+  Building, 
+  Sparkles, 
+  Check, 
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Progress } from "@/components/ui/progress";
+import { projectAccess } from "@shared/projectPermissions";
 
 interface SelectedMosqueItem {
   mosqueId: number;
   mosqueName: string;
   city: string;
   district?: string;
-  allocatedBudget: string;
-  notes: string;
 }
 
 export default function NewMultiMosqueProjectPage() {
   const { user } = useAuth();
+  const { data: permissions = [] } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user, staleTime: 0, refetchInterval: 5000, refetchOnMount: true, refetchOnWindowFocus: true },
+  );
+  const canCreateProject = projectAccess(permissions).canCreate;
   const [, navigate] = useLocation();
 
   // نموذج الخطوات (Step 1 -> Step 2 -> Step 3)
@@ -52,26 +47,21 @@ export default function NewMultiMosqueProjectPage() {
 
   // البيانات العامة
   const [projectName, setProjectName] = useState("");
-  const [projectDescription, setProjectDescription] = useState("");
-  const [donorName, setDonorName] = useState("");
+  const [description, setDescription] = useState("");
+  const [durationDays, setDurationDays] = useState("");
   const [managerId, setManagerId] = useState<string>("");
-  const [totalBudget, setTotalBudget] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [expectedEndDate, setExpectedEndDate] = useState("");
 
   // اختيارات المساجد
   const [mosqueSearchQuery, setMosqueSearchQuery] = useState("");
   const [selectedMosques, setSelectedMosques] = useState<SelectedMosqueItem[]>([]);
 
-  // جلب مدراء المشاريع فقط
+  // جلب المستخدمين الذين يملكون صلاحية التعيين كمدير للمشاريع.
   const { data: usersResponse, isLoading: loadingUsers } = trpc.users.getAll.useQuery({
-    role: "project_manager",
+    permission: "projects.assign_as_manager",
     limit: 100,
     includeAll: true,
   });
-  const managersList = ((usersResponse as any)?.items || (usersResponse as any)?.users || []).filter(
-    (m: any) => m.role === "project_manager"
-  );
+  const managersList = (usersResponse as any)?.items || (usersResponse as any)?.users || [];
 
   // جلب قائمة المساجد
   const { data: mosquesResponse, isLoading: loadingMosques } = trpc.mosques.search.useQuery({
@@ -87,6 +77,7 @@ export default function NewMultiMosqueProjectPage() {
     onSuccess: (res) => {
       toast.success(res.message || "تم إنشاء مشروع لعدة مساجد بنجاح");
       utils.projects.search.invalidate();
+      utils.requests.search.invalidate();
       if (res.projectId) {
         navigate(`/projects/${res.projectId}`);
       } else {
@@ -110,8 +101,6 @@ export default function NewMultiMosqueProjectPage() {
         mosqueName: mosque.name,
         city: mosque.city || "",
         district: mosque.district || "",
-        allocatedBudget: "",
-        notes: "",
       }
     ]);
     toast.success(`تمت إضافة ${mosque.name} إلى القائمة`);
@@ -121,37 +110,19 @@ export default function NewMultiMosqueProjectPage() {
     setSelectedMosques(prev => prev.filter(m => m.mosqueId !== mosqueId));
   };
 
-  const handleUpdateMosqueItem = (mosqueId: number, field: "allocatedBudget" | "notes", value: string) => {
-    setSelectedMosques(prev => prev.map(m => {
-      if (m.mosqueId === mosqueId) {
-        return { ...m, [field]: value };
-      }
-      return m;
-    }));
-  };
-
-  const totalAllocatedBudgetsSum = selectedMosques.reduce((sum, item) => {
-    const val = parseFloat(item.allocatedBudget || "0");
-    return sum + (isNaN(val) ? 0 : val);
-  }, 0);
-
-  const parsedTotalBudget = parseFloat(totalBudget || "0");
-  const remainingBudget = parsedTotalBudget - totalAllocatedBudgetsSum;
-  const budgetAllocationPercentage = parsedTotalBudget > 0 
-    ? Math.min(100, Math.round((totalAllocatedBudgetsSum / parsedTotalBudget) * 100))
-    : 0;
+  const selectedManager = managersList.find((m: any) => m.id.toString() === managerId);
 
   const validateStep1 = () => {
     if (!projectName.trim()) {
       toast.error("يرجى إدخال اسم المشروع");
       return false;
     }
-    if (!donorName.trim()) {
-      toast.error("يرجى إدخال اسم المانح أو الجهة الداعمة");
+    if (!durationDays || isNaN(parseInt(durationDays)) || parseInt(durationDays) <= 0) {
+      toast.error("يرجى إدخال المدة المتوقعة للانتهاء بالأيام");
       return false;
     }
-    if (!totalBudget || isNaN(parsedTotalBudget) || parsedTotalBudget <= 0) {
-      toast.error("يرجى إدخال ميزانية إجمالية صالحة أكبر من صفر");
+    if (!managerId) {
+      toast.error("يرجى اختيار مدير المشروع");
       return false;
     }
     return true;
@@ -162,31 +133,25 @@ export default function NewMultiMosqueProjectPage() {
       toast.error("يجب اختيار مسجد واحد على الأقل للمشروع المباشر");
       return false;
     }
-    if (totalAllocatedBudgetsSum > parsedTotalBudget) {
-      toast.error(`مجموع الميزانيات المخصصة للمساجد (${totalAllocatedBudgetsSum.toLocaleString()} ريال) يتجاوز ميزانية المشروع الإجمالية (${parsedTotalBudget.toLocaleString()} ريال)`);
-      return false;
-    }
     return true;
   };
 
   const handleSubmit = () => {
+    if (!canCreateProject) return;
     if (!validateStep1() || !validateStep2()) return;
 
     createMultiProjectMutation.mutate({
       name: projectName.trim(),
-      description: projectDescription.trim() || undefined,
-      donorName: donorName.trim(),
-      managerId: managerId ? parseInt(managerId) : undefined,
-      budget: parsedTotalBudget,
-      startDate: startDate || undefined,
-      expectedEndDate: expectedEndDate || undefined,
+      description: description.trim() || undefined,
+      managerId: parseInt(managerId),
+      durationDays: parseInt(durationDays),
       mosques: selectedMosques.map(m => ({
         mosqueId: m.mosqueId,
-        allocatedBudget: m.allocatedBudget ? parseFloat(m.allocatedBudget) : undefined,
-        notes: m.notes.trim() || undefined,
       })),
     });
   };
+
+  if (!canCreateProject) return <DashboardLayout><div className="py-16 text-center" dir="rtl">غير مصرح لك بإضافة مشروع متعدد المساجد</div></DashboardLayout>;
 
   return (
     <DashboardLayout>
@@ -252,7 +217,7 @@ export default function NewMultiMosqueProjectPage() {
                   {currentStep > 1 ? <Check className="w-4 h-4" /> : "١"}
                 </div>
                 <span className={`text-xs font-semibold ${currentStep >= 1 ? 'text-primary' : 'text-muted-foreground'}`}>
-                  بيانات المشروع والمانح
+                  بيانات المشروع الأساسية
                 </span>
               </button>
 
@@ -272,7 +237,7 @@ export default function NewMultiMosqueProjectPage() {
                   {currentStep > 2 ? <Check className="w-4 h-4" /> : "٢"}
                 </div>
                 <span className={`text-xs font-semibold ${currentStep >= 2 ? 'text-primary' : 'text-muted-foreground'}`}>
-                  المساجد والشروط
+                  المساجد المشمولة
                 </span>
               </button>
 
@@ -306,20 +271,20 @@ export default function NewMultiMosqueProjectPage() {
               <CardHeader className="bg-muted/30 border-b border-border/40 py-4 px-6 text-right">
                 <CardTitle className="flex items-center gap-2 text-foreground text-base font-bold">
                   <FolderKanban className="h-4.5 w-4.5 text-primary" />
-                  الخطوة 1: البيانات العامة للمشروع والمانح
+                  الخطوة 1: البيانات الأساسية للمشروع
                 </CardTitle>
                 <CardDescription className="text-right text-xs text-muted-foreground">
-                  أدخل المعلومات الأساسية للمشروع واسم المانح والميزانية الإجمالية التقديرية
+                  أدخل المعلومات الأساسية للمشروع والمدة المتوقعة وحدد مدير المشروع المسؤول
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6 pt-6 px-6 text-right">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="space-y-2">
+                  <div className="space-y-2 col-span-1 md:col-span-2">
                     <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       اسم المشروع *
                     </Label>
                     <Input
-                      placeholder="مثال: مشروع صيانة وتكييف مساجد المنطقة الشرقية - الدفعة الأولى"
+                      placeholder="مثال: مشروع صيانة وتكييف مساجد المنطقة الشرقية..."
                       value={projectName}
                       onChange={(e) => setProjectName(e.target.value)}
                       className="h-10 rounded-xl"
@@ -328,43 +293,34 @@ export default function NewMultiMosqueProjectPage() {
 
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      اسم المانح / الجهة الداعمة *
+                      المدة المتوقعة للانتهاء (بالأيام) *
                     </Label>
-                    <Input
-                      placeholder="مثال: أوقاف الشيخ فهد العتيبي / مؤسسة الراجحي الخيرية"
-                      value={donorName}
-                      onChange={(e) => setDonorName(e.target.value)}
-                      className="h-10 rounded-xl"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      الميزانية الإجمالية للمشروع (ريال) *
-                    </Label>
-                    <div className="relative">
-                      <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <div className="relative flex items-center">
                       <Input
                         type="number"
-                        placeholder="مثال: 500000"
-                        value={totalBudget}
-                        onChange={(e) => setTotalBudget(e.target.value)}
-                        className="h-10 rounded-xl pl-10 font-bold"
+                        min="1"
+                        placeholder="مثال: 30"
+                        value={durationDays}
+                        onChange={(e) => setDurationDays(e.target.value)}
+                        className="h-10 rounded-xl pl-12 font-bold"
                       />
+                      <span className="absolute left-3 text-xs text-muted-foreground font-medium pointer-events-none">
+                        يوم
+                      </span>
                     </div>
                   </div>
 
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      مدير المشروع (اختياري)
+                      مدير المشروع *
                     </Label>
-                    <Select value={managerId} onValueChange={setManagerId}>
-                      <SelectTrigger className="h-10 rounded-xl">
+                    <Select dir="rtl" value={managerId} onValueChange={setManagerId}>
+                      <SelectTrigger dir="rtl" className="h-10 rounded-xl w-full text-right">
                         <SelectValue placeholder="اختر مدير المشروع..." />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent dir="rtl">
                         {managersList.map((m: any) => (
-                          <SelectItem key={m.id} value={m.id.toString()}>
+                          <SelectItem key={m.id} value={m.id.toString()} className="text-right justify-end">
                             {m.name}
                           </SelectItem>
                         ))}
@@ -372,34 +328,15 @@ export default function NewMultiMosqueProjectPage() {
                     </Select>
                   </div>
 
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">تاريخ البدء المخطط</Label>
-                    <Input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="h-10 rounded-xl"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">تاريخ الانتهاء المتوقع</Label>
-                    <Input
-                      type="date"
-                      value={expectedEndDate}
-                      onChange={(e) => setExpectedEndDate(e.target.value)}
-                      className="h-10 rounded-xl"
-                    />
-                  </div>
-
-                  <div className="col-span-1 md:col-span-2 space-y-2">
-                    <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">وصف المشروع ونطاق العمل الإجمالي</Label>
+                  <div className="space-y-2 col-span-1 md:col-span-2">
+                    <Label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      وصف الأعمال التي ستنجز خلال المشروع
+                    </Label>
                     <Textarea
-                      rows={3}
-                      placeholder="ادخل وصفاً شاملاً لنطاق الأعمال المطلوبة والشروط للمساجد المشمولة..."
-                      value={projectDescription}
-                      onChange={(e) => setProjectDescription(e.target.value)}
-                      className="rounded-xl"
+                      placeholder="أدخل وصفاً وتفاصيل نطاق الأعمال والمهام التي سيتم إنجازها خلال هذا المشروع..."
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      className="rounded-xl min-h-[90px] resize-y text-sm leading-relaxed"
                     />
                   </div>
                 </div>
@@ -411,7 +348,7 @@ export default function NewMultiMosqueProjectPage() {
                     }}
                     className="gradient-primary text-white font-bold px-8 h-10 rounded-xl gap-2"
                   >
-                    <span>التالي: اختيار المساجد والشروط</span>
+                    <span>التالي: اختيار المساجد المشمولة</span>
                     <ArrowRight className="w-4 h-4 rotate-180" />
                   </Button>
                 </div>
@@ -420,7 +357,7 @@ export default function NewMultiMosqueProjectPage() {
           </div>
         )}
 
-        {/* الخطوة الثانية: حقل الشروط وملاحظات الأعمال ممتد بكامل العرض تحـت اسم كل مسجد */}
+        {/* الخطوة الثانية: اختيار المساجد المشمولة بالمشروع */}
         {currentStep === 2 && (
           <div className="space-y-6">
             <Card className="border-border/60 shadow-sm rounded-xl overflow-hidden bg-white dark:bg-slate-900">
@@ -428,10 +365,10 @@ export default function NewMultiMosqueProjectPage() {
                 <div>
                   <CardTitle className="flex items-center gap-2 text-foreground text-base font-bold">
                     <Building2 className="h-4.5 w-4.5 text-primary" />
-                    الخطوة 2: المساجد والشروط الخاصة بالمشروع
+                    الخطوة 2: المساجد المشمولة بالمشروع
                   </CardTitle>
                   <CardDescription className="text-right text-xs text-muted-foreground">
-                    اختر المساجد من القائمة الجانبية وحدد ميزانية وشروط الأعمال لكل مسجد بسهولة
+                    اختر المساجد من القائمة لإضافتها لجدول المشروع المباشر
                   </CardDescription>
                 </div>
                 <Badge className="bg-primary/10 text-primary border-primary/20 font-bold px-3 py-1 text-xs">
@@ -440,48 +377,11 @@ export default function NewMultiMosqueProjectPage() {
               </CardHeader>
               
               <CardContent className="p-6 space-y-6 text-right">
-                {/* شريط توزيع الميزانية التفاعلي */}
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                    <div className="p-3 bg-white dark:bg-slate-900 rounded-lg border border-border/60 flex items-center justify-between shadow-2xs">
-                      <span className="text-muted-foreground text-xs">ميزانية المشروع الكلية:</span>
-                      <span className="font-bold text-foreground text-sm">{parsedTotalBudget.toLocaleString()} ريال</span>
-                    </div>
-
-                    <div className="p-3 bg-white dark:bg-slate-900 rounded-lg border border-border/60 flex items-center justify-between shadow-2xs">
-                      <span className="text-muted-foreground text-xs">المخصص للمساجد:</span>
-                      <span className="font-bold text-primary text-sm">{totalAllocatedBudgetsSum.toLocaleString()} ريال</span>
-                    </div>
-
-                    <div className="p-3 bg-white dark:bg-slate-900 rounded-lg border border-border/60 flex items-center justify-between shadow-2xs">
-                      <span className="text-muted-foreground text-xs">المتبقي غير المخصص:</span>
-                      <span className={`font-bold text-sm ${remainingBudget < 0 ? 'text-destructive font-black' : 'text-emerald-600'}`}>
-                        {remainingBudget.toLocaleString()} ريال
-                      </span>
-                    </div>
-                  </div>
-
-                  {remainingBudget < 0 && (
-                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs border border-red-200 dark:border-red-900 font-bold">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
-                      <span>تنبيه: إجمالي الميزانيات المخصصة للمساجد يتجاوز الميزانية الإجمالية للمشروع! يُرجى تعديل ميزانيات المساجد.</span>
-                    </div>
-                  )}
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px] text-muted-foreground">
-                      <span>نسبة تخصيص ميزانية المساجد</span>
-                      <span className="font-bold">{budgetAllocationPercentage}%</span>
-                    </div>
-                    <Progress value={budgetAllocationPercentage} className="h-2" />
-                  </div>
-                </div>
-
                 {/* واجهة العرض المقسمة (2 Columns: Search vs Selected Mosques Workspace) */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   
                   {/* العمود الأيمن: البحث عن مسجد وإضافته */}
-                  <div className="lg:col-span-4 bg-muted/20 p-4 rounded-xl border border-border/50 space-y-3">
+                  <div className="lg:col-span-5 bg-muted/20 p-4 rounded-xl border border-border/50 space-y-3">
                     <div className="flex items-center justify-between">
                       <Label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                         <Search className="w-4 h-4 text-primary" />
@@ -543,76 +443,44 @@ export default function NewMultiMosqueProjectPage() {
                     )}
                   </div>
 
-                  {/* العمود الأيسر: مساحة المساجد المضافة مع حقل شروط الأعمال ممتد تحت كل مسجد */}
-                  <div className="lg:col-span-8 space-y-3">
+                  {/* العمود الأيسر: مساحة المساجد المضافة */}
+                  <div className="lg:col-span-7 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-foreground flex items-center gap-2">
                         <Building2 className="w-4 h-4 text-primary" />
                         المساجد المضافة للمشروع ({selectedMosques.length})
                       </h4>
                       {selectedMosques.length > 0 && (
-                        <span className="text-[11px] text-muted-foreground">ادخل الميزانية والشروط المخصصة لكل مسجد</span>
+                        <span className="text-[11px] text-muted-foreground">قائمة المساجد التي سيشملها المشروع</span>
                       )}
                     </div>
 
                     {selectedMosques.length > 0 ? (
-                      <div className="space-y-3">
+                      <div className="space-y-2.5">
                         {selectedMosques.map((item, idx) => (
                           <div 
                             key={item.mosqueId} 
-                            className="p-3.5 border border-border/60 rounded-xl bg-background hover:bg-muted/10 transition-all space-y-2.5 shadow-2xs"
+                            className="p-3 sm:p-3.5 border border-border/60 rounded-xl bg-background hover:bg-muted/10 transition-all flex items-center justify-between gap-3 shadow-2xs"
                           >
-                            {/* السطر الأول: اسم المسجد + الميزانية المخصصة + زر الحذف */}
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/40 pb-2.5">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <span className="font-bold text-foreground text-xs sm:text-sm block truncate">{item.mosqueName}</span>
-                                  <span className="text-[11px] text-muted-foreground">{item.city} {item.district ? `- ${item.district}` : ""}</span>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-auto">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[11px] text-muted-foreground font-semibold whitespace-nowrap">الميزانية:</span>
-                                  <div className="relative">
-                                    <Input
-                                      type="number"
-                                      placeholder="0"
-                                      value={item.allocatedBudget}
-                                      onChange={(e) => handleUpdateMosqueItem(item.mosqueId, "allocatedBudget", e.target.value)}
-                                      className="h-8 w-32 text-xs font-bold pl-9 pr-2.5 rounded-lg"
-                                    />
-                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground font-semibold">ريال</span>
-                                  </div>
-                                </div>
-
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => handleRemoveMosque(item.mosqueId)}
-                                  className="h-8 w-8 text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
-                                  title="حذف المسجد"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </Button>
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="w-7 h-7 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <span className="font-bold text-foreground text-xs sm:text-sm block truncate">{item.mosqueName}</span>
+                                <span className="text-[11px] text-muted-foreground">{item.city} {item.district ? `- ${item.district}` : ""}</span>
                               </div>
                             </div>
 
-                            {/* السطر الثاني: الشروط وملاحظات الأعمال ممتد بكامل العرض لتوفير مساحة كتابة واسعة ورائعة */}
-                            <div className="space-y-1 pt-0.5">
-                              <Label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
-                                الشروط وملاحظات الأعمال للمسجد:
-                              </Label>
-                              <Input
-                                placeholder="أدخل الشروط أو ملاحظات الأعمال المخصصة لهذا المسجد..."
-                                value={item.notes}
-                                onChange={(e) => handleUpdateMosqueItem(item.mosqueId, "notes", e.target.value)}
-                                className="h-9 text-xs rounded-lg bg-slate-50/70 dark:bg-slate-800/40 w-full"
-                              />
-                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleRemoveMosque(item.mosqueId)}
+                              className="h-8 w-8 text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
+                              title="حذف المسجد"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
                           </div>
                         ))}
                       </div>
@@ -671,9 +539,14 @@ export default function NewMultiMosqueProjectPage() {
                     </h4>
                     <div className="space-y-1.5 text-xs">
                       <p><span className="text-muted-foreground">اسم المشروع:</span> <span className="font-bold">{projectName}</span></p>
-                      <p><span className="text-muted-foreground">اسم المانح:</span> <span className="font-bold text-primary">{donorName}</span></p>
-                      <p><span className="text-muted-foreground">الميزانية الإجمالية:</span> <span className="font-bold text-emerald-700">{parsedTotalBudget.toLocaleString()} ريال</span></p>
-                      {projectDescription && <p><span className="text-muted-foreground">الوصف:</span> <span>{projectDescription}</span></p>}
+                      <p><span className="text-muted-foreground">المدة المتوقعة للانتهاء:</span> <span className="font-bold text-primary">{durationDays} يوم</span></p>
+                      <p><span className="text-muted-foreground">مدير المشروع:</span> <span className="font-bold">{selectedManager?.name || "غير محدد"}</span></p>
+                      {description && (
+                        <div className="pt-2 border-t border-border/40 text-[11px]">
+                          <span className="text-muted-foreground block mb-0.5">وصف الأعمال:</span>
+                          <p className="text-foreground leading-relaxed bg-background/50 p-2 rounded-lg border border-border/30 whitespace-pre-wrap">{description}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -683,7 +556,6 @@ export default function NewMultiMosqueProjectPage() {
                     </h4>
                     <div className="space-y-1.5 text-xs">
                       <p><span className="text-muted-foreground">عدد المساجد:</span> <span className="font-bold">{selectedMosques.length} مساجد</span></p>
-                      <p><span className="text-muted-foreground">إجمالي المخصص للمساجد:</span> <span className="font-bold">{totalAllocatedBudgetsSum.toLocaleString()} ريال</span></p>
                       <p><span className="text-muted-foreground">المرحلة الابتدائية للمشروع:</span> <Badge className="bg-yellow-100 text-yellow-800 font-bold">إعداد جدول الكميات (مباشر)</Badge></p>
                     </div>
                   </div>
@@ -691,18 +563,20 @@ export default function NewMultiMosqueProjectPage() {
 
                 {/* قائمة المساجد للمراجعة */}
                 <div className="space-y-2 border border-border/40 rounded-xl overflow-hidden">
-                  <div className="bg-muted/40 p-3 font-bold text-xs">قائمة المساجد والميزانيات والشروط المخصصة:</div>
+                  <div className="bg-muted/40 p-3 font-bold text-xs">قائمة المساجد المشمولة بالمشروع:</div>
                   <div className="divide-y divide-border/40 max-h-60 overflow-y-auto">
                     {selectedMosques.map((item, idx) => (
                       <div key={item.mosqueId} className="p-3 flex items-center justify-between text-xs">
-                        <div>
-                          <span className="font-bold ml-2">{idx + 1}. {item.mosqueName}</span>
-                          <span className="text-muted-foreground">({item.city})</span>
-                          {item.notes && <span className="text-muted-foreground text-[11px] block mt-0.5">الشروط: {item.notes}</span>}
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="font-bold">{item.mosqueName}</span>
+                          <span className="text-muted-foreground">({item.city}{item.district ? ` - ${item.district}` : ""})</span>
                         </div>
-                        <div className="font-bold text-primary shrink-0">
-                          {item.allocatedBudget ? `${parseFloat(item.allocatedBudget).toLocaleString()} ريال` : "غير محددة"}
-                        </div>
+                        <Badge variant="outline" className="text-[11px] font-medium text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200">
+                          مشمول بالمشروع
+                        </Badge>
                       </div>
                     ))}
                   </div>

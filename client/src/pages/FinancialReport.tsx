@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
+import { usePermission } from "@/hooks/usePermission";
 import { motion } from "framer-motion";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
@@ -9,8 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import {
-  DollarSign,
   FileText,
   ScrollText,
   Wallet,
@@ -63,9 +64,12 @@ const REQUEST_STATUS_MAP: Record<string, { label: string; color: string }> = {
 
 const ORDER_STATUS_MAP: Record<string, { label: string; color: string }> = {
   pending: { label: "قيد الاعتماد", color: "#eab308" },
+  pending_executive: { label: "قيد اعتماد الإدارة", color: "#f59e0b" },
   approved: { label: "معتمد", color: "#3b82f6" },
+  executed: { label: "منفذ", color: "#10b981" },
   rejected: { label: "مرفوض", color: "#ef4444" },
   edited: { label: "تم التعديل", color: "#f97316" },
+  draft: { label: "مسودة", color: "#64748b" },
 };
 
 const RECEIPT_STATUS_MAP: Record<string, { label: string; color: string }> = {
@@ -207,28 +211,49 @@ const CustomPieOrdersStatusTooltip = ({ active, payload }: any) => {
   return null;
 };
 
-export default function FinancialReport() {
+export default function FinancialReport({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
-  const [activeTab, setActiveTab] = useState("projects");
   const [receiptVoucherSearch, setReceiptVoucherSearch] = useState<string>("");
 
   const userPermissions: string[] = (user as any)?.permissions ?? [];
-  const isSuperOrSystemAdmin = ["super_admin", "system_admin"].includes(user?.role || "");
-  const canView = isSuperOrSystemAdmin || userPermissions.includes("financial_reports.view");
-  const canExport = isSuperOrSystemAdmin || userPermissions.includes("financial_reports.export");
+  const canViewProjects = usePermission("financial_reports.projects");
+  const canViewContracts = usePermission("financial_reports.contracts");
+  const canViewRequests = usePermission("financial_reports.disbursements");
+  const canViewOrders = usePermission("financial_reports.disbursement_orders");
+  const canViewReceiptVouchers = usePermission("financial_reports.receipt_vouchers");
+  const canExport = usePermission("financial_reports.export");
+
+  const hasDashboardView = usePermission("information_dashboard") || 
+                           usePermission("information_dashboard.view") || 
+                           usePermission("information_dashboard.financial") ||
+                           usePermission("analytics_hub.financial_report") ||
+                           user?.role === "dashboard_viewer";
+  const canView = canViewProjects || canViewContracts || canViewRequests || canViewOrders || canViewReceiptVouchers || canExport || (embedded && hasDashboardView);
+
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (embedded && canViewContracts) return "contracts";
+    if (canViewProjects) return "projects";
+    if (canViewContracts) return "contracts";
+    if (canViewRequests) return "requests";
+    if (canViewOrders) return "orders";
+    if (canViewReceiptVouchers) return "receipt_vouchers";
+    return "projects";
+  });
 
   useEffect(() => {
-    if (user && !canView) {
+    if (!embedded && user && !canView) {
       setLocation("/403");
     }
-  }, [user, canView, setLocation]);
+  }, [user, canView, setLocation, embedded]);
 
   // جلب بيانات التقرير المالي
   const { data: reportData, isLoading } = trpc.disbursements.getFinancialReport.useQuery({});
 
   // جلب كافة سندات القبض للتبويب الجديد
-  const { data: allReceiptVouchers = [] } = trpc.projects.getAllReceiptVouchers.useQuery();
+  const { data: allReceiptVouchers = [] } = trpc.projects.getAllReceiptVouchers.useQuery(undefined, {
+    enabled: canViewReceiptVouchers,
+  });
 
   // تنسيق المبالغ
   const formatAmount = (amount: number) => {
@@ -275,7 +300,7 @@ export default function FinancialReport() {
     csvContent += `"أوامر الصرف حسب الحالة"\n`;
     csvContent += `"الحالة","عدد أوامر الصرف","إجمالي المبالغ"\n`;
     const filteredOrders = (reportData.ordersByStatus || [])
-      .filter((item: any) => ["approved", "pending", "rejected", "edited"].includes(item.status));
+      .filter((item: any) => ["approved", "pending", "rejected", "edited", "executed", "pending_executive"].includes(item.status));
     if (filteredOrders.length > 0) {
       filteredOrders.forEach((item: any) => {
         const label = ORDER_STATUS_MAP[item.status]?.label || item.status;
@@ -377,7 +402,7 @@ export default function FinancialReport() {
   const ordersByStatusData = useMemo(() => {
     if (!reportData?.ordersByStatus) return [];
     return reportData.ordersByStatus
-      .filter((item: any) => ["approved", "pending", "rejected", "edited"].includes(item.status))
+      .filter((item: any) => ["approved", "pending", "rejected", "edited", "executed", "pending_executive"].includes(item.status))
       .map((item: any) => {
         const statusInfo = ORDER_STATUS_MAP[item.status || "pending"] || { label: item.status, color: "#cbd5e1" };
         return {
@@ -455,35 +480,49 @@ export default function FinancialReport() {
     }));
   }, [allReceiptVouchers]);
 
+  const availableTabs = useMemo(() => [
+    ...(!embedded && canViewProjects ? [{ id: "projects", label: "المشاريع", count: reportData?.byProject?.length || 0, icon: Folder, activeColor: "from-primary to-teal-600" }] : []),
+    ...(canViewContracts ? [{ id: "contracts", label: "العقود", count: summary?.totalContracts || 0, icon: ScrollText, activeColor: "from-primary to-teal-600" }] : []),
+    ...(canViewRequests ? [{ id: "requests", label: "طلبات الصرف", count: summary?.totalRequests || 0, icon: FileText, activeColor: "from-primary to-teal-600" }] : []),
+    ...(canViewOrders ? [{ id: "orders", label: "أوامر الصرف", count: summary?.totalOrders || 0, icon: Wallet, activeColor: "from-primary to-teal-600" }] : []),
+    ...(canViewReceiptVouchers ? [{ id: "receipt_vouchers", label: "سندات القبض", count: receiptVouchersSummary.totalCount, icon: Receipt, activeColor: "from-emerald-600 to-teal-600" }] : []),
+  ], [embedded, canViewProjects, canViewContracts, canViewRequests, canViewOrders, canViewReceiptVouchers, reportData?.byProject?.length, summary?.totalContracts, summary?.totalRequests, summary?.totalOrders, receiptVouchersSummary.totalCount]);
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some(t => t.id === activeTab)) {
+      setActiveTab(availableTabs[0].id);
+    }
+  }, [availableTabs, activeTab]);
+
   if (!user || !canView) {
     return null;
   }
 
   if (isLoading) {
-    return (
-      <DashboardLayout>
-        <div className="flex items-center justify-center h-64">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
-            <p className="mt-4 text-muted-foreground">جاري تحميل التقرير...</p>
-          </div>
+    const loadingContent = (
+      <div className="flex items-center justify-center h-64">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+          <p className="mt-4 text-muted-foreground">جاري تحميل التقرير...</p>
         </div>
-      </DashboardLayout>
+      </div>
     );
+    return embedded ? loadingContent : <DashboardLayout tabletNavigation>{loadingContent}</DashboardLayout>;
   }
 
-  return (
-    <DashboardLayout>
-      <div className="space-y-6 print:space-y-4">
-        {/* العنوان */}
+  const content = (
+    <div className={`w-full min-w-0 space-y-6 overflow-x-hidden print:space-y-4 ${embedded ? "" : "max-w-7xl mx-auto px-3 sm:px-6 lg:px-8"}`}>
+        {!embedded && (
+          <>
+{/* العنوان */}
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between print:hidden">
           <div>
-            <h1 className="text-2xl font-bold">التقرير المالي الشامل</h1>
-            <p className="text-muted-foreground">ملخص المصروفات وأوامر الصرف</p>
+            <h1 className="text-xl sm:text-2xl font-bold">التقرير المالي الشامل</h1>
+            <p className="text-xs sm:text-sm text-muted-foreground">ملخص المصروفات وأوامر الصرف</p>
           </div>
           {canExport && (
             <div className="flex gap-2">
-              <Button onClick={handleExportExcel} className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white border-0 shadow-sm transition-all duration-200">
+              <Button onClick={handleExportExcel} className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white border-0 shadow-sm transition-all duration-200 min-h-9 max-lg:min-h-10">
                 <Download className="ml-2 h-4 w-4" />
                 تصدير Excel
               </Button>
@@ -498,7 +537,7 @@ export default function FinancialReport() {
         </div>
 
         {/* بطاقات الإحصائيات الرئيسية */}
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3.5 sm:gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
           {/* كرت إجمالي طلبات الصرف */}
           <Card className="border-0 shadow-md bg-gradient-to-br from-blue-50/50 to-indigo-50/30 dark:from-blue-950/20 dark:to-indigo-950/10 hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
@@ -508,7 +547,7 @@ export default function FinancialReport() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-extrabold text-blue-950 dark:text-blue-100 tracking-tight">
+              <div className="text-2xl sm:text-3xl font-extrabold text-blue-950 dark:text-blue-100 tracking-tight tabular-nums">
                 {summary?.totalRequests || 0}
                 <span className="text-xs font-normal text-muted-foreground mr-1.5">(طلب)</span>
               </div>
@@ -524,7 +563,7 @@ export default function FinancialReport() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-extrabold text-amber-950 dark:text-amber-100 tracking-tight">
+              <div className="text-2xl sm:text-3xl font-extrabold text-amber-950 dark:text-amber-100 tracking-tight tabular-nums">
                 {summary?.totalContracts || 0}
                 <span className="text-xs font-normal text-muted-foreground mr-1.5">(عقد)</span>
               </div>
@@ -540,7 +579,7 @@ export default function FinancialReport() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-extrabold text-purple-950 dark:text-purple-100 tracking-tight">
+              <div className="text-2xl sm:text-3xl font-extrabold text-purple-950 dark:text-purple-100 tracking-tight tabular-nums">
                 {summary?.totalOrders || 0}
                 <span className="text-xs font-normal text-muted-foreground mr-1.5">(أمر)</span>
               </div>
@@ -552,28 +591,25 @@ export default function FinancialReport() {
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
               <CardTitle className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">المبالغ التي صرفت</CardTitle>
               <div className="p-2 bg-emerald-100/80 dark:bg-emerald-900/40 rounded-xl text-emerald-600 dark:text-emerald-300">
-                <DollarSign className="h-5 w-5" />
+                <SaudiRiyal className="h-5 w-5" />
               </div>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-extrabold text-emerald-950 dark:text-emerald-100 tracking-tight flex items-baseline">
+              <div className="text-2xl sm:text-3xl font-extrabold text-emerald-950 dark:text-emerald-100 tracking-tight flex items-center gap-1.5 break-all tabular-nums min-w-0">
                 {formatAmount(summary?.totalOrderAmount || 0)}
-                <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 mr-1.5">ريال</span>
+                <SaudiRiyal className="w-4 h-4 self-center" />
               </div>
             </CardContent>
           </Card>
         </div>
+          </>
+        )}
 
         {/* أسلوب التبويبات الفاخر المطور */}
-        <div className="flex justify-start mb-8 print:hidden">
-          <div className="flex p-1.5 bg-slate-100/70 dark:bg-slate-900/50 backdrop-blur-xl rounded-2xl border border-slate-200/60 dark:border-slate-800/50 shadow-inner gap-1.5 max-w-full overflow-x-auto no-scrollbar">
-            {[
-              { id: "projects", label: "المشاريع", count: reportData?.byProject?.length || 0, icon: Folder, activeColor: "from-primary to-teal-600" },
-              { id: "contracts", label: "العقود", count: summary?.totalContracts || 0, icon: ScrollText, activeColor: "from-primary to-teal-600" },
-              { id: "requests", label: "طلبات الصرف", count: summary?.totalRequests || 0, icon: FileText, activeColor: "from-primary to-teal-600" },
-              { id: "orders", label: "أوامر الصرف", count: summary?.totalOrders || 0, icon: Wallet, activeColor: "from-primary to-teal-600" },
-              { id: "receipt_vouchers", label: "سندات القبض", count: receiptVouchersSummary.totalCount, icon: Receipt, activeColor: "from-emerald-600 to-teal-600" },
-            ].map((tab) => {
+        {availableTabs.length > 0 && (
+        <div className="flex justify-start mb-6 sm:mb-8 print:hidden overflow-x-auto pb-1">
+          <div className="flex p-1.5 bg-slate-100/70 dark:bg-slate-900/50 backdrop-blur-xl rounded-2xl border border-slate-200/60 dark:border-slate-800/50 shadow-inner gap-1.5 min-w-full sm:min-w-0 sm:max-w-full overflow-x-auto no-scrollbar">
+            {availableTabs.map((tab) => {
               const IsActive = activeTab === tab.id;
               const Icon = tab.icon;
               return (
@@ -611,10 +647,12 @@ export default function FinancialReport() {
             })}
           </div>
         </div>
+        )}
 
         <Tabs dir="rtl" value={activeTab} onValueChange={setActiveTab} className="print:hidden">
           {/* تبويب المشاريع */}
-          <TabsContent value="projects" className="space-y-6">
+          {!embedded && canViewProjects && (
+            <TabsContent value="projects" className="space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
@@ -634,7 +672,65 @@ export default function FinancialReport() {
                   </div>
                 </CardHeader>
                 <CardContent className="p-0">
-                  <div className="overflow-x-auto">
+                  {/* عرض البطاقات للموبايل والآيباد العمودي */}
+                  <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/60 p-3 sm:p-4 space-y-3">
+                    {reportData?.byProject && reportData.byProject.length > 0 ? (
+                      reportData.byProject.map((project: any) => {
+                        const contractAmount = Number(project.contractAmount || 0);
+                        const associationValue = Number(project.associationValue || 0);
+                        const totalProjectValue = contractAmount + associationValue;
+                        return (
+                          <div key={`m-proj-${project.projectId}`} className="p-3.5 rounded-xl border border-border/70 bg-card space-y-2.5 shadow-2xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20">
+                                {project.projectNumber || "-"}
+                              </span>
+                              <Badge className="bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/30 font-bold px-2 py-0.5 text-xs">
+                                نسبة الجمعية: {project.managementPercentage || 0}%
+                              </Badge>
+                            </div>
+
+                            <p className="font-bold text-foreground text-sm">
+                              {project.projectName}
+                            </p>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-border/50">
+                              <div className="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40">
+                                <span className="text-[11px] text-muted-foreground block">قيمة الجمعية:</span>
+                                <span className="font-bold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
+                                  {associationValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  <SaudiRiyal className="w-3 h-3 inline" />
+                                </span>
+                              </div>
+
+                              <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/40">
+                                <span className="text-[11px] text-muted-foreground block">قيمة العقد:</span>
+                                <span className="font-bold text-foreground inline-flex items-center gap-1">
+                                  {contractAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  <SaudiRiyal className="w-3 h-3 inline" />
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between p-2 rounded-lg bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 text-xs font-bold">
+                              <span className="text-blue-900 dark:text-blue-200">الإجمالي للمشروع:</span>
+                              <span className="text-blue-700 dark:text-blue-300 font-extrabold inline-flex items-center gap-1">
+                                {totalProjectValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="py-8 text-center text-muted-foreground text-xs">
+                        لا توجد مشاريع مسجلة حالياً
+                      </div>
+                    )}
+                  </div>
+
+                  {/* عرض الجدول للشاشات المتوسطة والكبيرة */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-right border-collapse">
                       <thead>
                         <tr className="bg-slate-50/75 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 text-xs font-bold border-b border-slate-100 dark:border-slate-800">
@@ -669,13 +765,22 @@ export default function FinancialReport() {
                                   </Badge>
                                 </td>
                                 <td className="py-4 px-6 text-left font-bold text-amber-600 dark:text-amber-400">
-                                  {associationValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال
+                                  <span className="inline-flex items-center gap-1">
+                                    {associationValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                                  </span>
                                 </td>
                                 <td className="py-4 px-6 text-left font-semibold text-slate-700 dark:text-slate-300">
-                                  {contractAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال
+                                  <span className="inline-flex items-center gap-1">
+                                    {contractAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                                  </span>
                                 </td>
                                 <td className="py-4 px-6 text-left font-bold text-blue-600 dark:text-blue-400">
-                                  {totalProjectValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال
+                                  <span className="inline-flex items-center gap-1">
+                                    {totalProjectValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                                  </span>
                                 </td>
                               </tr>
                             );
@@ -694,8 +799,10 @@ export default function FinancialReport() {
               </Card>
             </motion.div>
           </TabsContent>
+          )}
 
           {/* تبويب العقود */}
+          {canViewContracts && (
           <TabsContent value="contracts" className="space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 15 }}
@@ -704,7 +811,7 @@ export default function FinancialReport() {
               className="space-y-6"
             >
               {/* رسوم بيانية للعقود */}
-              <div className="grid gap-6 md:grid-cols-2">
+              <div className="grid gap-4 sm:gap-6 grid-cols-1 lg:grid-cols-2">
                 {/* مخطط سير العقود عبر الأيام */}
                 <Card className="border-0 shadow-sm bg-white dark:bg-slate-900 overflow-hidden">
                   <CardHeader className="pb-2">
@@ -813,8 +920,10 @@ export default function FinancialReport() {
               </div>
             </motion.div>
           </TabsContent>
+          )}
 
           {/* تبويب طلبات الصرف */}
+          {canViewRequests && (
           <TabsContent value="requests" className="space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 15 }}
@@ -823,7 +932,7 @@ export default function FinancialReport() {
               className="space-y-6"
             >
               {/* رسوم بيانية لطلبات الصرف */}
-              <div className="grid gap-6 md:grid-cols-2">
+              <div className="grid gap-4 sm:gap-6 grid-cols-1 lg:grid-cols-2">
                 {/* مخطط سير طلبات الصرف عبر الأيام */}
                 <Card className="border-0 shadow-sm bg-white dark:bg-slate-900 overflow-hidden">
                   <CardHeader className="pb-2">
@@ -932,8 +1041,10 @@ export default function FinancialReport() {
               </div>
             </motion.div>
           </TabsContent>
+          )}
 
           {/* تبويب أوامر الصرف */}
+          {canViewOrders && (
           <TabsContent value="orders" className="space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 15 }}
@@ -942,7 +1053,7 @@ export default function FinancialReport() {
               className="space-y-6"
             >
               {/* رسوم بيانية لأوامر الصرف */}
-              <div className="grid gap-6 md:grid-cols-2">
+              <div className="grid gap-4 sm:gap-6 grid-cols-1 lg:grid-cols-2">
                 {/* مخطط سير أوامر الصرف عبر الأيام */}
                 <Card className="border-0 shadow-sm bg-white dark:bg-slate-900 overflow-hidden">
                   <CardHeader className="pb-2">
@@ -1051,8 +1162,10 @@ export default function FinancialReport() {
               </div>
             </motion.div>
           </TabsContent>
+          )}
 
           {/* تبويب سندات القبض */}
+          {canViewReceiptVouchers && (
           <TabsContent value="receipt_vouchers" className="space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 15 }}
@@ -1061,7 +1174,7 @@ export default function FinancialReport() {
               className="space-y-6"
             >
               {/* رسوم بيانية لسندات القبض */}
-              <div className="grid gap-6 md:grid-cols-2">
+              <div className="grid gap-4 sm:gap-6 grid-cols-1 lg:grid-cols-2">
                 {/* مخطط سير سندات القبض عبر الأيام */}
                 <Card className="border-0 shadow-sm bg-white dark:bg-slate-900 overflow-hidden">
                   <CardHeader className="pb-2">
@@ -1170,6 +1283,7 @@ export default function FinancialReport() {
               </div>
             </motion.div>
           </TabsContent>
+          )}
         </Tabs>
 
         {/* قسم الطباعة */}
@@ -1196,9 +1310,24 @@ export default function FinancialReport() {
                     <tr key={project.projectId}>
                       <td className="border p-2">{project.projectName}</td>
                       <td className="border p-2 text-center">{project.managementPercentage || 0}%</td>
-                      <td className="border p-2 text-left">{associationValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال</td>
-                      <td className="border p-2 text-left">{contractAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال</td>
-                      <td className="border p-2 text-left">{totalProjectValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ريال</td>
+                      <td className="border p-2 text-left">
+                        <span className="inline-flex items-center gap-1">
+                          {associationValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                        </span>
+                      </td>
+                      <td className="border p-2 text-left">
+                        <span className="inline-flex items-center gap-1">
+                          {contractAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                        </span>
+                      </td>
+                      <td className="border p-2 text-left">
+                        <span className="inline-flex items-center gap-1">
+                          {totalProjectValue.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                        </span>
+                      </td>
                     </tr>
                   );
                 })}
@@ -1222,7 +1351,12 @@ export default function FinancialReport() {
                   <tr key={item.status}>
                     <td className="border p-2">{STATUS_MAP[item.status || "draft"]?.label}</td>
                     <td className="border p-2">{item.count}</td>
-                    <td className="border p-2">{formatAmount(Number(item.totalAmount))} ريال</td>
+                    <td className="border p-2">
+                      <span className="inline-flex items-center gap-1">
+                        {formatAmount(Number(item.totalAmount))}
+                        <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1230,6 +1364,15 @@ export default function FinancialReport() {
           </div>
         </div>
       </div>
+    );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <DashboardLayout tabletNavigation>
+      {content}
     </DashboardLayout>
   );
 }

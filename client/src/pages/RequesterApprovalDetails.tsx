@@ -1,10 +1,11 @@
-import DashboardLayout from "@/components/DashboardLayout";
+﻿import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
 import { usePermission } from "@/hooks/usePermission";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useLocation } from "wouter";
 import {
   User,
@@ -23,7 +24,25 @@ import {
   Minimize2,
   Edit,
   Loader2,
+  Building2,
+  ExternalLink,
+  Users,
+  Trash2,
+  Star,
+  Layers,
+  AlertCircle,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { PROGRAM_LABELS, STAGE_LABELS } from "@shared/constants";
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -49,6 +68,36 @@ const statusConfig: Record<string, { label: string; color: string; icon: React.E
   blocked: { label: "محظور", color: "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400", icon: XCircle },
 };
 
+const mosqueApprovalConfig: Record<string, { label: string; className: string }> = {
+  pending: { label: "قيد المراجعة", className: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200" },
+  approved: { label: "معتمد", className: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400 border-green-200" },
+  rejected: { label: "مرفوض", className: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400 border-red-200" },
+};
+
+const requestStatusConfig: Record<string, { label: string; className: string }> = {
+  pending: { label: "قيد المراجعة", className: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200" },
+  in_progress: { label: "قيد التنفيذ", className: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 border-blue-200" },
+  completed: { label: "مكتمل", className: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400 border-green-200" },
+  rejected: { label: "مرفوض", className: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400 border-red-200" },
+  cancelled: { label: "ملغي", className: "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400 border-gray-200" },
+};
+
+import { calculateBeneficiarySLA } from "@/lib/slaHelper";
+
+const formatDateEnglish = (dateStr: string | Date | null | undefined) => {
+  if (!dateStr) return "—";
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return "—";
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}/${month}/${day}`;
+  } catch {
+    return "—";
+  }
+};
+
 interface RequesterApprovalDetailsProps {
   params: {
     id: string;
@@ -59,10 +108,13 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
   const userId = parseInt(params.id);
   const [, navigate] = useLocation();
   const { user: currentUser } = useAuth();
-  const hasApprovePermission = usePermission("requesters.approve");
-  const canApprove = hasApprovePermission;
+  const canViewDetails = usePermission("requester_accounts.view_details");
+  const canApprove = usePermission("requester_accounts.approve");
+  const canDelete = usePermission("requester_accounts.delete");
   const hasEditPermission = usePermission("users.edit");
   const canEdit = hasEditPermission || ["super_admin", "system_admin"].includes(currentUser?.role || "");
+
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const [fullscreenUrl, setFullscreenUrl] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
@@ -80,11 +132,21 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
   const [editRequesterType, setEditRequesterType] = useState("");
   const [editCustomRequesterType, setEditCustomRequesterType] = useState("");
   const [editCreatedAt, setEditCreatedAt] = useState("");
+  const [requestFilter, setRequestFilter] = useState<"all" | "active" | "previous" | "rejected">("all");
+  const [activeTab, setActiveTab] = useState<"profile" | "mosques" | "requests" | "evaluations">("profile");
 
   const { data: user, isLoading, refetch } = trpc.users.getById.useQuery(
     { id: userId },
-    { enabled: !isNaN(userId) }
+    { enabled: !isNaN(userId) && canViewDetails }
   );
+
+  const { data: activityData, isLoading: isLoadingActivity } = trpc.users.getRequesterRelatedActivity.useQuery(
+    { userId },
+    { enabled: !isNaN(userId) && canViewDetails }
+  );
+
+  const { data: slaSettingsData } = trpc.escalation.getSettings.useQuery();
+  const allowedDays = slaSettingsData?.beneficiarySLA?.durationDays ?? 3;
 
   // Fetch categories for cities list
   const { data: allCategories = [] } = trpc.categories.getAllCategories.useQuery();
@@ -171,9 +233,48 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
     },
   });
 
+  const deleteUserMutation = trpc.users.delete.useMutation({
+    onSuccess: async () => {
+      toast.success("تم حذف حساب المستفيد بنجاح");
+      await utils.users.getAll.invalidate();
+      navigate("/requester-approvals");
+    },
+    onError: (err: any) => {
+      toast.error(err.message || "حدث خطأ أثناء حذف الحساب");
+    },
+  });
+
+  if (!canViewDetails) {
+    return (
+      <DashboardLayout tabletNavigation>
+        <div className="flex flex-col items-center justify-center py-20 gap-4 px-6 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/30 flex items-center justify-center">
+            <Shield className="w-8 h-8 text-amber-600 dark:text-amber-400" />
+          </div>
+          <div className="space-y-1">
+            <p className="font-semibold text-foreground text-lg">غير مصرح لك بالوصول</p>
+            <p className="text-muted-foreground text-sm">ليس لديك صلاحية عرض تفاصيل حساب طالب الخدمة.</p>
+          </div>
+          <Button onClick={() => navigate("/requester-approvals")} variant="outline" className="mt-2 font-bold gap-2">
+            <ArrowRight className="w-4 h-4" />
+            العودة للقائمة
+          </Button>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  const isApprovedUser = user?.status === "active";
+
+  useEffect(() => {
+    if (!isApprovedUser && activeTab !== "profile") {
+      setActiveTab("profile");
+    }
+  }, [isApprovedUser, activeTab]);
+
   if (isLoading) {
     return (
-      <DashboardLayout>
+      <DashboardLayout tabletNavigation>
         <div className="flex flex-col items-center justify-center py-20 gap-3">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary"></div>
           <p className="text-muted-foreground text-sm animate-pulse">جاري تحميل تفاصيل الحساب...</p>
@@ -184,7 +285,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
 
   if (!user || user.role !== "service_requester") {
     return (
-      <DashboardLayout>
+      <DashboardLayout tabletNavigation>
         <div className="flex flex-col items-center justify-center py-20 gap-4 px-6 text-center">
           <div className="w-16 h-16 rounded-2xl bg-red-100 dark:bg-red-950/30 flex items-center justify-center">
             <XCircle className="w-8 h-8 text-red-600 dark:text-red-400" />
@@ -214,23 +315,23 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
   const isRejectionResponseImage = user.rejectionResponse ? /\.(jpg|jpeg|png|webp)$/i.test(user.rejectionResponse) : false;
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6 max-w-5xl px-4 sm:px-0" dir="rtl">
+    <DashboardLayout tabletNavigation>
+      <div className="w-full min-w-0 max-w-5xl mx-auto px-3 sm:px-6 py-2 sm:py-4 space-y-5 sm:space-y-6 overflow-x-hidden" dir="rtl">
         {/* رأس الصفحة مع زر العودة */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 sm:gap-4 text-right min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-start sm:items-center gap-3 sm:gap-4 text-right min-w-0">
             <Button
               variant="ghost"
               size="icon"
               onClick={() => navigate("/requester-approvals")}
-              className="rounded-full hover:bg-slate-100 transition-colors shrink-0 h-9 w-9 sm:h-10 sm:w-10"
+              className="rounded-full hover:bg-slate-100 transition-colors shrink-0 h-10 w-10"
             >
               <ArrowRight className="h-5 w-5 text-slate-600 dark:text-slate-400" />
             </Button>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-foreground flex items-center gap-2">
-                <User className="w-5.5 h-5.5 text-primary" />
-                تفاصيل حساب طالب الخدمة
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-2xl font-bold text-foreground flex items-center gap-2">
+                <User className="w-5 h-5 text-primary shrink-0" />
+                <span className="truncate">تفاصيل حساب طالب الخدمة</span>
               </h1>
               <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
                 مراجعة بيانات المستخدم والملف المرفق لإثبات الصفة
@@ -238,7 +339,20 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {(user.status ?? "pending") === "pending" && user.createdAt && (() => {
+              const slaInfo = calculateBeneficiarySLA(user.createdAt, allowedDays);
+              return (
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold shadow-2xs ${
+                  slaInfo.isDelayed
+                    ? "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200/90 dark:border-rose-800/80"
+                    : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-800/80"
+                }`}>
+                  <Clock className={`w-3.5 h-3.5 shrink-0 ${slaInfo.isDelayed ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400"}`} />
+                  {slaInfo.isDelayed ? `متأخر ${slaInfo.delayText}` : `ضمن المهلة (${slaInfo.elapsedText})`}
+                </span>
+              );
+            })()}
             <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${statusInfo?.color ?? ""}`}>
               <StatusIcon className="w-3.5 h-3.5" />
               {statusInfo?.label ?? user.status}
@@ -246,12 +360,68 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
           </div>
         </div>
 
+        <Tabs
+          value={isApprovedUser ? activeTab : "profile"}
+          onValueChange={(v) => setActiveTab(v as "profile" | "mosques" | "requests" | "evaluations")}
+          className="space-y-0"
+          dir="rtl"
+        >
+          <div
+            aria-hidden={!isApprovedUser}
+            className={`overflow-hidden transition-all duration-300 ease-in-out ${
+              isApprovedUser
+                ? "max-h-40 opacity-100 translate-y-0 mb-5"
+                : "max-h-0 opacity-0 -translate-y-2 pointer-events-none mb-0"
+            }`}
+          >
+            <TabsList className="grid w-full grid-cols-2 md:grid-cols-4 h-auto gap-1.5 bg-slate-100/80 dark:bg-slate-900/70 p-1.5 rounded-2xl border border-slate-200/70 dark:border-slate-800">
+              <TabsTrigger
+                value="profile"
+                className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-xs cursor-pointer"
+              >
+                <User className="w-4 h-4 text-primary" />
+                <span>معلومات المستفيد</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="mosques"
+                className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-xs cursor-pointer"
+              >
+                <Building2 className="w-4 h-4 text-teal-600" />
+                <span>المساجد المرتبطة</span>
+                <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-bold">
+                  {activityData?.mosques?.length || 0}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger
+                value="requests"
+                className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-xs cursor-pointer"
+              >
+                <FileText className="w-4 h-4 text-indigo-600" />
+                <span>سجل الطلبات</span>
+                <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-bold">
+                  {activityData?.requests?.length || 0}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger
+                value="evaluations"
+                className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-xs cursor-pointer"
+              >
+                <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                <span>تقييمات الفريق الميداني</span>
+                <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-bold">
+                  {(activityData as any)?.imamEvaluations?.length || 0}
+                </Badge>
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent value="profile" className="mt-0 space-y-6 animate-in fade-in-0 duration-200">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* معلومات طالب الخدمة */}
           <Card className="lg:col-span-2 border-slate-200/60 dark:border-slate-800 shadow-lg shadow-slate-200/20 dark:shadow-none rounded-2xl">
-            <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 px-6 py-4 flex flex-row items-center justify-between">
+            <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-                <User className="w-5 h-5 text-primary" />
+                <User className="w-5 h-5 text-primary shrink-0" />
                 البيانات الأساسية للمستخدم
               </CardTitle>
               {canEdit && !isEditing && (
@@ -259,14 +429,14 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                   onClick={() => setIsEditing(true)}
                   variant="outline"
                   size="sm"
-                  className="font-bold gap-1 rounded-xl h-9"
+                  className="font-bold gap-1 rounded-xl h-10 sm:h-9"
                 >
                   <Edit className="w-4 h-4" />
                   تعديل البيانات
                 </Button>
               )}
             </CardHeader>
-            <CardContent className="p-6 space-y-6">
+            <CardContent className="p-4 sm:p-6 space-y-6">
               {isEditing ? (
                 <div className="space-y-6 text-right">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
@@ -278,7 +448,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         <Input
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
-                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm font-semibold text-foreground"
+                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm max-md:text-base font-semibold text-foreground"
                         />
                       </div>
                     </div>
@@ -291,7 +461,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         <Input
                           value={editEmail}
                           onChange={(e) => setEditEmail(e.target.value)}
-                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pl-10 pr-3.5 w-full text-sm font-semibold text-foreground text-right"
+                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pl-10 pr-3.5 w-full text-sm max-md:text-base font-semibold text-foreground text-right"
                         />
                       </div>
                     </div>
@@ -304,7 +474,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         <Input
                           value={editPhone}
                           onChange={(e) => setEditPhone(e.target.value)}
-                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pl-10 pr-3.5 w-full text-sm font-semibold text-foreground text-right"
+                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pl-10 pr-3.5 w-full text-sm max-md:text-base font-semibold text-foreground text-right"
                         />
                       </div>
                     </div>
@@ -317,7 +487,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         <Input
                           value={editNationalId}
                           onChange={(e) => setEditNationalId(e.target.value)}
-                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm font-semibold text-foreground"
+                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm max-md:text-base font-semibold text-foreground"
                         />
                       </div>
                     </div>
@@ -384,7 +554,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                             value={editCustomRequesterType}
                             onChange={(e) => setEditCustomRequesterType(e.target.value)}
                             placeholder="أدخل الصفة الأخرى"
-                            className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm font-semibold text-foreground"
+                            className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm max-md:text-base font-semibold text-foreground"
                           />
                         </div>
                       </div>
@@ -399,13 +569,13 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                           type="date"
                           value={editCreatedAt}
                           onChange={(e) => setEditCreatedAt(e.target.value)}
-                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm font-semibold text-foreground [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
+                          className="h-11 border-slate-100 dark:border-slate-800 focus:border-primary/50 bg-slate-50 dark:bg-slate-900 rounded-xl pr-10 pl-3.5 w-full text-sm max-md:text-base font-semibold text-foreground [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
                         />
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex gap-2 justify-end pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end pt-4 border-t border-slate-100 dark:border-slate-800">
                     <Button
                       onClick={() => {
                         if (!editName.trim() || !editEmail.trim() || !editPhone.trim()) {
@@ -510,10 +680,25 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                 </div>
                 <div className="space-y-1">
                   <span className="text-xs text-muted-foreground font-medium block">تاريخ التسجيل</span>
-                  <span className="text-sm font-semibold flex items-center gap-2 text-foreground bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <Calendar className="w-4.5 h-4.5 text-muted-foreground" />
-                    {user.createdAt ? new Date(user.createdAt).toLocaleDateString("ar-SA") : "—"}
-                  </span>
+                  <div className="flex items-center justify-between text-sm font-semibold text-foreground bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-2" dir="ltr">
+                      <Calendar className="w-4.5 h-4.5 text-muted-foreground" />
+                      <span>{formatDateEnglish(user.createdAt)}</span>
+                    </div>
+                    {(user.status ?? "pending") === "pending" && user.createdAt && (() => {
+                      const slaInfo = calculateBeneficiarySLA(user.createdAt, allowedDays);
+                      return (
+                        <span className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-lg border ${
+                          slaInfo.isDelayed
+                            ? "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                            : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                        }`}>
+                          <Clock className={`w-3.5 h-3.5 shrink-0 ${slaInfo.isDelayed ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400"}`} />
+                          {slaInfo.isDelayed ? `متأخر ${slaInfo.delayText}` : "ضمن المهلة"}
+                        </span>
+                      );
+                    })()}
+                  </div>
                 </div>
                 {user.adminNotes && (
                   <div className="col-span-1 sm:col-span-2 space-y-1 bg-amber-50/50 dark:bg-amber-950/10 p-3.5 rounded-xl border border-amber-200/50 dark:border-amber-900/30">
@@ -587,6 +772,18 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         </Button>
                       )}
 
+                      {/* زر حذف المستفيد للحسابات المرفوضة / الموقوفة */}
+                      {user.status === "suspended" && canDelete && (
+                        <Button
+                          disabled={deleteUserMutation.isPending}
+                          onClick={() => setShowDeleteConfirm(true)}
+                          className="bg-rose-600 hover:bg-rose-700 text-white font-bold gap-2 px-6 rounded-xl transition-all shadow-sm"
+                        >
+                          <Trash2 className="w-4.5 h-4.5" />
+                          حذف المستفيد
+                        </Button>
+                      )}
+
                       {/* ذكر ملاحظات لطالب الخدمة أو حالة الانتظار (يظهر فقط للحساب قيد المراجعة) */}
                       {user.status === "pending" && (
                         user.adminNotes ? (
@@ -617,7 +814,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                         <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
                           طريقة الرد المطلوبة من طالب الخدمة
                         </label>
-                        <div className="flex gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full">
                           <button
                             type="button"
                             onClick={() => setNotesRequiredType("text")}
@@ -652,11 +849,11 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                           onChange={(e) => setNotes(e.target.value)}
                           placeholder="اكتب الملاحظات لطالب الخدمة"
                           rows={3}
-                          className="w-full text-sm p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 focus:ring-1 focus:ring-primary focus:border-primary outline-none resize-none transition-all"
+                          className="w-full text-sm max-md:text-base p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 focus:ring-1 focus:ring-primary focus:border-primary outline-none resize-none transition-all"
                         />
                       </div>
 
-                      <div className="flex gap-2 border-t pt-3">
+                      <div className="flex flex-col sm:flex-row gap-2 border-t pt-3">
                         <Button
                           onClick={() => {
                             updateNotes.mutate(
@@ -665,14 +862,14 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                             );
                           }}
                           disabled={updateNotes.isPending}
-                          className="bg-primary hover:bg-primary/95 text-white font-bold px-5 rounded-xl"
+                          className="bg-primary hover:bg-primary/95 text-white font-bold px-5 h-10 rounded-xl w-full sm:w-auto"
                         >
                           {updateNotes.isPending ? "جاري الإرسال..." : "الارسال لطالب الخدمة"}
                         </Button>
                         <Button
                           variant="ghost"
                           onClick={() => setShowNotesForm(false)}
-                          className="font-bold px-5 rounded-xl border border-slate-200"
+                          className="font-bold px-5 h-10 rounded-xl border border-slate-200 w-full sm:w-auto"
                         >
                           إلغاء
                         </Button>
@@ -687,11 +884,11 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                           <label className="text-xs font-bold text-slate-750 dark:text-slate-300 block">
                             طريقة الرد المطلوبة من المستفيد عند معالجة الرفض
                           </label>
-                          <div className="flex gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full">
                             <button
                               type="button"
                               onClick={() => setNotesRequiredType("text")}
-                              className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+                              className={`py-2 px-2 text-xs font-bold rounded-lg transition-all ${
                                 notesRequiredType === "text"
                                   ? "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-350 shadow-sm border border-rose-200/20"
                                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
@@ -702,7 +899,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                             <button
                               type="button"
                               onClick={() => setNotesRequiredType("file")}
-                              className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+                              className={`py-2 px-2 text-xs font-bold rounded-lg transition-all ${
                                 notesRequiredType === "file"
                                   ? "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-350 shadow-sm border border-rose-200/20"
                                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
@@ -713,7 +910,7 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                             <button
                               type="button"
                               onClick={() => setNotesRequiredType("none")}
-                              className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
+                              className={`py-2 px-2 text-xs font-bold rounded-lg transition-all ${
                                 notesRequiredType === "none"
                                   ? "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-350 shadow-sm border border-rose-200/20"
                                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
@@ -734,11 +931,11 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
                           onChange={(e) => setNotes(e.target.value)}
                           placeholder={user.status === "active" ? "يرجى كتابة سبب إيقاف الحساب بالتفصيل هنا..." : "يرجى كتابة سبب رفض الحساب بالتفصيل هنا..."}
                           rows={3}
-                          className="w-full text-sm p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 focus:ring-1 focus:ring-rose-300/60 focus:border-rose-300 outline-none resize-none transition-all"
+                          className="w-full text-sm max-md:text-base p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 focus:ring-1 focus:ring-rose-300/60 focus:border-rose-300 outline-none resize-none transition-all"
                         />
                       </div>
 
-                      <div className="flex gap-2 border-t pt-3">
+                      <div className="flex flex-col sm:flex-row gap-2 border-t pt-3">
                         <Button
                           onClick={() => {
                             if (!notes.trim()) {
@@ -1052,6 +1249,385 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
             </Card>
           )}
         </div>
+          </TabsContent>
+
+          <TabsContent value="mosques" className="mt-0 space-y-6">
+        {/* سجل المساجد المرتبطة */}
+        <Card className="border-slate-200/60 dark:border-slate-800 shadow-lg shadow-slate-200/20 dark:shadow-none rounded-2xl overflow-hidden">
+          <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 px-6 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-base sm:text-lg font-bold">سجل المساجد المرتبطة</CardTitle>
+                  <CardDescription className="text-xs">
+                    المساجد التي قام هذا المستفيد بتسجيلها أو يرتبط بها كإمام أو مؤذن
+                  </CardDescription>
+                </div>
+              </div>
+              <Badge variant="secondary" className="font-bold">
+                {activityData?.mosques?.length || 0} مساجد
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoadingActivity ? (
+              <div className="p-8 text-center text-muted-foreground flex items-center justify-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-sm">جاري تحميل سجل المساجد...</span>
+              </div>
+            ) : !activityData?.mosques || activityData.mosques.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <Building2 className="w-10 h-10 text-muted-foreground/40 mx-auto" />
+                <p className="text-sm font-medium text-muted-foreground">لا توجد مساجد مسجلة مرتبطة بهذا الحساب</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-border/60">
+                {activityData.mosques.map((m: any) => {
+                  const statusObj = mosqueApprovalConfig[m.approvalStatus] || {
+                    label: m.approvalStatus || "غير محدد",
+                    className: "bg-slate-100 text-slate-700 border-slate-200",
+                  };
+                  return (
+                    <div
+                      key={m.id}
+                      className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-900/20 transition-colors"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-foreground text-sm sm:text-base">{m.name}</span>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${statusObj.className}`}>
+                            {statusObj.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                          {(m.city || m.district) && (
+                            <div className="flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5" />
+                              <span>{[m.city, m.district].filter(Boolean).join(" - ")}</span>
+                            </div>
+                          )}
+                          {m.capacity && (
+                            <div className="flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5" />
+                              <span>السعة: {m.capacity} مصلٍ</span>
+                            </div>
+                          )}
+                          {m.imamName && (
+                            <div className="flex items-center gap-1">
+                              <User className="w-3.5 h-3.5" />
+                              <span>الإمام: {m.imamName}</span>
+                            </div>
+                          )}
+                          {m.createdAt && (
+                            <div className="flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5" />
+                              <span>تاريخ التسجيل: {formatDateEnglish(m.createdAt)}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 gap-1.5 text-xs font-bold"
+                          onClick={() => navigate(`/mosques/${m.id}`)}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          عرض المسجد
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+          </TabsContent>
+
+          <TabsContent value="requests" className="mt-0 space-y-4">
+        {/* تنبيه مختصر عند تعدد الطلبات المرتبطة بالإمام / المستفيد */}
+        {(activityData as any)?.summary?.hasMultipleRequests && (
+          <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-foreground">
+              <Layers className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>
+                لدى المستفيد ({(activityData as any).summary.totalRequests}) طلبات مسجلة
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge className="bg-emerald-600 text-white text-[11px] font-bold">
+                {(activityData as any).summary.activeRequestsCount} نشط
+              </Badge>
+              <Badge variant="outline" className="text-[11px] font-bold">
+                {(activityData as any).summary.previousRequestsCount} سابق / منتهي
+              </Badge>
+            </div>
+          </div>
+        )}
+
+        {/* سجل الطلبات المرتبطة (نشط / سابق) */}
+        <Card className="border-slate-200/60 dark:border-slate-800 shadow-lg shadow-slate-200/20 dark:shadow-none rounded-2xl overflow-hidden">
+          <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 px-6 py-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-base sm:text-lg font-bold">سجل الطلبات المرتبطة</CardTitle>
+                  <CardDescription className="text-xs">
+                    عرض ديناميكي لجميع الطلبات النشطة والطلبات السابقة المقدمة من هذا المستفيد أو لمساجده
+                  </CardDescription>
+                </div>
+              </div>
+              <Badge variant="secondary" className="font-bold self-start sm:self-center">
+                {activityData?.requests?.length || 0} طلبات
+              </Badge>
+            </div>
+            {(activityData?.requests?.length || 0) > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {[
+                  { id: "all" as const, label: `الكل (${(activityData as any)?.summary?.totalRequests ?? activityData?.requests?.length ?? 0})` },
+                  { id: "active" as const, label: `الطلبات النشطة (${(activityData as any)?.summary?.activeRequestsCount ?? 0})` },
+                  { id: "previous" as const, label: `الطلبات المنتهية (${(activityData as any)?.summary?.previousRequestsCount ?? 0})` },
+                  { id: "rejected" as const, label: `المرفوضة (${(activityData as any)?.summary?.rejectedRequestsCount ?? 0})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setRequestFilter(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      requestFilter === tab.id
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "bg-white dark:bg-slate-900 border border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoadingActivity ? (
+              <div className="p-8 text-center text-muted-foreground flex items-center justify-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-sm">جاري تحميل سجل الطلبات...</span>
+              </div>
+            ) : !activityData?.requests || activityData.requests.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <FileText className="w-10 h-10 text-muted-foreground/40 mx-auto" />
+                <p className="text-sm font-medium text-muted-foreground">لا توجد طلبات خدمة مسجلة مرتبطة بهذا الحساب</p>
+              </div>
+            ) : (() => {
+              const filteredReqs = activityData.requests.filter((r: any) => {
+                if (requestFilter === "active") return r.isActive;
+                if (requestFilter === "previous") return !r.isActive;
+                if (requestFilter === "rejected") return r.lifecycleCategory === "rejected";
+                return true;
+              });
+              if (filteredReqs.length === 0) {
+                return (
+                  <div className="p-8 text-center text-sm text-muted-foreground">
+                    لا توجد طلبات مطابقة لهذا التصنيف
+                  </div>
+                );
+              }
+              return (
+              <div className="divide-y divide-border/60">
+                {filteredReqs.map((r: any) => {
+                  const programName = PROGRAM_LABELS[r.programType] || r.programType;
+                  const stageName = STAGE_LABELS[r.currentStage] || r.currentStage;
+                  const statusObj = requestStatusConfig[r.status] || {
+                    label: r.status || "غير محدد",
+                    className: "bg-slate-100 text-slate-700 border-slate-200",
+                  };
+                  return (
+                    <div
+                      key={r.id}
+                      className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-900/20 transition-colors"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-bold bg-muted px-2 py-0.5 rounded text-foreground">
+                            {r.requestNumber}
+                          </span>
+                          <span className="font-bold text-foreground text-sm sm:text-base">
+                            {programName}
+                          </span>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+                            r.isActive
+                              ? "bg-emerald-600 text-white"
+                              : r.lifecycleCategory === "rejected"
+                              ? "bg-rose-600 text-white"
+                              : "bg-slate-600 text-white"
+                          }`}>
+                            {r.isActive ? "نشط" : r.lifecycleCategory === "rejected" ? "غير نشط (مرفوض)" : "غير نشط (مغلق/مكتمل)"}
+                          </span>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${statusObj.className}`}>
+                            {statusObj.label}
+                          </span>
+                          {(r.mosqueRequestsCount || 0) > 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                              <Layers className="w-3 h-3" />
+                              مسجد متعدد الطلبات ({r.mosqueRequestsCount})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                          {r.mosqueName && (
+                            <div className="flex items-center gap-1 font-medium text-foreground/80">
+                              <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                              <span>{r.mosqueName}</span>
+                            </div>
+                          )}
+                          {stageName && (
+                            <div className="flex items-center gap-1">
+                              <span className="text-muted-foreground">المرحلة:</span>
+                              <span className="font-medium text-foreground/70">{stageName}</span>
+                            </div>
+                          )}
+                          {r.createdAt && (
+                            <div className="flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5" />
+                              <span>تاريخ التقديم: {formatDateEnglish(r.createdAt)}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 gap-1.5 text-xs font-bold"
+                          onClick={() => navigate(`/requests/${r.id}`)}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          عرض الطلب
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              );
+            })()}
+          </CardContent>
+        </Card>
+          </TabsContent>
+
+          <TabsContent value="evaluations" className="mt-0 space-y-6">
+        {/* بطاقة تقييم الفريق الميداني للإمام (من تقارير المعاينة الميدانية) */}
+        <Card className="border-slate-200/60 dark:border-slate-800 shadow-lg shadow-slate-200/20 dark:shadow-none rounded-2xl overflow-hidden">
+          <CardHeader className="bg-amber-50/60 dark:bg-amber-950/20 border-b border-amber-100 dark:border-amber-900/40 px-6 py-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                  <Star className="w-5 h-5 fill-amber-500 text-amber-500" />
+                </div>
+                <div>
+                  <CardTitle className="text-base sm:text-lg font-bold">تقييم الفريق الميداني للإمام / المستفيد</CardTitle>
+                  <CardDescription className="text-xs">
+                    تقييمات اللجنة والفريق الميداني لصحة المعلومات وتعاون الإمام أثناء الزيارات الميدانية
+                  </CardDescription>
+                </div>
+              </div>
+              {(activityData as any)?.imamRatingSummary?.averageRating !== null && (activityData as any)?.imamRatingSummary?.averageRating !== undefined ? (
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800 shadow-xs">
+                  <div className="flex items-center gap-0.5">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <Star
+                        key={star}
+                        className={`w-4 h-4 ${
+                          star <= Math.round((activityData as any).imamRatingSummary.averageRating)
+                            ? "fill-amber-400 text-amber-500"
+                            : "text-slate-300 dark:text-slate-700"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-sm font-black text-amber-700 dark:text-amber-300">
+                    {(activityData as any).imamRatingSummary.averageRating} / 5
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    ({(activityData as any).imamRatingSummary.totalRatings} تقييم)
+                  </span>
+                </div>
+              ) : (
+                <Badge variant="outline" className="text-xs">لا توجد تقييمات ميدانية بعد</Badge>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoadingActivity ? (
+              <div className="p-6 text-center text-muted-foreground text-sm">جاري تحميل تقييمات الفريق الميداني...</div>
+            ) : !(activityData as any)?.imamEvaluations || (activityData as any).imamEvaluations.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <Star className="w-10 h-10 text-muted-foreground/30 mx-auto" />
+                <p className="text-sm font-medium text-muted-foreground">لم يتم تسجيل تقييم للإمام من الفريق الميداني في التقارير السابقة</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-border/60">
+                {(activityData as any).imamEvaluations.map((ev: any) => {
+                  const ratingLabels: Record<number, string> = {
+                    1: "ضعيف جداً",
+                    2: "ضعيف",
+                    3: "متوسط",
+                    4: "جيد جداً",
+                    5: "ممتاز",
+                  };
+                  return (
+                    <div key={ev.reportId} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-bold bg-muted px-2 py-0.5 rounded">{ev.requestNumber}</span>
+                          <span className="font-bold text-sm">{PROGRAM_LABELS[ev.programType] || ev.programType}</span>
+                          {ev.mosqueName && (
+                            <span className="text-xs text-muted-foreground flex items-center gap-1">
+                              <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                              {ev.mosqueName}
+                            </span>
+                          )}
+                          {typeof ev.rating === "number" && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                              <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
+                              {ev.rating}/5 ({ratingLabels[ev.rating] || `${ev.rating} من 5`})
+                            </span>
+                          )}
+                        </div>
+                        {ev.notes && (
+                          <p className="text-xs sm:text-sm text-foreground/85 bg-muted/40 p-2.5 rounded-xl border border-border/50">
+                            {ev.notes}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                          {ev.evaluatorName && <span>المقيّم الميداني: {ev.evaluatorName}</span>}
+                          {ev.visitDate && <span>تاريخ الزيارة: {formatDateEnglish(ev.visitDate)}</span>}
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 gap-1.5 text-xs font-bold shrink-0"
+                        onClick={() => navigate(`/requests/${ev.requestId}`)}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        عرض الطلب
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+          </TabsContent>
+        </Tabs>
       </div>
 
       {/* مودال العرض ملء الشاشة للمستند المرفق */}
@@ -1103,6 +1679,47 @@ export default function RequesterApprovalDetails({ params }: RequesterApprovalDe
           </div>
         </div>
       )}
+
+      {/* حوار تأكيد حذف المستفيد نهائياً */}
+      <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
+        <AlertDialogContent className="rounded-2xl w-[calc(100vw-1rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto" dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-right font-bold text-base flex items-center gap-2 text-rose-600">
+              <Trash2 className="w-5 h-5 text-rose-600" />
+              تأكيد حذف المستفيد
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-right text-xs leading-relaxed text-muted-foreground">
+              هل أنت متأكد من رغبتك في حذف حساب المستفيد <strong className="text-foreground font-bold">"{user.name}"</strong> نهائياً؟
+              <br />
+              <span className="text-rose-500 font-semibold mt-1.5 block">
+                تنبيه: هذا الإجراء لا يمكن التراجع عنه وسيتم إزالة الحساب وكافة بياناته نهائياً من المنظومة.
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex gap-2 justify-end">
+            <AlertDialogCancel disabled={deleteUserMutation.isPending} className="rounded-lg text-xs font-bold">
+              إلغاء
+            </AlertDialogCancel>
+            <Button
+              onClick={() => deleteUserMutation.mutate({ id: user.id })}
+              disabled={deleteUserMutation.isPending}
+              className="bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs gap-1.5"
+            >
+              {deleteUserMutation.isPending ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>جاري الحذف...</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>تأكيد الحذف نهائياً</span>
+                </>
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </DashboardLayout>
   );
 }

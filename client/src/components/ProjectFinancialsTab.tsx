@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,10 +26,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { useLocation } from "wouter";
+import { cn } from "@/lib/utils";
 import {
-  DollarSign,
   Building2,
   FileText,
   Plus,
@@ -52,7 +52,16 @@ import {
   Coins,
   Eye,
   Printer,
+  ArrowRightLeft,
+  FileCheck,
+  ShieldAlert,
+  Layers,
+  PenLine,
+  ChevronDown,
+  ChevronLeft,
 } from "lucide-react";
+import { usePermission } from "@/hooks/usePermission";
+import { projectAccess } from "@shared/projectPermissions";
 import { toast } from "sonner";
 
 interface ProjectFinancialsTabProps {
@@ -60,17 +69,30 @@ interface ProjectFinancialsTabProps {
 }
 
 export default function ProjectFinancialsTab({ projectId }: ProjectFinancialsTabProps) {
+  const { user } = useAuth();
+  const { data: permissions = [] } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user, staleTime: 0, refetchInterval: 5000, refetchOnMount: true, refetchOnWindowFocus: true },
+  );
+  const access = projectAccess(permissions);
   const utils = trpc.useUtils();
   const [, navigate] = useLocation();
 
   // 1. Fetch Financial Data
-  const { data, isLoading, refetch } = trpc.projects.getFinancialData.useQuery({ projectId });
+  const { data, isLoading, refetch } = trpc.projects.getFinancialData.useQuery({ projectId, scope: "project" }, { enabled: access.canViewFinancials });
+  const { data: fundable } = trpc.fund.projectAvailability.useQuery({ projectId });
 
   // 2. Fetch Support Categories
   const { data: allCategories = [] } = trpc.categories.getAllCategories.useQuery(undefined, {
     staleTime: 10 * 60 * 1000,
   });
   const fundingSupportCategories = (allCategories || []).filter((cat: any) => cat.type === "funding_support" && cat.isActive !== false);
+
+  // Categories for Funding / Support (التمويل / الدعم) from /categories
+  const { data: fundingSupportData } = trpc.categories.getCategoryByType.useQuery({ type: "funding_support" });
+  const fundingSupportCategoryList: string[] = useMemo(() => {
+    return (fundingSupportData?.values || []).map((v: any) => v.valueAr || v.value).filter(Boolean);
+  }, [fundingSupportData]);
 
 interface SupportSourceItem {
   entity: string;
@@ -116,26 +138,42 @@ const isGeneralAccountName = (name?: string | null) => {
 
 const getCleanVoucherNotes = (notes?: string | null): string => {
   if (!notes) return "-";
-  if (notes.includes(" | ")) {
-    const parts = notes.split(" | ");
-    return parts[0].trim() || "-";
+  let clean = notes.trim();
+
+  if (clean.includes(" | تم إلغاء الاعتماد:") || clean.includes(" | مبررات إلغاء الاعتماد:") || clean.includes(" | مرفوض")) {
+    clean = clean.split(/\s*\|\s*(?:تم إلغاء الاعتماد|مبررات إلغاء الاعتماد|مرفوض):/)[0].trim();
   }
-  if (notes.startsWith("تم إلغاء الاعتماد:") || notes.startsWith("مبررات إلغاء الاعتماد:") || notes.startsWith("مرفوض")) {
+
+  if (clean.startsWith("تم إلغاء الاعتماد:") || clean.startsWith("مبررات إلغاء الاعتماد:") || clean.startsWith("مرفوض")) {
     return "-";
   }
-  return notes;
+
+  if (clean.startsWith("مصرف التبرع:") && clean.includes(" | ")) {
+    const parts = clean.split(" | ");
+    const userNote = parts.slice(1).join(" | ").trim();
+    if (userNote) {
+      return userNote;
+    }
+  }
+
+  return clean || "-";
 };
 
 
   // Form States for Financial & Support Details
-  const [financialSubTab, setFinancialSubTab] = useState<string>("funding_details");
   const [approvedQuotationId, setApprovedQuotationId] = useState<number | null>(null);
   const [supportEntity, setSupportEntity] = useState<string>("");
   const [customSupportEntity, setCustomSupportEntity] = useState<string>("");
-  const { user } = useAuth();
   const isFaaa8User = user?.email === "solayani@manarah.org.sa";
+  const hasExceptionApprove = usePermission("receipt_vouchers.exception_approve");
+  const hasFinancials = access.canViewFinancials;
+  const canTransferToFund = hasFinancials;
+  const canDisburseFromFund = usePermission("disbursements.create_from_fund");
+  const canEditSupportAndFees = access.canEditSupportAndFees;
+  const canAddReceiptVoucher = access.canAddReceiptVoucher;
 
   const [activeSupporterTab, setActiveSupporterTab] = useState<string>("all");
+  const [selectedDonorIndex, setSelectedDonorIndex] = useState<number | null>(null);
   const [supportAmount, setSupportAmount] = useState<number>(0);
   const [supportSources, setSupportSources] = useState<SupportSourceItem[]>([]);
   const [adminFeeType, setAdminFeeType] = useState<"percentage" | "fixed">("percentage");
@@ -167,6 +205,11 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
       toast.success("تم حفظ البيانات المالية والدعم بنجاح");
       setIsEditingFinancials(false);
       refetch();
+      utils.projects.getFinancialData.invalidate({ projectId });
+      utils.projects.getById.invalidate({ id: projectId });
+      utils.contracts.invalidate();
+      utils.disbursements.invalidate();
+      utils.disbursements.getFinancialReport.invalidate();
     },
     onError: (err) => {
       toast.error(err.message || "حدث خطأ أثناء حفظ البيانات المالية");
@@ -227,10 +270,26 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     },
   });
 
-  // Modal State for Revoking Approval & Rejection
+  const exceptionApproveVoucherMutation = trpc.projects.exceptionApproveReceiptVoucher.useMutation({
+    onSuccess: (data) => {
+      toast.success(data?.message || "تم اعتماد سند القبض بالاستثناء بنجاح");
+      setActionModal(prev => ({ ...prev, isOpen: false }));
+      setActionReason("");
+      setActionError("");
+      refetch();
+      utils.projects.getAllReceiptVouchers.invalidate();
+      utils.projects.getReceiptVoucherById.invalidate();
+      utils.projects.getFinancialData.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "حدث خطأ أثناء اعتماد السند بالاستثناء");
+    },
+  });
+
+  // Modal State for Revoking Approval & Rejection & Exception
   const [actionModal, setActionModal] = useState<{
     isOpen: boolean;
-    type: "revoke" | "reject";
+    type: "revoke" | "reject" | "exception_approve";
     voucherId: number | null;
     voucherNumber?: string;
   }>({
@@ -264,17 +323,35 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     setActionError("");
   };
 
+  const handleOpenExceptionModal = (voucher: { id: number; voucherNumber: string }) => {
+    setActionModal({
+      isOpen: true,
+      type: "exception_approve",
+      voucherId: voucher.id,
+      voucherNumber: voucher.voucherNumber,
+    });
+    setActionReason("");
+    setActionError("");
+  };
+
   const handleConfirmAction = () => {
     if (!actionReason.trim()) {
       setActionError(
         actionModal.type === "revoke"
           ? "يرجى إدخال مبررات إلغاء الاعتماد أولاً"
+          : actionModal.type === "exception_approve"
+          ? "يرجى إدخال سبب ومبررات استثناء الاعتماد أولاً"
           : "يرجى إدخال سبب الرفض أولاً"
       );
       return;
     }
 
-    if (actionModal.type === "revoke" && actionModal.voucherId) {
+    if (actionModal.type === "exception_approve" && actionModal.voucherId) {
+      exceptionApproveVoucherMutation.mutate({
+        id: actionModal.voucherId,
+        reason: actionReason.trim(),
+      });
+    } else if (actionModal.type === "revoke" && actionModal.voucherId) {
       revokeVoucherApprovalMutation.mutate({
         id: actionModal.voucherId,
         revocationReason: actionReason.trim(),
@@ -289,13 +366,27 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
 
   // Populate state when data arrives
   useEffect(() => {
+    const contract = (data as any)?.contract || null;
+    const contractAdminPct = contract?.managementPercentage ? parseFloat(contract.managementPercentage.toString()) : 0;
+    const contractAmount = contract?.contractAmount ? parseFloat(contract.contractAmount.toString()) : 0;
+
     if (data?.financialDetail) {
-      setApprovedQuotationId(data.financialDetail.approvedQuotationId || data.approvedQuotation?.id || null);
+      setApprovedQuotationId(data.approvedQuotation?.id || data.financialDetail.approvedQuotationId || null);
       setSupportEntity(data.financialDetail.supportEntity || "");
       setCustomSupportEntity(data.financialDetail.customSupportEntity || "");
       setSupportAmount(parseFloat(data.financialDetail.supportAmount || "0"));
       setAdminFeeType((data.financialDetail.adminFeeType as any) || "percentage");
-      setAdminFeeValue(parseFloat(data.financialDetail.adminFeeValue || "0"));
+      const savedFeeVal = parseFloat(data.financialDetail.adminFeeValue || "0");
+      const savedFeeAmt = parseFloat(data.financialDetail.adminFeeAmount || "0");
+      if (savedFeeVal > 0) {
+        setAdminFeeValue(savedFeeVal);
+      } else if (data.financialDetail.adminFeeType === "fixed" && savedFeeAmt > 0) {
+        setAdminFeeValue(savedFeeAmt);
+      } else if (contractAdminPct > 0) {
+        setAdminFeeValue(contractAdminPct);
+      } else {
+        setAdminFeeValue(0);
+      }
       setAssociationFundingAmount(parseFloat(data.financialDetail.associationFundingAmount || "0"));
       setAssociationFundingNotes(data.financialDetail.associationFundingNotes || "");
       setFinancialNotes(data.financialDetail.notes || "");
@@ -324,11 +415,41 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
             amount: parseFloat(data.financialDetail.supportAmount || "0"),
           }
         ]);
+      } else if (contract?.supportingEntity) {
+        try {
+          const parsedContractSources = JSON.parse(contract.supportingEntity);
+          if (Array.isArray(parsedContractSources) && parsedContractSources.length > 0) {
+            setSupportSources(parsedContractSources);
+          }
+        } catch (e) {
+          // fallback
+        }
       } else {
         setSupportSources([]);
       }
-    } else if (data?.approvedQuotation) {
-      setApprovedQuotationId(data.approvedQuotation.id);
+    } else {
+      if (data?.approvedQuotation) {
+        setApprovedQuotationId(data.approvedQuotation.id);
+      }
+      if (contractAdminPct > 0) {
+        setAdminFeeType("percentage");
+        setAdminFeeValue(contractAdminPct);
+      }
+      if (contract?.supportingEntity) {
+        try {
+          const parsedContractSources = JSON.parse(contract.supportingEntity);
+          if (Array.isArray(parsedContractSources) && parsedContractSources.length > 0) {
+            setSupportSources(parsedContractSources);
+          }
+        } catch (e) {
+          if (typeof contract.supportingEntity === "string" && contract.supportingEntity.trim()) {
+            setSupportSources([{
+              entity: contract.supportingEntity,
+              amount: parseFloat(contract.supportedAmount?.toString() || "0") || contractAmount,
+            }]);
+          }
+        }
+      }
     }
   }, [data]);
 
@@ -348,28 +469,65 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
   };
 
   // Calculations
-  const validSupportSources = supportSources.filter(
-    (s) => (s.entity && s.entity.trim() !== "") || (s.amount && s.amount > 0) || (s.customEntity && s.customEntity.trim() !== "")
+  const rawSupportSources = useMemo(() => {
+    if (supportSources.length > 0) return supportSources;
+    if (data?.financialDetail?.supportSourcesJson) {
+      try {
+        const parsed = JSON.parse(data.financialDetail.supportSourcesJson);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch {}
+    }
+    if (data?.financialDetail?.supportEntity && data.financialDetail.supportEntity.trim() !== "") {
+      return [{
+        entity: data.financialDetail.supportEntity,
+        customEntity: data.financialDetail.customSupportEntity || "",
+        amount: parseFloat(data.financialDetail.supportAmount || "0"),
+      }];
+    }
+    return [];
+  }, [supportSources, data]);
+
+  const validSupportSources = rawSupportSources.filter(
+    (s: any) => (s.entity && s.entity.trim() !== "") || (s.amount && s.amount > 0) || (s.customEntity && s.customEntity.trim() !== "")
   );
 
   const approvedQuotation = data?.approvedQuotation || null;
-  const supplierBaseAmount = approvedQuotation 
-    ? parseFloat((approvedQuotation.approvedAmount || approvedQuotation.negotiatedAmount || approvedQuotation.finalAmount || approvedQuotation.totalAmount || "0").toString())
-    : 0;
+  const contract = (data as any)?.contract || null;
+  const contractAdminPct = contract?.managementPercentage ? parseFloat(contract.managementPercentage.toString()) : 0;
+  const contractAmount = contract?.contractAmount ? parseFloat(contract.contractAmount.toString()) : 0;
 
-  // Calculated admin fee
+  // Base supplier amount: total agreed value (from contract if available, otherwise from approved quotation)
+  const supplierBaseAmount = contractAmount > 0 
+    ? contractAmount 
+    : (approvedQuotation 
+        ? parseFloat((approvedQuotation.approvedAmount || approvedQuotation.negotiatedAmount || approvedQuotation.finalAmount || approvedQuotation.totalAmount || "0").toString())
+        : 0);
+
+  // Admin fee percentage: calculated dynamically from active state
+  const effectiveAdminPct = adminFeeType === "percentage" 
+    ? (adminFeeValue || 0) 
+    : (supplierBaseAmount > 0 ? parseFloat((((adminFeeValue || 0) / supplierBaseAmount) * 100).toFixed(2)) : 0);
+
+  // Calculated admin fee amount (حصة الجمعية المستقطعة من قيمة العقد)
   const calculatedAdminFeeAmount = adminFeeType === "percentage"
     ? (supplierBaseAmount * (adminFeeValue || 0)) / 100
     : (adminFeeValue || 0);
 
-  const totalRequiredCost = supplierBaseAmount + calculatedAdminFeeAmount;
+  // صافي حصة المورد بعد استقطاع حصة الجمعية (لا تنجمع مع قيمة المورد بل تستقطع منها)
+  const supplierNetShare = Math.max(0, supplierBaseAmount - calculatedAdminFeeAmount);
+  // إجمالي مبالغ أوامر التغيير للمشروع
+  const changeOrdersTotal = typeof (data as any)?.changeOrdersTotal === "number" ? (data as any).changeOrdersTotal : 0;
+  // إجمالي التكلفة الكلية للمشروع تشمل القيمة المتفق عليها مع المورد + إجمالي أوامر التغيير المطلوب دعمها
+  const totalRequiredCost = supplierBaseAmount + changeOrdersTotal;
+
   const currentSupportAmount = validSupportSources.reduce((sum, s) => sum + (s.amount || 0), 0) || supportAmount || 0;
   const coverageDifference = currentSupportAmount - totalRequiredCost;
   const isFullyCovered = coverageDifference >= -0.01;
 
   // Receipts Calculations
   const receiptVouchers = data?.receiptVouchers || [];
-  const vouchersTotalReceived = receiptVouchers.reduce((sum, v) => sum + parseFloat((v as any).amount || "0"), 0);
+  const validReceiptVouchers = receiptVouchers.filter((v: any) => v.status === "approved");
+  const vouchersTotalReceived = validReceiptVouchers.reduce((sum, v) => sum + parseFloat((v as any).amount || "0"), 0);
 
   const generalAccountReceivedAmount = validSupportSources
     .filter(s => {
@@ -379,14 +537,111 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     .reduce((sum, s) => sum + (s.amount || 0), 0);
 
   const totalReceivedAmount = vouchersTotalReceived + generalAccountReceivedAmount;
-  const remainingSupportToCollect = Math.max(0, currentSupportAmount - totalReceivedAmount);
-  const collectionRawPct = currentSupportAmount > 0 ? (totalReceivedAmount / currentSupportAmount) * 100 : 0;
+  const targetRequiredAmount = totalRequiredCost > 0 ? totalRequiredCost : currentSupportAmount;
+  const remainingSupportToCollect = Math.max(0, targetRequiredAmount - totalReceivedAmount);
+  const surplusAmount = fundable?.surplusAvailable ?? (targetRequiredAmount > 0 ? Math.max(0, totalReceivedAmount - targetRequiredAmount) : 0);
+  const surplusTransferredAmount = fundable?.surplusTransferred || 0;
+  const totalProjectSurplus = surplusAmount + surplusTransferredAmount;
+  const hasSurplusHistory = totalProjectSurplus > 0;
+  const collectionRawPct = targetRequiredAmount > 0 ? (totalReceivedAmount / targetRequiredAmount) * 100 : 0;
   const collectionPercentage = collectionRawPct > 0 && collectionRawPct < 1
     ? parseFloat(collectionRawPct.toFixed(2))
     : Math.min(100, Math.round(collectionRawPct));
 
+  // معادلة التغطية المالية تعتمد على إجمالي سندات القبض المعتمدة
+  const vouchersCoverageDifference = totalReceivedAmount - totalRequiredCost;
+  const isVouchersFullyCovered = totalRequiredCost > 0 && vouchersCoverageDifference >= -0.01;
+
+  // Financial breakdown and surplus per supporter
+  const supportersFinancials = useMemo(() => {
+    const totalCommittedSupport = validSupportSources.reduce((sum, s) => sum + (s.amount || 0), 0);
+
+    // 1. First pass: compute received amount and target required share for each supporter
+    const rawBreakdown = validSupportSources.map((source) => {
+      const sName = source.entity === "اخرى" ? (source.customEntity || "جهة أخرى") : (source.entity || "داعم غير محدد");
+      const committedAmt = source.amount || 0;
+      const isGenAcc = isGeneralAccountName(sName);
+      
+      const normSName = normalizeArabicText(sName);
+      const normEntity = normalizeArabicText(source.entity);
+      const normCustom = normalizeArabicText(source.customEntity);
+
+      const sVouchers = receiptVouchers.filter((v: any) => {
+        if (validSupportSources.length === 1) return true;
+        const normPayer = normalizeArabicText(v.payerName);
+        if (!normPayer) return false;
+        return (
+          normPayer === normSName ||
+          normPayer === normEntity ||
+          (normCustom && normPayer === normCustom) ||
+          (normSName && (normPayer.includes(normSName) || normSName.includes(normPayer))) ||
+          (normEntity && (normPayer.includes(normEntity) || normEntity.includes(normPayer)))
+        );
+      });
+
+      const validSVouchers = sVouchers.filter((v: any) => v.status === "approved");
+      const receivedAmt = isGenAcc ? committedAmt : validSVouchers.reduce((sum, v) => sum + parseFloat(v.amount?.toString() || "0"), 0);
+
+      // What is this supporter's assigned share of the project required cost?
+      let requiredShare = 0;
+      if (validSupportSources.length === 1) {
+        requiredShare = targetRequiredAmount;
+      } else if (totalCommittedSupport > 0) {
+        requiredShare = (targetRequiredAmount * committedAmt) / totalCommittedSupport;
+      } else if (totalReceivedAmount > 0) {
+        requiredShare = (targetRequiredAmount * receivedAmt) / totalReceivedAmount;
+      } else {
+        requiredShare = targetRequiredAmount / (validSupportSources.length || 1);
+      }
+
+      const rawSurplus = isGenAcc ? 0 : Math.max(0, receivedAmt - requiredShare);
+      const cleanName = sName.replace(/^(السيد|السيدة|السادة)\s*(\/|-)?\s*/, "").trim();
+
+      return {
+        name: sName,
+        cleanName,
+        committedAmount: committedAmt,
+        receivedAmount: receivedAmt,
+        requiredShare,
+        rawSurplus,
+        isGeneralAccount: isGenAcc,
+        vouchersCount: validSVouchers.length,
+      };
+    });
+
+    // 2. Second pass: distribute project surplusAmount accurately
+    const totalRawSurplus = rawBreakdown.reduce((sum, s) => sum + s.rawSurplus, 0);
+
+    return rawBreakdown.map((s) => {
+      let finalSurplus = 0;
+      if (surplusAmount > 0) {
+        if (rawBreakdown.length === 1) {
+          finalSurplus = surplusAmount;
+        } else if (totalRawSurplus > 0) {
+          finalSurplus = (surplusAmount * s.rawSurplus) / totalRawSurplus;
+        } else if (totalReceivedAmount > 0 && !s.isGeneralAccount) {
+          finalSurplus = (surplusAmount * s.receivedAmount) / totalReceivedAmount;
+        }
+      }
+      
+      const remainingAmt = s.isGeneralAccount ? 0 : Math.max(0, s.requiredShare - s.receivedAmount);
+
+      return {
+        ...s,
+        surplusAmount: finalSurplus > 0 ? parseFloat(finalSurplus.toFixed(2)) : 0,
+        remainingAmount: remainingAmt > 0 ? parseFloat(remainingAmt.toFixed(2)) : 0,
+      };
+    });
+  }, [validSupportSources, receiptVouchers, targetRequiredAmount, totalReceivedAmount, surplusAmount]);
+
+  // Supporters who actually have a surplus
+  const supportersWithSurplus = useMemo(() => {
+    return supportersFinancials.filter(s => s.surplusAmount > 0);
+  }, [supportersFinancials]);
+
   // Handlers
   const handleSaveFinancials = () => {
+    if (!canEditSupportAndFees) return;
     const validSources = supportSources.filter(s => (s.entity && s.entity.trim() !== "") || s.amount > 0);
     const finalSources = validSources.length > 0 ? validSources : supportSources;
     const totalSupport = finalSources.reduce((sum, s) => sum + (s.amount || 0), 0);
@@ -421,7 +676,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     setCustomVoucherPayerName("");
     setVoucherPaymentMethod("bank_transfer");
     setVoucherRefNumber("");
-    setVoucherBankName("حوالة بنكية على حساب الجمعية في مصرف الراجحي");
+    setVoucherBankName("مصرف الراجحي");
     setVoucherAttachmentUrl("");
     setVoucherNotes((data as any)?.project?.name || "");
     setIsVoucherModalOpen(true);
@@ -460,7 +715,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     }
     setVoucherPaymentMethod(voucher.paymentMethod || "bank_transfer");
     setVoucherRefNumber(voucher.referenceNumber || "");
-    setVoucherBankName(voucher.bankName || "حوالة بنكية على حساب الجمعية في مصرف الراجحي");
+    setVoucherBankName(voucher.bankName || "مصرف الراجحي");
     setVoucherAttachmentUrl(voucher.attachmentUrl || "");
     const cleanNote = getCleanVoucherNotes(voucher.notes);
     setVoucherNotes(cleanNote && cleanNote !== "-" ? cleanNote : (voucher.notes && voucher.notes !== "-" ? voucher.notes : ((data as any)?.project?.name || "")));
@@ -473,6 +728,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
   };
 
   const handleSaveVoucher = () => {
+    if (!editingVoucherId && !canAddReceiptVoucher) return;
     const amountNum = parseFloat(voucherAmount);
     if (!voucherAmount || isNaN(amountNum) || amountNum <= 0) {
       toast.error("يرجى إدخال مبلغ الدفعة المقبوضة بشكل صحيح أكبر من صفر");
@@ -508,6 +764,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     } else {
       createVoucherMutation.mutate({
         projectId,
+        source: "project_financials",
         amount: amountNum,
         receiptDate: voucherDate,
         payerName: finalPayerName,
@@ -520,6 +777,374 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
     }
   };
 
+  const renderDonorCard = (source: any, sIdx: number, isInline = false) => {
+    const sName = source.entity === "اخرى" ? (source.customEntity || "جهة أخرى") : (source.entity || "داعم غير محدد");
+    const targetAmt = source.amount || 0;
+    const isGenAcc = isGeneralAccountName(sName);
+    
+    // Filter receipt vouchers for this supporter with Arabic normalization
+    const normSName = normalizeArabicText(sName);
+    const normEntity = normalizeArabicText(source.entity);
+    const normCustom = normalizeArabicText(source.customEntity);
+
+    const sVouchers = receiptVouchers.filter((v: any) => {
+      const normPayer = normalizeArabicText(v.payerName);
+      if (!normPayer) return false;
+      return (
+        normPayer === normSName ||
+        normPayer === normEntity ||
+        (normCustom && normPayer === normCustom) ||
+        (normSName && (normPayer.includes(normSName) || normSName.includes(normPayer)))
+      );
+    });
+
+    const validSVouchers = sVouchers.filter((v: any) => v.status === "approved");
+    const receivedAmt = isGenAcc ? targetAmt : validSVouchers.reduce((sum: number, v: any) => sum + parseFloat(v.amount?.toString() || "0"), 0);
+    const remainingAmt = isGenAcc ? 0 : Math.max(0, targetAmt - receivedAmt);
+    const sSurplusAmt = isGenAcc ? 0 : Math.max(0, receivedAmt - targetAmt);
+    const sRawPct = isGenAcc ? 100 : (targetAmt > 0 ? (receivedAmt / targetAmt) * 100 : (receivedAmt > 0 ? 100 : 0));
+    const sPct = sRawPct > 0 && sRawPct < 1
+      ? parseFloat(sRawPct.toFixed(2))
+      : Math.min(100, Math.round(sRawPct));
+
+    return (
+      <div 
+        key={sIdx} 
+        className={cn(
+          "p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2.5 transition-all text-right",
+          isInline ? "bg-white border-blue-300 shadow-xs ring-1 ring-blue-100" : "hover:border-blue-300"
+        )}
+      >
+        <div className="flex items-center justify-between">
+          <Badge variant="outline" className="bg-blue-50 text-blue-900 border-blue-200 font-bold text-xs px-2.5 py-0.5">
+            {sName}
+          </Badge>
+          <Badge variant="outline" className={`text-[10px] font-bold ${sPct >= 100 ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-800 border-amber-300'}`}>
+            {sPct >= 100 ? 'مكتمل التحصيل 100%' : `مكتمل ${sPct}%`}
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
+          <div className="bg-emerald-50/80 p-2 rounded-lg border border-emerald-100/90 text-right">
+            <span className="text-[10px] text-emerald-800 block font-semibold">المقبوض فعلياً (المدفوع)</span>
+            <span className="text-sm font-bold text-emerald-950 flex items-center gap-1 mt-0.5 font-sans">
+              {receivedAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3 h-3 inline" />
+            </span>
+          </div>
+
+          <div className="bg-amber-50/80 p-2 rounded-lg border border-amber-100/90 text-right">
+            <span className="text-[10px] text-amber-800 block font-semibold">المبلغ المتبقي للقبض</span>
+            <span className="text-sm font-bold text-amber-950 flex items-center gap-1 mt-0.5 font-sans">
+              {remainingAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3 h-3 inline" />
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+          <span>إجمالي الدعم المقرر:</span>
+          <span className="font-bold text-slate-800 inline-flex items-center gap-1 font-sans">{targetAmt.toLocaleString("en-US")} <SaudiRiyal className="w-3.5 h-3.5 inline" /></span>
+        </div>
+
+        {sSurplusAmt > 0 && (
+          <div className="p-2 bg-indigo-50/90 rounded-lg border border-indigo-200 flex items-center justify-between text-xs mt-1">
+            <span className="text-indigo-900 font-bold text-[11px] inline-flex items-center gap-1 font-sans">
+              فائض للداعم: {sSurplusAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3 h-3 inline" />
+            </span>
+            {canTransferToFund && (fundable?.surplusAvailable || 0) > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => navigate(`/fund/transfers/new?projectId=${projectId}&source=surplus`)}
+                className="h-6 px-2 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100 hover:text-indigo-900 flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowRightLeft className="w-3 h-3" />
+                <span>تحويل الفائض</span>
+              </Button>
+            )}
+          </div>
+        )}
+
+        <Progress value={sPct} className="h-1.5 bg-slate-100" />
+      </div>
+    );
+  };
+
+  const renderSupporterVouchersCard = (
+    source: { entity?: string; customEntity?: string; amount?: number },
+    sIdx: number,
+    allSources: Array<{ entity?: string; customEntity?: string; amount?: number }>
+  ) => {
+    const sName = source.entity === "اخرى" ? (source.customEntity || "جهة أخرى") : (source.entity || "داعم غير محدد");
+    const targetAmt = source.amount || 0;
+    const isGenAcc = isGeneralAccountName(sName);
+    
+    // Filter receipt vouchers for this supporter with Arabic normalization
+    const normSName = normalizeArabicText(sName);
+    const normEntity = normalizeArabicText(source.entity);
+    const normCustom = normalizeArabicText(source.customEntity);
+
+    const sVouchers = receiptVouchers.filter((v: any) => {
+      if (allSources.length === 1) return true;
+      const normPayer = normalizeArabicText(v.payerName);
+      if (!normPayer) return sIdx === 0;
+
+      const matchesThis = (
+        normPayer === normSName ||
+        normPayer === normEntity ||
+        (normCustom && normPayer === normCustom) ||
+        (normSName && (normPayer.includes(normSName) || normSName.includes(normPayer))) ||
+        (normEntity && (normPayer.includes(normEntity) || normEntity.includes(normPayer)))
+      );
+      if (matchesThis) return true;
+
+      // If this voucher does not match ANY source, show it under the first supporter
+      if (sIdx === 0) {
+        const matchesAnyOther = allSources.slice(1).some(other => {
+          const otherName = normalizeArabicText(other.entity === "اخرى" ? other.customEntity : other.entity);
+          const otherEntity = normalizeArabicText(other.entity);
+          return (otherName && (normPayer.includes(otherName) || otherName.includes(normPayer))) ||
+                 (otherEntity && (normPayer.includes(otherEntity) || otherEntity.includes(normPayer)));
+        });
+        return !matchesAnyOther;
+      }
+
+      return false;
+    });
+
+    const validSVouchers = sVouchers.filter((v: any) => v.status === "approved");
+    const receivedAmt = isGenAcc ? targetAmt : validSVouchers.reduce((sum: number, v: any) => sum + parseFloat(v.amount?.toString() || "0"), 0);
+    const remainingAmt = isGenAcc ? 0 : Math.max(0, targetAmt - receivedAmt);
+    const sRawPct = isGenAcc ? 100 : (targetAmt > 0 ? (receivedAmt / targetAmt) * 100 : (receivedAmt > 0 ? 100 : 0));
+    const sPct = sRawPct > 0 && sRawPct < 1
+      ? parseFloat(sRawPct.toFixed(2))
+      : Math.min(100, Math.round(sRawPct));
+
+    return (
+      <Card key={sIdx} className="border border-slate-200 bg-slate-50/30 overflow-hidden shadow-2xs">
+        <CardHeader className="bg-slate-100/60 pb-3 border-b py-2.5 sm:py-3 px-3 sm:px-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="bg-blue-50 text-blue-900 border-blue-200 font-bold text-xs px-2.5 py-0.5">
+              {sName}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              ({sVouchers.length} {sVouchers.length === 1 ? "سند" : "سندات"})
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs font-semibold">
+            <span className="text-gray-600">المطلوب: <span className="font-bold text-blue-900 inline-flex items-center gap-1">{targetAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" /></span></span>
+            <div className="text-emerald-700">
+              المقبوض: <span className="font-bold text-emerald-800 inline-flex items-center gap-1">{receivedAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" /></span>
+            </div>
+            <div className="text-amber-700">
+              المتبقي: <span className="font-bold text-amber-800 inline-flex items-center gap-1">{remainingAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" /></span>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-3 space-y-3">
+          {/* Supporter mini progress */}
+          {(targetAmt > 0 || isGenAcc) && (
+            <div className="space-y-1 bg-white p-2 rounded-md border text-[11px]">
+              <div className="flex justify-between items-center font-medium">
+                <span className="text-gray-600">نسبة تحصيل دفعات {sName}:</span>
+                <span className="font-bold text-emerald-700">{sPct}%</span>
+              </div>
+              <Progress value={sPct} className="h-1.5 bg-gray-100" />
+            </div>
+          )}
+
+          {/* Supporter Vouchers Table */}
+          {sVouchers.length === 0 ? (
+            <div className="text-center py-4 text-xs text-muted-foreground bg-white rounded-md border border-dashed">
+              {isGenAcc 
+                ? `تم توفير تمويل (${sName}) بالكامل من الحساب العام للجمعية بنسبة 100%. لا يلزم تسجيل سندات قبض لهذا الداعم.`
+                : `لم يتم تسجيل أي سندات قبض خاصة بـ (${sName}) حتى الآن.`
+              }
+            </div>
+          ) : (
+            <div className="border rounded-md overflow-x-auto bg-white [-webkit-overflow-scrolling:touch]">
+              <Table dir="rtl">
+                <TableHeader className="bg-slate-50/80 whitespace-nowrap">
+                  <TableRow>
+                    <TableHead className="text-right text-xs whitespace-nowrap">رقم السند</TableHead>
+                    <TableHead className="text-right text-xs whitespace-nowrap">تاريخ القبض</TableHead>
+                    <TableHead className="text-right text-xs whitespace-nowrap">المبلغ المقبوض</TableHead>
+                    <TableHead className="text-right text-xs whitespace-nowrap">وذلك مقابل</TableHead>
+                    <TableHead className="text-center text-xs whitespace-nowrap">الحالة</TableHead>
+                    <TableHead className="text-center text-xs whitespace-nowrap">إجراءات</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {sVouchers.map((voucher: any) => (
+                    <TableRow 
+                      key={voucher.id} 
+                      className={
+                        voucher.status === "approval_revoked"
+                          ? "bg-amber-50/40 hover:bg-amber-50/60"
+                          : voucher.status === "rejected"
+                          ? "bg-rose-50/30 hover:bg-rose-50/50"
+                          : "hover:bg-slate-50/60"
+                      }
+                    >
+                       <TableCell className="font-bold text-xs font-sans whitespace-nowrap">
+                         <span className="text-primary">{voucher.voucherNumber}</span>
+                       </TableCell>
+                       <TableCell className="text-xs whitespace-nowrap">
+                         {voucher.receiptDate ? new Date(voucher.receiptDate).toLocaleDateString("en-CA") : "-"}
+                       </TableCell>
+                       <TableCell className={`font-bold text-xs whitespace-nowrap ${
+                         voucher.status === "approval_revoked" || voucher.status === "rejected"
+                           ? "text-slate-400 line-through"
+                           : "text-emerald-700"
+                       }`}>
+                         <span className="inline-flex items-center gap-1">
+                           {parseFloat(voucher.amount.toString()).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                        </span>
+                        {voucher.status === "approval_revoked" && (
+                          <span className="text-[10px] text-amber-700 font-normal mr-1 block">(ملغى الاعتماد - غير محتسب)</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground font-medium max-w-[250px] truncate" title={getCleanVoucherNotes(voucher.notes)}>
+                         {getCleanVoucherNotes(voucher.notes)}
+                       </TableCell>
+                      <TableCell className="text-center text-xs">
+                        {voucher.status === "approved" ? (
+                          <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300 font-bold text-[10px] px-2 py-0.5">
+                            معتمد
+                          </Badge>
+                        ) : voucher.status === "approval_revoked" ? (
+                          <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-300 font-bold text-[10px] px-2 py-0.5 gap-1 inline-flex items-center">
+                            <RotateCcw className="h-3 w-3 text-amber-600" />
+                            ملغى الاعتماد
+                          </Badge>
+                        ) : voucher.status === "rejected" ? (
+                          <Badge variant="outline" className="bg-rose-50 text-rose-800 border-rose-300 font-bold text-[10px] px-2 py-0.5">
+                            مرفوض
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="bg-blue-50 text-blue-800 border-blue-300 font-bold text-[10px] px-2 py-0.5">
+                            قيد الاعتماد
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => navigate(`/receipt-vouchers/${voucher.id}/print`)}
+                            className="h-7 w-7 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50"
+                            title="معاينة وطباعة سند القبض"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+
+                          {/* زر لعرض مبررات إلغاء الاعتماد أو سبب الرفض إن وجدت */}
+                          {((voucher as any).rejectionReason || (voucher.notes && (voucher.notes.includes("إلغاء الاعتماد") || voucher.notes.includes("مرفوض")))) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setJustificationModalNote((voucher as any).rejectionReason || voucher.notes || "لا يوجد مبرر مسجل")}
+                              className="h-7 px-2 text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:bg-amber-100/80 border border-amber-300 rounded-md gap-1"
+                              title="عرض مبررات إلغاء الاعتماد / السبب"
+                            >
+                              <Info className="h-3.5 w-3.5 text-amber-700" />
+                              المبررات
+                            </Button>
+                          )}
+
+                           {/* زر إلغاء الاعتماد */}
+                           {(isFaaa8User || hasExceptionApprove) && voucher.status === "approved" && (
+                             <Button
+                               variant="ghost"
+                               size="sm"
+                               onClick={() => handleOpenRevokeModal(voucher)}
+                               disabled={revokeVoucherApprovalMutation.isPending}
+                               className="h-7 px-2 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-100/70 border border-amber-300 rounded-md gap-1"
+                               title="إلغاء الاعتماد لإتاحة التعديل"
+                             >
+                               <RotateCcw className="h-3.5 w-3.5" />
+                               <span>إلغاء الاعتماد</span>
+                             </Button>
+                           )}
+
+                           {/* زر الاعتماد العادي للمسؤول المالي */}
+                           {isFaaa8User && voucher.status === "pending_approval" && (
+                             <Button
+                               variant="ghost"
+                               size="sm"
+                               onClick={() => {
+                                 approveVoucherMutation.mutate({ id: voucher.id });
+                               }}
+                               disabled={approveVoucherMutation.isPending}
+                               className="h-7 px-2 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100/70 border border-emerald-200 rounded-md gap-1"
+                               title="اعتماد سند القبض"
+                             >
+                               <CheckCircle className="h-3.5 w-3.5" />
+                               <span>اعتماد</span>
+                             </Button>
+                           )}
+
+                           {/* زر استثناء الاعتماد لمن يملك صلاحية استثناء اعتماد السند */}
+                           {hasExceptionApprove && voucher.status === "pending_approval" && (
+                             <Button
+                               variant="ghost"
+                               size="sm"
+                               onClick={() => handleOpenExceptionModal(voucher)}
+                               disabled={exceptionApproveVoucherMutation.isPending}
+                               className="h-7 px-2 text-[11px] font-bold text-amber-800 hover:text-amber-950 hover:bg-amber-100/80 border border-amber-300 rounded-md gap-1"
+                               title="استثناء اعتماد سند القبض مع ذكر السبب"
+                             >
+                               <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
+                               <span>استثناء الاعتماد</span>
+                             </Button>
+                           )}
+
+                           {/* زر الرفض للمسؤول المالي أو صاحب صلاحية استثناء الاعتماد */}
+                           {(isFaaa8User || hasExceptionApprove) && voucher.status === "pending_approval" && (
+                             <Button
+                               variant="ghost"
+                               size="sm"
+                               onClick={() => handleOpenRejectModal(voucher)}
+                               disabled={rejectVoucherMutation.isPending}
+                               className="h-7 px-2 text-[11px] font-bold text-rose-700 hover:text-rose-900 hover:bg-rose-100/70 border border-rose-200 rounded-md gap-1"
+                               title="رفض سند القبض"
+                             >
+                               <XCircle className="h-3.5 w-3.5" />
+                               <span>رفض</span>
+                             </Button>
+                           )}
+
+                          {/* زر التعديل يظهر فقط إذا لم يكن السند معتمداً */}
+                          {voucher.status !== "approved" && (
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => openEditVoucherModal(voucher)}
+                                className="h-7 w-7 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                                title="تعديل سند القبض"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    );
+  };
+
+  if (!hasFinancials) return null;
+
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-12 space-y-4">
@@ -530,58 +1155,83 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
   }
 
   return (
-    <div className="space-y-6 dir-rtl text-right">
+    <div className="w-full min-w-0 max-w-full overflow-x-hidden space-y-4 sm:space-y-6 text-right" dir="rtl">
 
-      {/* Executive Financial Summary Banner */}
-      <Card className="border border-border/70 shadow-xs rounded-2xl bg-card overflow-hidden">
-        <CardContent className="p-5 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                {isFullyCovered ? (
-                  <Badge className="bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold px-3 py-1 rounded-xl text-xs gap-1.5">
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>التغطية المالية مكتملة (100%)</span>
+      {/* 1. معادلة التغطية المالية التجميعية (Combined Formula Status Banner) */}
+      <Card className={`border-2 shadow-sm overflow-hidden py-0 gap-0 ${isVouchersFullyCovered ? "border-green-300 bg-green-50/40" : "border-amber-300 bg-amber-50/40"}`}>
+        <CardContent className="p-3.5 sm:p-5">
+          <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4 min-w-0">
+            <div className="space-y-2 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {isVouchersFullyCovered ? (
+                  <Badge className="bg-green-600 hover:bg-green-700 text-white gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold whitespace-normal text-right leading-snug h-auto max-w-full">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>الدعم كافٍ ومغطى بالكامل (100%)</span>
                   </Badge>
                 ) : (
-                  <Badge className="bg-amber-500/10 text-amber-600 border border-amber-500/20 font-bold px-3 py-1 rounded-xl text-xs gap-1.5">
-                    <AlertTriangle className="h-4 w-4" />
-                    <span>عجز في التغطية المالية للمشروع</span>
+                  <Badge className="bg-amber-600 hover:bg-amber-700 text-white gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold whitespace-normal text-right leading-snug h-auto max-w-full">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>المبالغ المقبوضة لم تغطِ التكلفة الكلية للمشروع بعد ({collectionPercentage}%)</span>
                   </Badge>
                 )}
+                <span className="text-xs text-muted-foreground font-medium shrink-0">المعادلة المجمعة</span>
               </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                {isFullyCovered 
-                  ? "إجمالي التمويل المقدم من الجهة الداعمة كافٍ لتغطية التكلفة المعتمدة للمورد بالأجر الإداري المخصص."
-                  : `تنبيه: يوجد عجز مالي بمقدار (${Math.abs(coverageDifference).toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال). التمويل الحالي لا يكفي التكلفة والأجور.`
+              <p className="text-xs sm:text-sm text-gray-700 leading-relaxed break-words">
+                {isVouchersFullyCovered 
+                  ? (changeOrdersTotal > 0
+                      ? "إجمالي مبالغ سندات القبض المعتمدة كافٍ لتغطية التكلفة الكلية للمشروع (شاملة حصة المورد والأجور الإدارية وأوامر التغيير)."
+                      : "إجمالي مبالغ سندات القبض المعتمدة كافٍ لتغطية التكلفة الكلية للمشروع (شاملة حصة المورد والأجور الإدارية للجمعية)."
+                    )
+                  : (
+                    <>
+                      <span>تنبيه: يوجد عجز في تحصيل دفعات المشروع بمقدار (</span>
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        {Math.abs(vouchersCoverageDifference).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        <SaudiRiyal className="w-3.5 h-3.5 inline shrink-0" />
+                      </span>
+                      <span>). إجمالي سندات القبض المقبوضة لا يكفي لتغطية التكلفة الكلية للمشروع حتى الآن.</span>
+                    </>
+                  )
                 }
               </p>
             </div>
 
-            {/* Financial Formula Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-muted/30 p-3 rounded-xl border border-border/40 text-xs w-full lg:w-auto shrink-0">
-              <div className="p-2 text-center rounded-lg bg-background border border-border/40 space-y-0.5">
-                <span className="text-[11px] text-muted-foreground block font-medium">مبلغ المورد</span>
-                <span className="font-extrabold text-foreground font-mono text-xs sm:text-sm">
-                  {supplierBaseAmount.toLocaleString("ar-SA", { minimumFractionDigits: 0 })}
+            {/* Visual Formula summary */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 bg-white/80 p-2.5 sm:p-3 rounded-lg border text-xs shadow-xs w-full xl:w-auto min-w-0">
+              <div className="text-center p-2 bg-blue-50/40 rounded-md border border-blue-100/70 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block leading-snug">مبلغ أوامر التغيير</span>
+                <span className="font-bold text-indigo-700 text-xs sm:text-sm mt-1 inline-block font-sans">
+                  {changeOrdersTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </span>
               </div>
-              <div className="p-2 text-center rounded-lg bg-background border border-border/40 space-y-0.5">
-                <span className="text-[11px] text-muted-foreground block font-medium">+ الأجور الإدارية</span>
-                <span className="font-extrabold text-amber-600 font-mono text-xs sm:text-sm">
-                  {calculatedAdminFeeAmount.toLocaleString("ar-SA", { minimumFractionDigits: 0 })}
+              <div className="text-center p-2 rounded-md border border-border/50 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block leading-snug">مبلغ المورد (الصافي)</span>
+                <span className="font-bold text-gray-900 text-xs sm:text-sm mt-1 inline-block font-sans">
+                  {supplierNetShare.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </span>
               </div>
-              <div className="p-2 text-center rounded-lg bg-primary/5 border border-primary/20 space-y-0.5">
-                <span className="text-[11px] text-primary block font-medium">= إجمالي التكلفة</span>
-                <span className="font-extrabold text-primary font-mono text-xs sm:text-sm">
-                  {totalRequiredCost.toLocaleString("ar-SA", { minimumFractionDigits: 0 })}
+              <div className="text-center p-2 rounded-md border border-border/50 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block leading-snug">الأجور الإدارية (الجمعية)</span>
+                <span className="font-bold text-orange-700 text-xs sm:text-sm mt-1 inline-block font-sans">
+                  {calculatedAdminFeeAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </span>
               </div>
-              <div className="p-2 text-center rounded-lg bg-background border border-border/40 space-y-0.5">
-                <span className="text-[11px] text-muted-foreground block font-medium">مبلغ الدعم</span>
-                <span className={`font-extrabold font-mono text-xs sm:text-sm ${isFullyCovered ? "text-emerald-600" : "text-red-500"}`}>
-                  {currentSupportAmount.toLocaleString("ar-SA", { minimumFractionDigits: 0 })}
+              <div className="text-center p-2 bg-slate-50 rounded-md border border-slate-200/70 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block leading-snug">= إجمالي التكلفة الكلية</span>
+                <span className="font-bold text-primary text-xs sm:text-sm mt-1 inline-block font-sans">
+                  {totalRequiredCost.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="text-center p-2 rounded-md border border-border/50 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block leading-snug">مبلغ الدعم المقدم</span>
+                <span className={`font-bold text-xs sm:text-sm mt-1 inline-block font-sans ${isFullyCovered ? "text-green-700" : "text-red-600"}`}>
+                  {currentSupportAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="text-center p-2 bg-emerald-50/60 rounded-md border border-emerald-200/60 min-w-0">
+                <span className="text-[11px] sm:text-xs text-muted-foreground block font-semibold text-emerald-950 leading-snug">إجمالي الدعم المقبوض</span>
+                <span className={`font-bold text-xs sm:text-sm mt-1 inline-block font-sans ${isVouchersFullyCovered ? "text-green-700" : "text-amber-700"}`}>
+                  {vouchersTotalReceived.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
@@ -589,24 +1239,8 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
         </CardContent>
       </Card>
 
-      {/* Financial Sub-Tabs Navigation */}
-      <Tabs value={financialSubTab} onValueChange={setFinancialSubTab} dir="rtl" className="space-y-6">
-        <div className="overflow-x-auto pb-1">
-          <TabsList className="w-full">
-            <TabsTrigger value="funding_details">
-              <Building2 />
-              <span>تفاصيل العقد والجهات الداعمة</span>
-            </TabsTrigger>
-            <TabsTrigger value="receipt_vouchers">
-              <Receipt />
-              <span>سندات القبض والتحصيل ({receiptVouchers.length})</span>
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        {/* SUB-TAB 1: FUNDING & SUPPLIER DETAILS */}
-        <TabsContent value="funding_details" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* 2. تفاصيل عرض السعر المعتمد والمورد + جهة الدعم والأجور الإدارية */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
         {/* عرض السعر المعتمد والمورد */}
         <Card className="shadow-xs border-slate-200">
@@ -661,14 +1295,14 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                   <div className="p-3 bg-gray-50 rounded-lg border">
                     <span className="text-muted-foreground block">التاريخ:</span>
                     <span className="font-bold text-gray-900 text-sm mt-1 inline-block">
-                      {approvedQuotation.createdAt ? new Date(approvedQuotation.createdAt).toLocaleDateString("ar-SA") : "-"}
+                      {approvedQuotation.createdAt ? new Date(approvedQuotation.createdAt).toLocaleDateString("en-CA") : "-"}
                     </span>
                   </div>
                   <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg col-span-2 flex justify-between items-center">
                     <div>
                       <span className="text-emerald-800 block text-xs font-medium">المبلغ المعتمد المتفق عليه مع المورد:</span>
-                      <span className="font-bold text-emerald-900 text-base mt-0.5 block">
-                        {supplierBaseAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+                      <span className="font-bold text-emerald-900 text-base mt-0.5 inline-flex items-center gap-1">
+                        {supplierBaseAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
                       </span>
                     </div>
                     <CheckCircle2 className="h-6 w-6 text-emerald-600" />
@@ -692,47 +1326,49 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
           <CardHeader className="bg-slate-50/50 pb-3 border-b flex flex-row items-center justify-between">
             <div>
               <CardTitle className="text-base font-bold flex items-center gap-2 text-primary">
-                <DollarSign className="h-5 w-5 text-primary" />
+                <SaudiRiyal className="h-5 w-5" />
                 جهة الدعم والأجور الإدارية
               </CardTitle>
               <CardDescription className="text-xs mt-0.5">
                 توثيق الجهة الداعمة والمبلغ والأجور الإدارية لفريق المهندسين والجمعية
               </CardDescription>
             </div>
-            <Button
-              variant={isEditingFinancials ? "default" : "outline"}
-              size="sm"
-              onClick={() => {
-                if (isEditingFinancials) {
-                  handleSaveFinancials();
-                } else {
-                  if (supportSources.length === 0) {
-                    setSupportSources([{ entity: "", customEntity: "", amount: 0 }]);
+            {canEditSupportAndFees && (
+              <Button
+                variant={isEditingFinancials ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  if (isEditingFinancials) {
+                    handleSaveFinancials();
+                  } else {
+                    if (supportSources.length === 0) {
+                      setSupportSources([{ entity: "", customEntity: "", amount: 0 }]);
+                    }
+                    setIsEditingFinancials(true);
                   }
-                  setIsEditingFinancials(true);
-                }
-              }}
-              disabled={upsertFinancialsMutation.isPending}
-              className="gap-1 text-xs"
-            >
-              {upsertFinancialsMutation.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : isEditingFinancials ? (
-                <>
-                  <Check className="h-3.5 w-3.5" />
-                  حفظ البيانات
-                </>
-              ) : (
-                <>
-                  <Edit3 className="h-3.5 w-3.5" />
-                  تعديل البيانات
-                </>
-              )}
-            </Button>
+                }}
+                disabled={upsertFinancialsMutation.isPending}
+                className="gap-1 text-xs"
+              >
+                {upsertFinancialsMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isEditingFinancials ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    حفظ البيانات
+                  </>
+                ) : (
+                  <>
+                    <Edit3 className="h-3.5 w-3.5" />
+                    تعديل البيانات
+                  </>
+                )}
+              </Button>
+            )}
           </CardHeader>
 
           <CardContent className="pt-4 space-y-4">
-            {isEditingFinancials ? (
+            {isEditingFinancials && canEditSupportAndFees ? (
               <div className="space-y-4 text-xs">
                 {/* قائمة الجهات الداعمة */}
                 <div className="space-y-3">
@@ -801,7 +1437,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                         </div>
 
                         <div>
-                          <Label className="text-[11px] text-muted-foreground mb-1 block">مبلغ الدعم المقدم (ريال)</Label>
+                          <Label className="text-[11px] text-muted-foreground mb-1 flex items-center gap-1">مبلغ الدعم المقدم (<SaudiRiyal className="w-3 h-3" />)</Label>
                           <Input
                             type="number"
                             min={0}
@@ -831,8 +1467,8 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                   {/* إجمالي مبالغ الدعم من كل الداعمين */}
                   <div className="p-2.5 bg-blue-100/60 rounded-md border border-blue-200 flex items-center justify-between">
                     <span className="font-semibold text-blue-950 text-xs">إجمالي التمويل من كافة الداعمين:</span>
-                    <span className="font-bold text-blue-900 text-sm">
-                      {currentSupportAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+                    <span className="font-bold text-blue-900 text-sm inline-flex items-center gap-1">
+                      {currentSupportAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
                     </span>
                   </div>
                 </div>
@@ -843,22 +1479,31 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                     <Label className="text-xs font-bold text-amber-900">الأجور الإدارية (المهندسين والجمعية)</Label>
                     <Select
                       value={adminFeeType}
-                      onValueChange={(val: "percentage" | "fixed") => setAdminFeeType(val)}
+                      onValueChange={(val: "percentage" | "fixed") => {
+                        setAdminFeeType(val);
+                        if (val === "fixed" && adminFeeType === "percentage" && adminFeeValue > 0) {
+                          const equivAmt = (supplierBaseAmount * adminFeeValue) / 100;
+                          setAdminFeeValue(equivAmt);
+                        } else if (val === "percentage" && adminFeeType === "fixed" && adminFeeValue > 0 && supplierBaseAmount > 0) {
+                          const equivPct = parseFloat(((adminFeeValue / supplierBaseAmount) * 100).toFixed(2));
+                          setAdminFeeValue(equivPct);
+                        }
+                      }}
                     >
                       <SelectTrigger className="h-8 w-32 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="percentage">نسبة مئوية (%)</SelectItem>
-                        <SelectItem value="fixed">مبلغ ثابت (ريال)</SelectItem>
+                        <SelectItem value="fixed">مبلغ ثابت (<SaudiRiyal className="w-3.5 h-3.5 inline" />)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 items-center">
                     <div>
-                      <Label className="text-[11px] text-muted-foreground">
-                        {adminFeeType === "percentage" ? "نسبة الأجور (%)" : "قيمة الأجور (ريال)"}
+                      <Label className="text-[11px] text-muted-foreground flex items-center gap-1">
+                        {adminFeeType === "percentage" ? "نسبة الأجور (%)" : <>قيمة الأجور (<SaudiRiyal className="w-3 h-3 inline" />)</>}
                       </Label>
                       <Input
                         type="number"
@@ -871,8 +1516,9 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                     </div>
                     <div>
                       <Label className="text-[11px] text-muted-foreground">المبلغ المحسوب للأجور</Label>
-                      <div className="h-8 flex items-center px-3 rounded-md bg-white border font-bold text-orange-800 text-xs [direction:ltr]">
-                        {calculatedAdminFeeAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+                      <div className="h-8 flex items-center justify-between px-3 rounded-md bg-white border font-bold text-orange-800 text-xs [direction:ltr]">
+                        <span>{calculatedAdminFeeAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                        <SaudiRiyal className="w-3.5 h-3.5 inline" />
                       </div>
                     </div>
                   </div>
@@ -900,6 +1546,29 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                     </Badge>
                   </div>
 
+                  {/* التوضيح المطلوب للعميل */}
+                  {validSupportSources.length > 0 && (
+                    <div className="bg-blue-50/80 border border-blue-200/90 text-blue-900 rounded-lg p-2.5 text-xs flex items-center justify-between gap-2 shadow-2xs">
+                      <div className="flex items-center gap-1.5">
+                        <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span className="font-medium text-[11px] sm:text-xs leading-relaxed">
+                          💡 <strong>توضيح:</strong> يجب الضغط على اسم الداعم لعرض كروت الدعم وسندات القبض الخاصة به فقط.
+                        </span>
+                      </div>
+                      {selectedDonorIndex !== null && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-[11px] font-bold text-blue-800 hover:text-blue-950 hover:bg-blue-100 shrink-0 cursor-pointer"
+                          onClick={() => setSelectedDonorIndex(null)}
+                        >
+                          إلغاء التحديد ✕
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
                   <div className="space-y-1.5 pt-1">
                     {validSupportSources.length === 0 ? (
                       <div className="text-center py-2 text-xs text-muted-foreground">
@@ -908,12 +1577,45 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                     ) : (
                       validSupportSources.map((source, idx) => {
                         const name = source.entity === "اخرى" ? source.customEntity || "جهة أخرى" : source.entity || "غير محدد";
+                        const isSelected = selectedDonorIndex === idx;
                         return (
-                          <div key={idx} className="flex items-center justify-between text-xs py-1 border-b last:border-b-0 border-gray-100">
-                            <span className="text-gray-700 font-medium">{idx + 1}. {name}</span>
-                            <span className="font-bold text-blue-900">
-                              {(source.amount || 0).toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
-                            </span>
+                          <div key={idx} className="border-b last:border-b-0 border-gray-100 py-0.5">
+                            <div 
+                              onClick={() => {
+                                if (selectedDonorIndex === idx) {
+                                  setSelectedDonorIndex(null);
+                                } else {
+                                  setSelectedDonorIndex(idx);
+                                  setTimeout(() => {
+                                    document.getElementById("donor-details-section")?.scrollIntoView({ behavior: "smooth" });
+                                  }, 60);
+                                }
+                              }}
+                              className={cn(
+                                "flex items-center justify-between text-xs py-1.5 px-2 rounded-md cursor-pointer transition-all duration-150 select-none group",
+                                isSelected 
+                                  ? "bg-blue-100/90 border border-blue-400 text-blue-950 font-bold shadow-2xs" 
+                                  : "hover:bg-blue-50/70 text-gray-700"
+                              )}
+                              title="اضغط لعرض كروت الدعم وسندات القبض الخاصة بهذا الداعم في الأسفل"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className={cn(
+                                  "truncate",
+                                  isSelected ? "text-blue-900 font-bold" : "group-hover:text-blue-700 group-hover:underline font-medium"
+                                )}>
+                                  {idx + 1}. {name}
+                                </span>
+                                {isSelected ? (
+                                  <Badge className="bg-blue-600 text-white text-[9px] py-0 px-1 font-bold">محدد ✓</Badge>
+                                ) : (
+                                  <ChevronLeft className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-500 shrink-0 opacity-70 transition-colors" />
+                                )}
+                              </div>
+                              <span className="font-bold text-blue-900 inline-flex items-center gap-1 shrink-0 font-sans">
+                                {(source.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                              </span>
+                            </div>
                           </div>
                         );
                       })
@@ -922,25 +1624,53 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
 
                   <div className="flex items-center justify-between border-t border-gray-200 pt-2 font-bold">
                     <span className="text-muted-foreground">إجمالي الدعم المقدم:</span>
-                    <span className="font-black text-green-700 text-sm">
-                      {currentSupportAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+                    <span className="font-black text-green-700 text-sm inline-flex items-center gap-1">
+                      {currentSupportAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
                     </span>
                   </div>
                 </div>
 
                 <div className="p-3 bg-amber-50/60 rounded-lg border border-amber-200 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-amber-900 font-medium">بند الأجور الإدارية:</span>
-                    <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300">
-                      {adminFeeType === "percentage" ? `${adminFeeValue}% نسبة` : "مبلغ ثابت"}
+                    <span className="text-amber-900 font-medium">بند الأجور الإدارية (الجمعية):</span>
+                    <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 font-sans inline-flex items-center gap-1">
+                      {adminFeeType === "fixed" ? (
+                        <>مبلغ ثابت ({(adminFeeValue || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3 h-3 inline" />)</>
+                      ) : (
+                        `${adminFeeValue || effectiveAdminPct || 0}% نسبة مستقطعة`
+                      )}
                     </Badge>
                   </div>
                   <div className="flex items-center justify-between border-t border-amber-200 pt-2">
-                    <span className="text-muted-foreground">قيمة الأجور الإدارية المحسوبة:</span>
-                    <span className="font-bold text-orange-700 text-sm">
-                      {calculatedAdminFeeAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+                    <span className="text-muted-foreground">قيمة الأجور الإدارية (حصة الجمعية):</span>
+                    <span className="font-bold text-orange-700 text-sm font-sans inline-flex items-center gap-1">
+                      {calculatedAdminFeeAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
                     </span>
                   </div>
+                  {canTransferToFund && (fundable?.administrativeAvailable || 0) > 0 && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => navigate(`/fund/transfers/new?projectId=${projectId}&source=administrative`)}>
+                      تحويل الحصة الإدارية إلى الصندوق ({fundable!.administrativeAvailable.toLocaleString("en-US")} ريال متاح)
+                    </Button>
+                  )}
+                  {canTransferToFund && (fundable?.operationalAvailable || 0) > 0 && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => navigate(`/fund/transfers/new?projectId=${projectId}&source=operational`)}>
+                      تحويل الحصة التشغيلية إلى الصندوق ({fundable!.operationalAvailable.toLocaleString("en-US")} ريال متاح)
+                    </Button>
+                  )}
+                  <div className="flex items-center justify-between border-t border-amber-200/60 pt-2 text-[11px]">
+                    <span className="text-muted-foreground">صافي حصة المورد بعد الاستقطاع:</span>
+                    <span className="font-bold text-slate-800 font-sans inline-flex items-center gap-1">
+                      {supplierNetShare.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                    </span>
+                  </div>
+                  {changeOrdersTotal > 0 && (
+                    <div className="flex items-center justify-between border-t border-indigo-200/60 pt-2 text-[11px]">
+                      <span className="text-muted-foreground">إجمالي مبالغ أوامر التغيير المضافة:</span>
+                      <span className="font-bold text-indigo-700 font-sans inline-flex items-center gap-1">
+                        {changeOrdersTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {financialNotes && (
@@ -956,161 +1686,109 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
 
       </div>
 
-      {/* 2.5 قسم التمويل الذاتي الممدود من حساب الجمعية (دين / مستحق على الداعم) */}
-      {((data?.associationFunding?.totalAmount || 0) > 0 || (data?.associationFunding?.requests?.length || 0) > 0 || associationFundingAmount > 0 || isEditingFinancials) && (() => {
-        const assocData = data?.associationFunding || { totalAmount: 0, requests: [] };
-        const effectiveAssocAmount = associationFundingAmount > 0 ? associationFundingAmount : (assocData.totalAmount || 0);
+      {/* 3. قسم سندات القبض (Receipt Vouchers Section) */}
+      <Card className="shadow-xs border-slate-200">
+        <CardHeader className="bg-slate-50/50 pb-3 border-b flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-5">
+          <div>
+            <CardTitle className="text-sm sm:text-base font-bold flex items-center gap-2 text-primary">
+              <Receipt className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />
+              سندات القبض (الدفعات المقبوضة فعلياً من الداعم)
+            </CardTitle>
+            <CardDescription className="text-xs mt-0.5">
+              تسجيل وتوثيق جميع الدفعات المقبوضة فعلياً وتحديد تاريخ القبض لكل دفعة
+            </CardDescription>
+          </div>
+          {canAddReceiptVoucher && (
+            <Button onClick={openAddVoucherModal} size="sm" className="gap-1.5 font-bold text-xs bg-primary w-full sm:w-auto h-9">
+              <Plus className="h-4 w-4" />
+              تسجيل سند قبض جديد
+            </Button>
+          )}
+        </CardHeader>
 
-        return (
-          <Card className="border-amber-300/80 dark:border-amber-900/60 shadow-sm bg-gradient-to-br from-amber-50/70 via-white to-amber-50/20 dark:from-amber-950/20 dark:via-slate-900 dark:to-slate-900 overflow-hidden">
-            <CardHeader className="bg-amber-100/40 dark:bg-amber-950/30 border-b border-amber-200/60 dark:border-amber-900/40 pb-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-right">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-400/30">
-                  <Coins className="w-5 h-5" />
+        <CardContent className="pt-4 sm:pt-6 p-3 sm:p-6 space-y-4 sm:space-y-6">
+
+          {/* تنبيه الفائض المالي مع زر التحويل المباشر */}
+          {surplusAmount > 0 && (
+            <div className="p-3.5 sm:p-4 rounded-xl bg-gradient-to-r from-indigo-50 via-sky-50/40 to-slate-50 border border-indigo-200/90 text-indigo-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 shadow-2xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-200" />
                 </div>
                 <div>
-                  <CardTitle className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    التمويل الذاتي الممدود من حساب الجمعية
-                    <Badge variant="outline" className="bg-amber-100 text-amber-900 border-amber-300 font-bold text-[10px]">
-                      دين / مستحق على الداعم
-                    </Badge>
-                  </CardTitle>
-                  <CardDescription className="text-xs text-amber-800/80 dark:text-slate-300">
-                    توثيق المبالغ الممدودة مؤقتاً من الحساب العام للجمعية بسبب نقص دفعات الداعم
-                  </CardDescription>
-                </div>
-              </div>
-              <div className="text-right sm:text-left bg-white/80 dark:bg-slate-900/80 px-3.5 py-1.5 rounded-xl border border-amber-200 shadow-2xs">
-                <span className="text-[10px] text-muted-foreground block font-semibold">إجمالي الدين المستحق للجمعية</span>
-                <span className="text-lg font-black text-amber-800 dark:text-amber-400">
-                  {effectiveAssocAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} <span className="text-xs font-semibold">ريال</span>
-                </span>
-              </div>
-            </CardHeader>
-
-            <CardContent className="pt-4 space-y-4 text-right">
-              {/* التنبيه والإشارة الخاصة بحالة الدين */}
-              <div className="p-4 bg-amber-100/60 dark:bg-amber-950/40 rounded-xl border border-amber-300 dark:border-amber-800/60 flex items-start gap-3">
-                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <h4 className="font-bold text-xs text-amber-950 dark:text-amber-300">
-                    إشارة وحالة الدين المالي: يُعد ديناً مستحقاً على المتبرع / الداعم
-                  </h4>
-                  <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed font-medium">
-                    تم صرف مبلغ قدره <strong>{effectiveAssocAmount.toLocaleString("ar-SA")} ريال</strong> من "الحساب العام للجمعية" لتغطية عجز مدفوعات الداعم ومتابعة تنفيذ أعمال المشروع بدون توقف. هذا المبلغ يُعد <strong>ديناً ثابتاً ومستحقاً لصالح الجمعية على جهة الدعم/المتبرع</strong>، ويجب سداده وإعادة إيداعه في الحساب العام للجمعية عند تحصيل باقي الدعم وسندات القبض القادمة.
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="font-black text-xs sm:text-sm text-indigo-950 inline-flex items-center gap-1">
+                      <span>يوجد فائض في المقبوضات بمقدار ({surplusAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                      <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                      <span>)</span>
+                    </h4>
+                    <Badge className="bg-indigo-700 text-white text-[9px] sm:text-[10px] font-bold">فائض قابل للتحويل</Badge>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-indigo-900/80 mt-1 leading-relaxed">
+                    إجمالي المقبوضات يتجاوز تكلفة المشروع. يبقى الفائض متاحاً للمشروع أو يمكن تحويله إلى الصندوق مع تحديد قيده.
                   </p>
                 </div>
               </div>
-
-              {/* تعديل يدوي في حال كان نموذج التعديل مفتاحاً */}
-              {isEditingFinancials && (
-                <div className="p-3.5 bg-background rounded-xl border space-y-3 text-xs">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">المبلغ الممدود من حساب الجمعية (يدوي / تعديل)</Label>
-                    <Input
-                      type="number"
-                      value={associationFundingAmount || ""}
-                      onChange={(e) => setAssociationFundingAmount(parseFloat(e.target.value) || 0)}
-                      placeholder="0.00"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">ملاحظات التمويل الذاتي والدين</Label>
-                    <Input
-                      type="text"
-                      value={associationFundingNotes}
-                      onChange={(e) => setAssociationFundingNotes(e.target.value)}
-                      placeholder="أدخل ملاحظات توثيق الدين..."
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* جدول تفاصيل طلبات الصرف الممولة من حساب الجمعية إن وجدت */}
-              {assocData.requests && assocData.requests.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">طلبات الصرف الممولة جزئياً أو كلياً من حساب الجمعية:</h4>
-                  <div className="border rounded-xl overflow-hidden bg-background">
-                    <Table dir="rtl">
-                      <TableHeader className="bg-muted/40">
-                        <TableRow>
-                          <TableHead className="text-right text-xs">رقم الطلب</TableHead>
-                          <TableHead className="text-right text-xs">عنوان طلب الصرف</TableHead>
-                          <TableHead className="text-right text-xs">إجمالي الطلب</TableHead>
-                          <TableHead className="text-right text-xs">المبلغ الممدود من الجمعية (الدين)</TableHead>
-                          <TableHead className="text-center text-xs">حالة الدين</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {assocData.requests.map((req: any) => (
-                          <TableRow key={req.id}>
-                            <TableCell className="font-mono text-xs font-bold">{req.requestNumber}</TableCell>
-                            <TableCell className="text-xs font-medium">{req.title || "طلب صرف مرتبط"}</TableCell>
-                            <TableCell className="text-xs">{req.amount.toLocaleString()} ريال</TableCell>
-                            <TableCell className="text-xs font-bold text-amber-700 dark:text-amber-400">
-                              {req.coveredAmount.toLocaleString()} ريال
-                            </TableCell>
-                            <TableCell className="text-center">
-                              <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] font-bold">
-                                دين مستحق على الداعم
-                              </Badge>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        );
-      })()}
-        </TabsContent>
-
-        {/* SUB-TAB 2: RECEIPT VOUCHERS & COLLECTION */}
-        <TabsContent value="receipt_vouchers" className="space-y-6">
-          <Card className="border border-border/70 shadow-xs rounded-2xl bg-card overflow-hidden">
-            <CardHeader className="bg-muted/20 p-5 border-b border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <Receipt className="h-5 w-5 text-primary" />
-                  <span>سندات القبض (الدفعات المقبوضة فعلياً من الداعم)</span>
-                </CardTitle>
-                <CardDescription className="text-xs mt-0.5">
-                  تسجيل وتوثيق جميع الدفعات المقبوضة فعلياً وتحديد تاريخ القبض لكل دفعة
-                </CardDescription>
+              <div className="flex flex-col gap-2 w-full sm:w-auto">
+              {canTransferToFund && (fundable?.surplusAvailable || 0) > 0 && <Button
+                onClick={() => navigate(`/fund/transfers/new?projectId=${projectId}&source=surplus`)}
+                className="bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-xs h-8 sm:h-9 px-3 sm:px-4 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5 w-full sm:w-auto justify-center"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>تحويل الفائض إلى الصندوق</span>
+              </Button>}
               </div>
-              <Button onClick={openAddVoucherModal} size="sm" className="rounded-xl gradient-primary text-white font-bold text-xs gap-1.5 shadow-md h-9 px-3.5 shrink-0">
-                <Plus className="h-4 w-4" />
-                <span>تسجيل سند قبض جديد</span>
-              </Button>
-            </CardHeader>
-
-        <CardContent className="pt-6 space-y-6">
+            </div>
+          )}
 
           {/* Cards metrics for Collection */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-4 bg-blue-50/60 rounded-xl border border-blue-100 text-right">
-              <span className="text-xs text-muted-foreground block">إجمالي مبلغ الدعم المعتمد</span>
-              <span className="text-lg font-bold text-blue-900 mt-1 block">
-                {currentSupportAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+          <div className={`grid gap-2.5 sm:gap-4 ${hasSurplusHistory ? "grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" : "grid-cols-1 sm:grid-cols-3"}`}>
+            <div className="p-3 sm:p-4 bg-blue-50/60 rounded-xl border border-blue-100 text-right">
+              <span className="text-[11px] sm:text-xs text-muted-foreground block">إجمالي مبلغ الدعم المطلوب</span>
+              <span className="text-base sm:text-lg font-bold text-blue-900 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                {targetRequiredAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
               </span>
             </div>
 
-            <div className="p-4 bg-emerald-50/60 rounded-xl border border-emerald-100 text-right">
-              <span className="text-xs text-muted-foreground block">إجمالي المقبوض فعلياً (سندات القبض)</span>
-              <span className="text-lg font-bold text-emerald-900 mt-1 block">
-                {totalReceivedAmount.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+            <div className="p-3 sm:p-4 bg-emerald-50/60 rounded-xl border border-emerald-100 text-right">
+              <span className="text-[11px] sm:text-xs text-muted-foreground block">إجمالي المقبوض فعلياً (سندات القبض)</span>
+              <span className="text-base sm:text-lg font-bold text-emerald-900 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                {totalReceivedAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
               </span>
             </div>
 
-            <div className="p-4 bg-amber-50/60 rounded-xl border border-amber-100 text-right">
-              <span className="text-xs text-muted-foreground block">المبلغ المتبقي للقبض</span>
-              <span className="text-lg font-bold text-amber-900 mt-1 block">
-                {remainingSupportToCollect.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+            <div className={`p-3 sm:p-4 bg-amber-50/60 rounded-xl border border-amber-100 text-right ${surplusAmount > 0 ? "" : "col-span-1 sm:col-span-1"}`}>
+              <span className="text-[11px] sm:text-xs text-muted-foreground block">المبلغ المتبقي للقبض</span>
+              <span className="text-base sm:text-lg font-bold text-amber-900 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                {remainingSupportToCollect.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
               </span>
             </div>
+
+            {hasSurplusHistory && (
+              <>
+              <div className="p-3 sm:p-4 bg-indigo-50/80 rounded-xl border border-indigo-200 text-right relative overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] sm:text-xs text-indigo-900 font-bold block">إجمالي الفائض</span>
+                  <Badge className="bg-indigo-700 text-white text-[9px] font-bold px-1.5 py-0.5">كامل</Badge>
+                </div>
+                <span className="text-base sm:text-lg font-bold text-indigo-950 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                  {totalProjectSurplus.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                </span>
+              </div>
+              <div className="p-3 sm:p-4 bg-sky-50/80 rounded-xl border border-sky-200 text-right">
+                <span className="text-[11px] sm:text-xs text-sky-900 font-bold block">المحوّل من الفائض للصندوق</span>
+                <span className="text-base sm:text-lg font-bold text-sky-950 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                  {surplusTransferredAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                </span>
+              </div>
+              <div className="p-3 sm:p-4 bg-violet-50/80 rounded-xl border border-violet-200 text-right">
+                <span className="text-[11px] sm:text-xs text-violet-900 font-bold block">المتبقي من الفائض للتحويل</span>
+                <span className="text-base sm:text-lg font-bold text-violet-950 mt-0.5 sm:mt-1 block font-sans inline-flex items-center gap-1">
+                  {surplusAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-3.5 h-3.5 inline" />
+                </span>
+              </div>
+              </>
+            )}
           </div>
 
           {/* Progress Bar of Collection */}
@@ -1122,392 +1800,84 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
             <Progress value={collectionPercentage} className="h-2.5 bg-gray-200" />
           </div>
 
-          {/* 3.1 كروت التحصيل والقبض تفصيلياً حسب كل داعم */}
-          {validSupportSources.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <Building2 className="h-4 w-4 text-blue-600" />
-                  مباشر: المبالغ المدفوعة والمتبقية تفصيلياً لكل داعم ({validSupportSources.length} داعم)
-                </h4>
+          {/* عندما لا يتم تحديد داعم: لا يظهر أي كروت أو جداول سندات قبض في الأسفل */}
+          {validSupportSources.length > 0 && selectedDonorIndex === null && (
+            <div id="donor-details-section" className="p-6 bg-slate-50/80 border border-dashed border-slate-300 rounded-xl text-center space-y-2.5 my-2 shadow-2xs">
+              <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-slate-700">
+                <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>💡 <strong>توضيح:</strong> يجب الضغط على اسم الداعم من قائمة "الجهات الداعمة للتمويل" أعلاه لعرض كروت الدعم وسندات القبض الخاصة به فقط.</span>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {validSupportSources.map((source, sIdx) => {
-                  const sName = source.entity === "اخرى" ? (source.customEntity || "جهة أخرى") : (source.entity || "داعم غير محدد");
-                  const targetAmt = source.amount || 0;
-                  const isGenAcc = isGeneralAccountName(sName);
-                  
-                  // Filter receipt vouchers for this supporter with Arabic normalization
-                  const normSName = normalizeArabicText(sName);
-                  const normEntity = normalizeArabicText(source.entity);
-                  const normCustom = normalizeArabicText(source.customEntity);
-
-                  const sVouchers = receiptVouchers.filter(v => {
-                    const normPayer = normalizeArabicText(v.payerName);
-                    if (!normPayer) return false;
-                    return (
-                      normPayer === normSName ||
-                      normPayer === normEntity ||
-                      (normCustom && normPayer === normCustom) ||
-                      (normSName && (normPayer.includes(normSName) || normSName.includes(normPayer)))
-                    );
-                  });
-
-                  const receivedAmt = isGenAcc ? targetAmt : sVouchers.reduce((sum, v) => sum + parseFloat(v.amount.toString() || "0"), 0);
-                  const remainingAmt = isGenAcc ? 0 : Math.max(0, targetAmt - receivedAmt);
-                  const sRawPct = isGenAcc ? 100 : (targetAmt > 0 ? (receivedAmt / targetAmt) * 100 : (receivedAmt > 0 ? 100 : 0));
-                  const sPct = sRawPct > 0 && sRawPct < 1
-                    ? parseFloat(sRawPct.toFixed(2))
-                    : Math.min(100, Math.round(sRawPct));
-
-                  return (
-                    <div key={sIdx} className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2.5 hover:border-blue-300 transition-colors">
-                      <div className="flex items-center justify-between">
-                        <Badge variant="outline" className="bg-blue-50 text-blue-900 border-blue-200 font-bold text-xs px-2.5 py-0.5">
-                          {sName}
-                        </Badge>
-                        <Badge variant="outline" className={`text-[10px] font-bold ${sPct >= 100 ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-800 border-amber-300'}`}>
-                          {sPct >= 100 ? 'مكتمل التحصيل 100%' : `مكتمل ${sPct}%`}
-                        </Badge>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
-                        <div className="bg-emerald-50/80 p-2 rounded-lg border border-emerald-100/90 text-right">
-                          <span className="text-[10px] text-emerald-800 block font-semibold">المقبوض فعلياً (المدفوع)</span>
-                          <span className="text-sm font-bold text-emerald-950 block mt-0.5">
-                            {receivedAmt.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} <span className="text-[10px]">ريال</span>
-                          </span>
-                        </div>
-
-                        <div className="bg-amber-50/80 p-2 rounded-lg border border-amber-100/90 text-right">
-                          <span className="text-[10px] text-amber-800 block font-semibold">المبلغ المتبقي للقبض</span>
-                          <span className="text-sm font-bold text-amber-950 block mt-0.5">
-                            {remainingAmt.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} <span className="text-[10px]">ريال</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-                        <span>إجمالي الدعم المقرر:</span>
-                        <span className="font-bold text-slate-800">{targetAmt.toLocaleString("ar-SA")} ريال</span>
-                      </div>
-
-                      <Progress value={sPct} className="h-1.5 bg-slate-100" />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Categorized Receipt Vouchers by Supporter */}
-          {receiptVouchers.length === 0 ? (
-            <div className="text-center py-10 border-2 border-dashed rounded-lg bg-gray-50/40">
-              <Receipt className="h-12 w-12 mx-auto mb-2 text-muted-foreground/40" />
-              <p className="font-semibold text-gray-700 text-sm">لم يتم تسجيل أي سندات قبض بعد</p>
-              <p className="text-xs text-muted-foreground mt-1">
-                انقر على "تسجيل سند قبض جديد" لإضافة الدفعات المستلمة جزئياً أو كلياً من الداعم.
+              <p className="text-xs text-muted-foreground">
+                لم يتم تحديد أي داعم حالياً. انقر على اسم الداعم المطلوب في قائمة "الجهات الداعمة للتمويل" أعلاه لاستعراض كروت الدعم وسندات القبض المسجلة له.
               </p>
             </div>
-          ) : (
-            <div className="space-y-6">
-              {validSupportSources.map((source, sIdx) => {
-                const sName = source.entity === "اخرى" ? (source.customEntity || "جهة أخرى") : (source.entity || "داعم غير محدد");
-                const targetAmt = source.amount || 0;
-                const isGenAcc = isGeneralAccountName(sName);
-                
-                // Filter receipt vouchers for this supporter with Arabic normalization
-                const normSName = normalizeArabicText(sName);
-                const normEntity = normalizeArabicText(source.entity);
-                const normCustom = normalizeArabicText(source.customEntity);
+          )}
 
-                const sVouchers = receiptVouchers.filter(v => {
-                  const normPayer = normalizeArabicText(v.payerName);
-                  if (!normPayer) return false;
-                  return (
-                    normPayer === normSName ||
-                    normPayer === normEntity ||
-                    (normCustom && normPayer === normCustom) ||
-                    (normSName && (normPayer.includes(normSName) || normSName.includes(normPayer)))
-                  );
-                });
+          {/* عند الضغط على اسم داعم: يظهر كرت الدعم وسندات القبض الخاصة بالداعم المحدد فقط */}
+          {validSupportSources.length > 0 && selectedDonorIndex !== null && validSupportSources[selectedDonorIndex] && (
+            <div id="donor-details-section" className="space-y-4 pt-2">
+              <div className="flex items-center justify-between bg-blue-50/80 p-3 rounded-xl border border-blue-200 shadow-2xs">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-blue-600" />
+                  <span className="text-xs sm:text-sm font-bold text-slate-800">
+                    كروت الدعم وسندات القبض للداعم:
+                  </span>
+                  <Badge variant="outline" className="bg-blue-600 text-white border-blue-600 font-bold text-xs px-2.5 py-0.5">
+                    {validSupportSources[selectedDonorIndex].entity === "اخرى"
+                      ? (validSupportSources[selectedDonorIndex].customEntity || "جهة أخرى")
+                      : (validSupportSources[selectedDonorIndex].entity || "داعم غير محدد")}
+                  </Badge>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs font-bold text-slate-700 hover:text-slate-900 hover:bg-white border-slate-300 cursor-pointer"
+                  onClick={() => setSelectedDonorIndex(null)}
+                >
+                  إغلاق تفاصيل الداعم ✕
+                </Button>
+              </div>
 
-                const receivedAmt = isGenAcc ? targetAmt : sVouchers.reduce((sum, v) => sum + parseFloat(v.amount.toString() || "0"), 0);
-                const remainingAmt = isGenAcc ? 0 : Math.max(0, targetAmt - receivedAmt);
-                const sRawPct = isGenAcc ? 100 : (targetAmt > 0 ? (receivedAmt / targetAmt) * 100 : (receivedAmt > 0 ? 100 : 0));
-                const sPct = sRawPct > 0 && sRawPct < 1
-                  ? parseFloat(sRawPct.toFixed(2))
-                  : Math.min(100, Math.round(sRawPct));
+              {/* كرت المبالغ والتحصيل للداعم المحدد */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {renderDonorCard(validSupportSources[selectedDonorIndex], selectedDonorIndex)}
+              </div>
 
-                return (
-                  <Card key={sIdx} className="border border-slate-200 bg-slate-50/30 overflow-hidden shadow-2xs">
-                    <CardHeader className="bg-slate-100/60 pb-3 border-b py-3 px-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="bg-blue-50 text-blue-900 border-blue-200 font-bold text-xs px-2.5 py-0.5">
-                          {sName}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          ({sVouchers.length} {sVouchers.length === 1 ? "سند" : "سندات"})
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-4 text-xs font-semibold">
-                        <span className="text-gray-600">المطلوب: <span className="font-bold text-blue-900">{targetAmt.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال</span></span>
-                        <div className="text-emerald-700">
-                          المقبوض: <span className="font-bold text-emerald-800">{receivedAmt.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال</span>
-                        </div>
-                        <div className="text-amber-700">
-                          المتبقي: <span className="font-bold text-amber-800">{remainingAmt.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال</span>
-                        </div>
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="p-3 space-y-3">
-                      {/* Supporter mini progress */}
-                      {(targetAmt > 0 || isGenAcc) && (
-                        <div className="space-y-1 bg-white p-2 rounded-md border text-[11px]">
-                          <div className="flex justify-between items-center font-medium">
-                            <span className="text-gray-600">نسبة تحصيل دفعات {sName}:</span>
-                            <span className="font-bold text-emerald-700">{sPct}%</span>
-                          </div>
-                          <Progress value={sPct} className="h-1.5 bg-gray-100" />
-                        </div>
-                      )}
-
-                      {/* Supporter Vouchers Table */}
-                      {sVouchers.length === 0 ? (
-                        <div className="text-center py-4 text-xs text-muted-foreground bg-white rounded-md border border-dashed">
-                          {isGenAcc 
-                            ? `تم توفير تمويل (${sName}) بالكامل من الحساب العام للجمعية بنسبة 100%. لا يلزم تسجيل سندات قبض لهذا الداعم.`
-                            : `لم يتم تسجيل أي سندات قبض خاصة بـ (${sName}) حتى الآن.`
-                          }
-                        </div>
-                      ) : (
-                        <div className="border rounded-md overflow-x-auto bg-white">
-                          <Table dir="rtl">
-                            <TableHeader className="bg-slate-50/80">
-                              <TableRow>
-                                <TableHead className="text-right text-xs">رقم السند</TableHead>
-                                <TableHead className="text-right text-xs">تاريخ القبض</TableHead>
-                                <TableHead className="text-right text-xs">المبلغ المقبوض</TableHead>
-                                <TableHead className="text-right text-xs">وذلك مقابل</TableHead>
-                                <TableHead className="text-center text-xs">الحالة</TableHead>
-                                <TableHead className="text-center text-xs">إجراءات</TableHead>
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {sVouchers.map((voucher) => (
-                                <TableRow key={voucher.id} className="hover:bg-slate-50/60">
-                                   <TableCell className="font-bold text-xs font-mono">
-                                     {voucher.status === "approved" ? (
-                                       <span className="text-primary">{voucher.voucherNumber}</span>
-                                     ) : (
-                                       <span className="text-primary">{voucher.voucherNumber}</span>
-                                     )}
-                                   </TableCell>
-                                  <TableCell className="text-xs">
-                                    {voucher.receiptDate ? new Date(voucher.receiptDate).toLocaleDateString("ar-SA") : "-"}
-                                  </TableCell>
-                                  <TableCell className="font-bold text-emerald-700 text-xs">
-                                    {parseFloat(voucher.amount.toString()).toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
-                                  </TableCell>
-                                  <TableCell className="text-xs text-muted-foreground font-medium max-w-[250px] truncate" title={getCleanVoucherNotes(voucher.notes)}>
-                                     {getCleanVoucherNotes(voucher.notes)}
-                                   </TableCell>
-                                  <TableCell className="text-center text-xs">
-                                    {voucher.status === "approved" ? (
-                                      <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300 font-bold text-[10px] px-2 py-0.5">
-                                        معتمد
-                                      </Badge>
-                                    ) : voucher.status === "approval_revoked" ? (
-                                      <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-300 font-bold text-[10px] px-2 py-0.5 gap-1 inline-flex items-center">
-                                        <RotateCcw className="h-3 w-3 text-amber-600" />
-                                        ملغى الاعتماد
-                                      </Badge>
-                                    ) : voucher.status === "rejected" ? (
-                                      <Badge variant="outline" className="bg-rose-50 text-rose-800 border-rose-300 font-bold text-[10px] px-2 py-0.5">
-                                        مرفوض
-                                      </Badge>
-                                    ) : (
-                                      <Badge variant="outline" className="bg-blue-50 text-blue-800 border-blue-300 font-bold text-[10px] px-2 py-0.5">
-                                        قيد الاعتماد
-                                      </Badge>
-                                    )}
-                                  </TableCell>
-                                  <TableCell className="text-center">
-                                    <div className="flex items-center justify-center gap-1">
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => navigate(`/receipt-vouchers/${voucher.id}/print`)}
-                                        className="h-7 w-7 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50"
-                                        title="معاينة وطباعة سند القبض"
-                                      >
-                                        <Eye className="h-3.5 w-3.5" />
-                                      </Button>
-
-                                      {/* زر لعرض مبررات إلغاء الاعتماد أو سبب الرفض إن وجدت */}
-                                      {((voucher as any).rejectionReason || (voucher.notes && (voucher.notes.includes("إلغاء الاعتماد") || voucher.notes.includes("مرفوض")))) && (
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          onClick={() => setJustificationModalNote((voucher as any).rejectionReason || voucher.notes || "لا يوجد مبرر مسجل")}
-                                          className="h-7 px-2 text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:bg-amber-100/80 border border-amber-300 rounded-md gap-1"
-                                          title="عرض مبررات إلغاء الاعتماد / السبب"
-                                        >
-                                          <Info className="h-3.5 w-3.5 text-amber-700" />
-                                          المبررات
-                                        </Button>
-                                      )}
-
-                                       {/* أزرار الاعتماد والرفض وإلغاء الاعتماد مخصصة حصرياً للمسؤول المالي faaa8@gmail.com */}
-                                       {isFaaa8User && (
-                                         voucher.status === "approved" ? (
-                                           <Button
-                                             variant="ghost"
-                                             size="sm"
-                                             onClick={() => handleOpenRevokeModal(voucher)}
-                                             disabled={revokeVoucherApprovalMutation.isPending}
-                                             className="h-7 px-2 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-100/70 border border-amber-300 rounded-md gap-1"
-                                             title="إلغاء الاعتماد لإتاحة التعديل"
-                                           >
-                                             <RotateCcw className="h-3.5 w-3.5" />
-                                             إلغاء الاعتماد
-                                           </Button>
-                                         ) : voucher.status === "pending_approval" ? (<>
-                                           <Button
-                                               variant="ghost"
-                                               size="sm"
-                                               onClick={() => {
-                                                 approveVoucherMutation.mutate({ id: voucher.id });
-                                               }}
-                                               disabled={approveVoucherMutation.isPending}
-                                               className="h-7 px-2 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100/70 border border-emerald-200 rounded-md gap-1"
-                                               title="اعتماد سند القبض"
-                                             >
-                                               <CheckCircle className="h-3.5 w-3.5" />
-                                               اعتماد
-                                             </Button>
-                                             <Button
-                                               variant="ghost"
-                                               size="sm"
-                                               onClick={() => handleOpenRejectModal(voucher)}
-                                               disabled={rejectVoucherMutation.isPending}
-                                               className="h-7 px-2 text-[11px] font-bold text-rose-700 hover:text-rose-900 hover:bg-rose-100/70 border border-rose-200 rounded-md gap-1"
-                                               title="رفض سند القبض"
-                                             >
-                                               <XCircle className="h-3.5 w-3.5" />
-                                               رفض
-                                              </Button>
-                                            </> ) : null
-                                       )}
-
-                                      {/* زر التعديل يظهر فقط إذا لم يكن السند معتمداً */}
-                                      {voucher.status !== "approved" && (
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => openEditVoucherModal(voucher)}
-                                            className="h-7 w-7 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
-                                            title="تعديل سند القبض"
-                                          >
-                                            <Edit3 className="h-3.5 w-3.5" />
-                                          </Button>
-                                      )}
-                                    </div>
-                                  </TableCell>
-                                </TableRow>
-                              ))}
-                            </TableBody>
-                          </Table>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-
-              {/* Unassigned vouchers if any */}
-              {(() => {
-                const unassigned = receiptVouchers.filter(v => {
-                  const pName = (v.payerName || "").trim().toLowerCase();
-                  return !supportSources.some(src => {
-                    const sName = (src.entity === "اخرى" ? src.customEntity : src.entity) || "";
-                    return sName.trim().toLowerCase() === pName || (src.entity !== "اخرى" && src.entity.trim().toLowerCase() === pName);
-                  });
-                });
-
-                if (unassigned.length === 0) return null;
-
-                return (
-                  <Card className="border border-slate-200 bg-slate-50/30 overflow-hidden shadow-2xs">
-                    <CardHeader className="bg-slate-100/60 pb-3 border-b py-3 px-4 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="bg-slate-200 text-slate-800 font-bold text-xs">
-                          سندات قبض أخرى / غير مصنفة
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">({unassigned.length} سندات)</span>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-3">
-                      <div className="border rounded-md overflow-x-auto bg-white">
-                        <Table dir="rtl">
-                          <TableHeader className="bg-slate-50/80">
-                            <TableRow>
-                              <TableHead className="text-right text-xs">اسم القابض / الداعم</TableHead>
-                              <TableHead className="text-right text-xs">رقم السند</TableHead>
-                              <TableHead className="text-right text-xs">تاريخ القبض</TableHead>
-                              <TableHead className="text-right text-xs">المبلغ المقبوض</TableHead>
-                              <TableHead className="text-right text-xs">وذلك مقابل</TableHead>
-                              <TableHead className="text-center text-xs">إجراءات</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {unassigned.map((voucher) => (
-                              <TableRow key={voucher.id}>
-                                <TableCell className="text-xs font-semibold">{voucher.payerName || "-"}</TableCell>
-                                <TableCell className="font-bold text-primary text-xs">{voucher.voucherNumber}</TableCell>
-                                <TableCell className="text-xs">{voucher.receiptDate ? new Date(voucher.receiptDate).toLocaleDateString("ar-SA") : "-"}</TableCell>
-                                <TableCell className="font-bold text-emerald-700 text-xs">{parseFloat(voucher.amount.toString()).toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال</TableCell>
-                                <TableCell className="text-xs text-muted-foreground font-medium max-w-[250px] truncate" title={getCleanVoucherNotes(voucher.notes)}>
-                                     {getCleanVoucherNotes(voucher.notes)}
-                                   </TableCell>
-                                <TableCell className="text-center">
-                                  <div className="flex items-center justify-center gap-1">
-                                     <Button
-                                       variant="ghost"
-                                       size="icon"
-                                       onClick={() => navigate(`/receipt-vouchers/${voucher.id}/print`)}
-                                       className="h-7 w-7 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50"
-                                       title="معاينة وطباعة سند القبض"
-                                     >
-                                       <Eye className="h-3.5 w-3.5" />
-                                     </Button>
-                                    <Button variant="ghost" size="icon" onClick={() => openEditVoucherModal(voucher)} className="h-7 w-7 text-blue-600">
-                                      <Edit3 className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })()}
+              {/* سندات القبض الخاصة بالداعم المحدد فقط */}
+              {renderSupporterVouchersCard(validSupportSources[selectedDonorIndex], selectedDonorIndex, validSupportSources)}
             </div>
           )}
+
+          {/* في حال عدم وجود أي جهات داعمة مسجلة في المشروع */}
+          {validSupportSources.length === 0 && (
+            receiptVouchers.length === 0 ? (
+              <div className="text-center py-10 border-2 border-dashed rounded-lg bg-gray-50/40">
+                <Receipt className="h-12 w-12 mx-auto mb-2 text-muted-foreground/40" />
+                <p className="font-semibold text-gray-700 text-sm">لم يتم تسجيل أي سندات قبض بعد</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {canAddReceiptVoucher
+                    ? 'انقر على "تسجيل سند قبض جديد" لإضافة الدفعات المستلمة جزئياً أو كلياً من الداعم.'
+                    : 'لا توجد سندات قبض مسجلة لهذا المشروع حالياً.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {renderSupporterVouchersCard(
+                  { entity: "داعم المشروع", customEntity: "", amount: currentSupportAmount || 0 },
+                  0,
+                  [{ entity: "داعم المشروع", customEntity: "", amount: currentSupportAmount || 0 }]
+                )}
+              </div>
+            )
+          )}
+
 
         </CardContent>
       </Card>
-        </TabsContent>
-      </Tabs>
 
       {/* Dialog to Add/Edit Receipt Voucher */}
-      <Dialog open={isVoucherModalOpen} onOpenChange={setIsVoucherModalOpen}>
+      <Dialog open={isVoucherModalOpen && (!!editingVoucherId || canAddReceiptVoucher)} onOpenChange={setIsVoucherModalOpen}>
         <DialogContent className="dir-rtl text-right max-w-2xl sm:max-w-3xl w-[92vw] max-h-[90vh] overflow-y-auto">
           <DialogHeader className="text-right">
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-right">
@@ -1521,7 +1891,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
 
           <div className="space-y-4 py-2 text-xs text-right">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">مبلغ الدفعة المقبوضة (ريال) *</Label>
+              <Label className="text-xs font-semibold flex items-center gap-1">مبلغ الدفعة المقبوضة (<SaudiRiyal className="w-3.5 h-3.5" />) *</Label>
               <Input
                 type="number"
                 min={0.01}
@@ -1607,7 +1977,7 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                 type="text"
                 value={voucherBankName}
                 onChange={(e) => setVoucherBankName(e.target.value)}
-                placeholder="حوالة بنكية على حساب الجمعية في مصرف الراجحي"
+                placeholder="مثال: مصرف الراجحي"
                 className="h-10 text-xs bg-white border-slate-200 font-medium"
               />
             </div>
@@ -1657,7 +2027,12 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
         <DialogContent className="dir-rtl text-right max-w-md bg-white rounded-xl shadow-xl border border-slate-200">
           <DialogHeader className="text-right border-b pb-3">
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-slate-800 text-right">
-              {actionModal.type === "revoke" ? (
+              {actionModal.type === "exception_approve" ? (
+                <>
+                  <ShieldAlert className="h-5 w-5 text-amber-600" />
+                  <span>استثناء اعتماد سند القبض</span>
+                </>
+              ) : actionModal.type === "revoke" ? (
                 <>
                   <RotateCcw className="h-5 w-5 text-amber-600" />
                   <span>إلغاء اعتماد سند القبض</span>
@@ -1670,7 +2045,9 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
               )}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500 mt-1 text-right">
-              {actionModal.type === "revoke"
+              {actionModal.type === "exception_approve"
+                ? `أنت على وشك اعتماد سند القبض (${actionModal.voucherNumber || ""}) استثنائياً. سيتم تسجيل توقيعك واسمك على السند مع توثيق مبررات الاستثناء.`
+                : actionModal.type === "revoke"
                 ? `عند إلغاء اعتماد السند (${actionModal.voucherNumber || ""})، سيتم سحب التوقيع المالي من التقرير الرسمي وإعادة إتاحة خياري التعديل والحذف.`
                 : `عند رفض السند (${actionModal.voucherNumber || ""})، سيتم تسجيل حالة الرفض وحفظ السبب.`}
             </DialogDescription>
@@ -1679,7 +2056,11 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-slate-700">
-                {actionModal.type === "revoke" ? "مبررات إلغاء الاعتماد *" : "سبب الرفض *"}
+                {actionModal.type === "exception_approve"
+                  ? "مبررات وسبب الاستثناء *"
+                  : actionModal.type === "revoke"
+                  ? "مبررات إلغاء الاعتماد *"
+                  : "سبب الرفض *"}
               </Label>
               <Textarea
                 value={actionReason}
@@ -1688,7 +2069,9 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
                   if (actionError) setActionError("");
                 }}
                 placeholder={
-                  actionModal.type === "revoke"
+                  actionModal.type === "exception_approve"
+                    ? "أدخل مبررات وسبب استثناء اعتماد سند القبض بالتفصيل..."
+                    : actionModal.type === "revoke"
                     ? "أدخل مبررات إلغاء الاعتماد بالتفصيل..."
                     : "أدخل سبب رفض سند القبض..."
                 }
@@ -1718,17 +2101,21 @@ const getCleanVoucherNotes = (notes?: string | null): string => {
               type="button"
               size="sm"
               onClick={handleConfirmAction}
-              disabled={revokeVoucherApprovalMutation.isPending || rejectVoucherMutation.isPending}
+              disabled={exceptionApproveVoucherMutation.isPending || revokeVoucherApprovalMutation.isPending || rejectVoucherMutation.isPending}
               className={`text-xs font-bold px-4 gap-1.5 ${
-                actionModal.type === "revoke"
+                actionModal.type === "exception_approve" || actionModal.type === "revoke"
                   ? "bg-amber-600 hover:bg-amber-700 text-white"
                   : "bg-rose-600 hover:bg-rose-700 text-white"
               }`}
             >
-              {(revokeVoucherApprovalMutation.isPending || rejectVoucherMutation.isPending) && (
+              {(exceptionApproveVoucherMutation.isPending || revokeVoucherApprovalMutation.isPending || rejectVoucherMutation.isPending) && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
-              {actionModal.type === "revoke" ? "تأكيد إلغاء الاعتماد" : "تأكيد الرفض"}
+              {actionModal.type === "exception_approve"
+                ? "تأكيد استثناء الاعتماد"
+                : actionModal.type === "revoke"
+                ? "تأكيد إلغاء الاعتماد"
+                : "تأكيد الرفض"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -3,7 +3,9 @@ import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Printer, Loader2, AlertCircle } from "lucide-react";
+import { useDocumentTitle } from "@/contexts/DocumentTitleContext";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 
 function numberToArabicText(num: number): string {
   return baseNumberToArabicText(num, { prefix: "", suffix: " فقط لا غير", currency: "ريال" });
@@ -37,14 +39,27 @@ function formatGregorianDate(dateObj: Date): string {
 
 function getCleanVoucherNotes(notes: string | null | undefined): string {
   if (!notes) return "";
-  if (notes.includes(" | ")) {
-    const parts = notes.split(" | ");
-    return parts[0].trim();
+  let clean = notes.trim();
+
+  // إزالة ملاحظات إلغاء أو رفض الاعتماد إذا كانت ملحقة في نهاية النص
+  if (clean.includes(" | تم إلغاء الاعتماد:") || clean.includes(" | مبررات إلغاء الاعتماد:") || clean.includes(" | مرفوض")) {
+    clean = clean.split(/\s*\|\s*(?:تم إلغاء الاعتماد|مبررات إلغاء الاعتماد|مرفوض):/)[0].trim();
   }
-  if (notes.startsWith("تم إلغاء الاعتماد:") || notes.startsWith("مبررات إلغاء الاعتماد:") || notes.startsWith("مرفوض")) {
+
+  if (clean.startsWith("تم إلغاء الاعتماد:") || clean.startsWith("مبررات إلغاء الاعتماد:") || clean.startsWith("مرفوض")) {
     return "";
   }
-  return notes;
+
+  // إذا كان النص يحتوي على بادئة مصرف التبرع، نستخرج البيان الفعلي المدخل في خانة وذلك مقابل
+  if (clean.startsWith("مصرف التبرع:") && clean.includes(" | ")) {
+    const parts = clean.split(" | ");
+    const userNote = parts.slice(1).join(" | ").trim();
+    if (userNote) {
+      return userNote;
+    }
+  }
+
+  return clean;
 }
 
 export default function ReceiptVoucherPrint() {
@@ -78,15 +93,17 @@ export default function ReceiptVoucherPrint() {
     ? voucher.voucherNumber.split("-").pop() || ""
     : "";
 
-  useEffect(() => {
-    if (voucher) {
-      const originalTitle = document.title;
-      document.title = voucher.status === "approved" ? `سند قبض رقم ${voucherNumDisplay}` : `معاينة سند قبض (غير معتمد)`;
-      return () => {
-        document.title = originalTitle;
-      };
-    }
-  }, [voucher, voucherNumDisplay]);
+  useDocumentTitle(
+    voucher
+      ? (voucher.status === "approved"
+          ? `سند قبض رقم ${voucherNumDisplay}`
+          : voucher.status === "approval_revoked"
+            ? `معاينة سند قبض (ملغي الاعتماد)`
+            : voucher.status === "rejected"
+              ? `معاينة سند قبض (مرفوض)`
+              : `معاينة سند قبض (قيد الاعتماد)`)
+      : "طباعة سند القبض"
+  );
 
   // Main Logo, Stamp & Signature URLs
   const mainLogoUrl = orgSettings?.logoUrl;
@@ -100,6 +117,7 @@ export default function ReceiptVoucherPrint() {
     if (isPreparingPrint) return;
     setIsPreparingPrint(true);
 
+    const prevTitle = document.title;
     if (voucher) {
       document.title = `سند قبض رقم ${voucherNumDisplay}`;
     }
@@ -194,39 +212,34 @@ export default function ReceiptVoucherPrint() {
 
   // Payment Method details string
   const getPaymentMethodDetails = () => {
-    if (voucher.bankName && voucher.bankName.trim()) {
-      const bn = voucher.bankName.trim();
-      if (bn.startsWith("حوالة") || bn.startsWith("استلام") || bn.startsWith("شيك") || bn.length > 15) {
-        return bn;
-      }
-      const bank = `في ${bn}`;
-      const refDateStr = formatGregorianDate(receiptDateObj);
+    let cleanBank = (voucher.bankName || "").trim();
+    // إزالة العبارة الثابتة "حوالة بنكية على حساب الجمعية في" أو "حوالة بنكية على حساب الجمعية"
+    cleanBank = cleanBank
+      .replace(/^حوالة بنكية على حساب الجمعية في\s*/g, "")
+      .replace(/^حوالة بنكية على حساب الجمعية\s*/g, "")
+      .replace(/^حوالة بنكية في\s*/g, "")
+      .trim();
 
-      if (voucher.paymentMethod === "cash") {
-        return "استلام نقدي بالحساب المالي للجمعية";
-      }
-      if (voucher.paymentMethod === "check") {
-        return `شيك مسحوب ${bank} ${voucher.referenceNumber ? `برقم (${voucher.referenceNumber})` : ""} بتاريخ ${refDateStr}`;
-      }
-      return `حوالة بنكية على حساب الجمعية ${bank} ${voucher.referenceNumber ? `بتاريخ ${refDateStr}` : ""}`;
+    if (!cleanBank) {
+      cleanBank = "مصرف الراجحي";
     }
 
-    const pMethod = voucher.paymentMethod;
-    const bank = "في مصرف الراجحي";
     const refDateStr = formatGregorianDate(receiptDateObj);
 
-    if (pMethod === "cash") {
+    if (voucher.paymentMethod === "cash") {
       return "استلام نقدي بالحساب المالي للجمعية";
     }
-    if (pMethod === "check") {
-      return `شيك مسحوب ${bank} ${voucher.referenceNumber ? `برقم (${voucher.referenceNumber})` : ""} بتاريخ ${refDateStr}`;
+    if (voucher.paymentMethod === "check") {
+      return `شيك مسحوب ${cleanBank.startsWith("في") ? cleanBank : `في ${cleanBank}`} ${voucher.referenceNumber ? `برقم (${voucher.referenceNumber})` : ""} بتاريخ ${refDateStr}`;
     }
-    // Default bank transfer
-    return `حوالة بنكية على حساب الجمعية ${bank} ${voucher.referenceNumber ? `بتاريخ ${refDateStr}` : ""}`;
+
+    // حوالة بنكية: عرض اسم الحساب/البنك مباشرة دون العبارة الثابتة
+    const refPart = voucher.referenceNumber ? ` برقم مرجعي (${voucher.referenceNumber})` : "";
+    return `${cleanBank}${refPart}`;
   };
 
   return (
-    <div className="min-h-screen bg-gray-100 py-8 print:py-0 print:bg-white" dir="rtl">
+    <div className="min-h-screen bg-gray-100 pb-8 print:py-0 print:pb-0 print:bg-white overflow-x-hidden" dir="rtl">
       {/* Dynamic CSS for Print Mode */}
       <style>{`
         @media print {
@@ -258,53 +271,42 @@ export default function ReceiptVoucherPrint() {
             max-width: 100% !important;
           }
         }
-        .voucher-dotted-line {
-          background-image: linear-gradient(to right, #94a3b8 45%, transparent 0%);
-          background-position: bottom;
-          background-size: 8px 2px;
-          background-repeat: repeat-x;
-        }
-        .voucher-fixed-two-lines {
-          background-image: 
-            linear-gradient(to right, #94a3b8 45%, transparent 0%),
-            linear-gradient(to right, #94a3b8 45%, transparent 0%);
-          background-position: 0 2.1rem, 0 4.4rem;
-          background-size: 8px 2px, 8px 2px;
-          background-repeat: repeat-x, repeat-x;
-        }
       `}</style>
 
-      {/* Floating Action Bar (hidden on print) matching DisbursementRequestPrint layout */}
-      <div className="print:hidden w-full bg-white/90 backdrop-blur border-b p-3 sticky top-0 z-50 flex flex-wrap justify-between items-center gap-2 sm:fixed sm:top-4 sm:right-4 sm:w-auto sm:bg-transparent sm:backdrop-blur-none sm:border-0 sm:p-0 sm:justify-end">
-        <Button variant="outline" onClick={handleBack} className="bg-white border shadow-sm sm:bg-white/90">
-          <ArrowRight className="ml-2 h-4 w-4" />
-          رجوع
-        </Button>
+      {/* Sticky Action Bar (hidden on print) */}
+      <div className="print:hidden sticky top-0 z-50 w-full bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
+        <div className="max-w-[210mm] sm:max-w-[235mm] mx-auto px-3 sm:px-4 py-2.5 flex flex-wrap justify-between items-center gap-2">
+          <Button variant="outline" onClick={handleBack} className="bg-white border shadow-xs min-h-10 max-lg:min-h-11">
+            <ArrowRight className="ml-2 h-4 w-4" />
+            رجوع
+          </Button>
 
-        <Button
-          onClick={handlePrint}
-          disabled={isPreparingPrint}
-          className="shadow-md gradient-primary text-white font-semibold"
-        >
-          {isPreparingPrint ? (
-            <>
-              <Loader2 className="ml-2 h-4 w-4 animate-spin" />
-              جاري تجهيز الطباعة...
-            </>
-          ) : (
-            <>
-              <Printer className="ml-2 h-4 w-4" />
-              تنزيل PDF / طباعة
-            </>
-          )}
-        </Button>
+          <Button
+            onClick={handlePrint}
+            disabled={isPreparingPrint}
+            className="shadow-md gradient-primary text-white font-semibold min-h-10 max-lg:min-h-11"
+          >
+            {isPreparingPrint ? (
+              <>
+                <Loader2 className="ml-2 h-4 w-4 animate-spin" />
+                جاري تجهيز الطباعة...
+              </>
+            ) : (
+              <>
+                <Printer className="ml-2 h-4 w-4" />
+                تنزيل PDF / طباعة
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {/* Main Container wrapping original receipt report */}
+      <div className="px-2 sm:px-4 pt-3 sm:pt-6 print:p-0">
       <div className="print-container w-full max-w-[210mm] sm:max-w-[235mm] mx-auto">
 
         {/* Main A4 Document Canvas - Original Receipt Voucher Design */}
-        <div className="bg-white text-slate-900 border border-slate-300 shadow-2xl rounded-2xl p-6 sm:p-8 relative overflow-hidden print-card">
+        <div className="bg-white text-slate-900 border border-slate-300 shadow-2xl rounded-xl sm:rounded-2xl p-4 sm:p-8 relative overflow-hidden print-card">
 
           {/* Subtle Islamic Geometric Watermark Overlay Background */}
           <div className="absolute inset-0 pointer-events-none opacity-[0.035] overflow-hidden flex items-center justify-center">
@@ -319,51 +321,61 @@ export default function ReceiptVoucherPrint() {
           </div>
 
           {/* Top Header Line with License Number */}
-          <div className="relative border-b-2 border-[#978457] pb-1 mb-4 flex justify-between items-center">
+          <div className="relative border-b-2 border-[#978457] pb-1 mb-3.5 flex justify-between items-center">
             <div></div>
             <div className="text-left">
-              <span className="text-sm font-black text-[#978457]">رقم الترخيص {licenseNo}</span>
+              <span className="text-xs sm:text-sm font-bold text-[#978457]">رقم الترخيص {licenseNo}</span>
             </div>
           </div>
 
           {/* Top Header Row: Rectangular Box "سند قبض" & Main Logo */}
-          <div className="flex justify-between items-center mb-5 relative z-10">
+          <div className="flex justify-between items-center gap-3 mb-4 sm:mb-4.5 relative z-10">
             <div className="flex items-center justify-start pt-1">
-              <div className="border-2 border-[#978457] bg-[#faf8f3] text-[#978457] min-w-[170px] h-[58px] rounded-xl shadow-xs flex items-center justify-center px-5">
-                <h1 className="text-2xl font-black tracking-tight leading-none text-center">
+              <div className="border-2 border-[#978457] bg-[#faf8f3] text-[#978457] min-w-[115px] sm:min-w-[155px] h-[44px] sm:h-[52px] rounded-xl shadow-xs flex items-center justify-center px-3 sm:px-4.5">
+                <h1 className="text-base sm:text-xl font-black tracking-tight leading-none text-center">
                   سند قبض
                 </h1>
               </div>
             </div>
 
-            <div className="flex justify-end items-center pt-1">
+            <div className="flex justify-end items-center pt-1 min-w-0">
               {mainLogoUrl ? (
                 <img
                   src={mainLogoUrl}
                   alt={orgSettings?.organizationName || "الشعار الرئيسي"}
-                  className="max-h-20 max-w-[190px] object-contain"
+                  className="max-h-14 sm:max-h-18 max-w-[130px] sm:max-w-[180px] object-contain"
                 />
               ) : (
-                <div className="h-16 w-36"></div>
+                <div className="h-14 sm:h-16 w-28 sm:w-36"></div>
               )}
             </div>
           </div>
 
           {/* Title & Dates Block */}
-          <div className="relative flex items-center justify-between mb-5 pb-3 border-b border-slate-200 z-10">
-            <div className="flex items-center gap-3 text-sm sm:text-base font-bold">
+          <div className="relative flex flex-wrap items-center justify-between gap-2.5 mb-4 sm:mb-4.5 pb-3 border-b border-slate-200 z-10">
+            <div className="flex items-center gap-2 text-xs sm:text-base font-bold">
               <span className="text-[#1f7a63] font-black">التاريخ:</span>
-              <span className="font-extrabold text-slate-900">{formatGregorianDate(receiptDateObj)}</span>
+              <span className="font-extrabold text-slate-900 font-sans">{formatGregorianDate(receiptDateObj)}</span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {voucher.status === "approved" ? (
                 <>
-                  <span className="text-sm sm:text-base font-black text-[#1f7a63]">رقم السند:</span>
-                  <span className="text-2xl sm:text-3xl font-extrabold text-[#c5221f] tracking-wide">
+                  <span className="text-xs sm:text-base font-black text-[#1f7a63]">رقم السند:</span>
+                  <span className="text-xl sm:text-3xl font-extrabold text-[#c5221f] font-sans tracking-wide">
                     {voucherNumDisplay}
                   </span>
                 </>
+              ) : voucher.status === "approval_revoked" ? (
+                <div className="px-3 py-1.5 bg-amber-50 border-2 border-amber-500 rounded-xl text-amber-900 text-xs sm:text-sm font-black flex items-center gap-2 shadow-xs">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-600"></span>
+                  <span>سند ملغي الاعتماد</span>
+                </div>
+              ) : voucher.status === "rejected" ? (
+                <div className="px-3 py-1.5 bg-rose-50 border-2 border-rose-500 rounded-xl text-rose-900 text-xs sm:text-sm font-black flex items-center gap-2 shadow-xs">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                  <span>سند مرفوض</span>
+                </div>
               ) : (
                 <div className="px-3 py-1 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 text-xs sm:text-sm font-bold">
                   سند قيد الاعتماد (ينشأ رقم السند بعد الاعتماد)
@@ -373,80 +385,99 @@ export default function ReceiptVoucherPrint() {
           </div>
 
           {/* Main Document Content Body */}
-          <div className="space-y-4 text-base sm:text-lg text-slate-900 font-bold leading-relaxed mb-6 relative z-10">
-            <div className="flex items-baseline gap-3 text-right">
-              <span className="text-[#1f7a63] font-black shrink-0 min-w-[110px] text-base sm:text-lg">
+          <div className="space-y-3.5 sm:space-y-4 text-xs sm:text-base text-slate-900 font-bold leading-relaxed mb-5 relative z-10">
+            <div className="flex flex-col sm:flex-row print:flex-row sm:items-baseline print:items-baseline gap-1 sm:gap-3 text-right">
+              <span className="text-[#1f7a63] font-black shrink-0 sm:min-w-[95px] print:min-w-[95px] text-xs sm:text-base">
                 استلمنا من
               </span>
-              <div className="grow border-b-2 border-dotted border-slate-400 pb-1 text-slate-900 font-black text-lg sm:text-xl">
+              <div className="grow border-b-2 border-dotted border-slate-400 pb-1 text-slate-900 font-black text-sm sm:text-lg break-words">
                 {voucher.payerName || "المتبرع الكريم"}
               </div>
             </div>
 
-            <div className="flex items-baseline gap-3 text-right">
-              <span className="text-[#1f7a63] font-black shrink-0 min-w-[110px] text-base sm:text-lg">
+            <div className="flex flex-col sm:flex-row print:flex-row sm:items-baseline print:items-baseline gap-1 sm:gap-3 text-right">
+              <span className="text-[#1f7a63] font-black shrink-0 sm:min-w-[95px] print:min-w-[95px] text-xs sm:text-base">
                 مبلغ وقدره
               </span>
-              <div className="grow pb-1 text-slate-900 font-extrabold text-base sm:text-lg voucher-dotted-line">
-                <span className="text-emerald-800 font-black text-lg sm:text-xl ml-2">
-                  {amountVal.toLocaleString("ar-SA", { minimumFractionDigits: 2 })} ريال
+              <div className="grow border-b-2 border-dotted border-slate-400 pb-1 text-slate-900 font-bold text-xs sm:text-base break-words">
+                <span className="text-emerald-800 font-black text-sm sm:text-lg ml-2 font-sans inline-flex items-center gap-1">
+                  {amountVal.toLocaleString("en-US", { minimumFractionDigits: 2 })} <SaudiRiyal className="w-4 h-4 inline align-middle mx-0.5" />
                 </span>
-                <span className="text-slate-400 font-semibold px-2">|</span>
-                <span className="text-slate-900 font-black">{tafqeetStr}</span>
+                <span className="text-slate-400 font-semibold px-1.5 sm:px-2">|</span>
+                <span className="text-slate-900 font-extrabold">{tafqeetStr}</span>
               </div>
             </div>
 
-            <div className="flex items-baseline gap-3 text-right">
-              <div className="w-[110px] shrink-0"></div>
-              <div className="grow pb-1 text-slate-900 font-black text-base sm:text-lg voucher-dotted-line">
+            <div className="flex flex-col sm:flex-row print:flex-row sm:items-baseline print:items-baseline gap-1 sm:gap-3 text-right">
+              <div className="hidden sm:block print:block w-[95px] shrink-0"></div>
+              <div className="grow border-b-2 border-dotted border-slate-400 pb-1 text-slate-800 font-bold text-xs sm:text-base font-sans break-words">
                 {getPaymentMethodDetails()}
               </div>
             </div>
 
-            <div className="flex items-start gap-3 text-right">
-              <span className="text-[#1f7a63] font-black shrink-0 min-w-[110px] text-base sm:text-lg pt-0.5">
+            <div className="flex flex-col sm:flex-row print:flex-row sm:items-baseline print:items-baseline gap-1 sm:gap-3 text-right">
+              <span className="text-[#1f7a63] font-black shrink-0 sm:min-w-[95px] print:min-w-[95px] text-xs sm:text-base">
                 وذلك مقابل
               </span>
-              <div className="grow text-slate-900 font-black text-base sm:text-lg leading-[2.3rem] h-[4.6rem] overflow-hidden voucher-fixed-two-lines">
+              <div className="grow border-b-2 border-dotted border-slate-400 pb-1 text-slate-800 font-bold text-xs sm:text-base leading-relaxed break-words">
                 {getCleanVoucherNotes(voucher.notes) || voucher.project?.name || "تأمين احتياجات المشاريع المعتمدة"}
               </div>
             </div>
+
+            {/* عرض المبررات في حال كان السند ملغي الاعتماد أو مرفوض */}
+            {(voucher.status === "approval_revoked" || voucher.status === "rejected") && voucher.rejectionReason && (
+              <div className="flex flex-col sm:flex-row print:flex-row sm:items-baseline print:items-baseline gap-1 sm:gap-3 text-right pt-1">
+                <span className="text-[#978457] font-black shrink-0 sm:min-w-[95px] print:min-w-[95px] text-xs sm:text-sm">
+                  {voucher.status === "approval_revoked" ? "مبررات الإلغاء:" : "سبب الرفض:"}
+                </span>
+                <div className="grow bg-amber-50/60 border border-amber-200/80 rounded-lg p-2 text-slate-800 font-bold text-xs sm:text-sm leading-relaxed break-words">
+                  {voucher.rejectionReason}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Bottom Section: Signatures & Stamp */}
-          <div className="grid grid-cols-12 items-end pt-2 mb-2 relative z-20">
-            <div className="col-span-6 flex justify-start items-center min-h-[75px] relative z-30">
+          <div className="grid grid-cols-2 sm:grid-cols-12 print:grid-cols-12 items-end gap-3 pt-2 mb-3 sm:mb-2 relative z-20">
+            <div className="sm:col-span-6 print:col-span-6 flex justify-center sm:justify-start print:justify-start items-center min-h-[70px] sm:min-h-[75px] relative z-30">
               {officialStampUrl && (
-                <div className="relative select-none pr-6 sm:pr-10 opacity-95 pointer-events-none">
+                <div className="relative select-none sm:pr-8 print:pr-8 opacity-95 pointer-events-none">
                   <img
                     src={officialStampUrl}
                     alt="الختم الرسمي"
-                    className="w-40 sm:w-44 h-auto max-h-32 object-contain"
+                    className="w-28 sm:w-40 print:w-40 h-auto max-h-24 sm:max-h-30 object-contain"
                   />
                 </div>
               )}
             </div>
 
-            <div className="col-span-6 flex flex-col items-center justify-end space-y-0.5">
-              <span className="text-base font-black text-[#978457]">الإدارة المالية</span>
-              <div className="w-40 h-14 flex items-center justify-center relative">
+            <div className="sm:col-span-6 print:col-span-6 flex flex-col items-center justify-end space-y-0.5">
+              <span className="text-xs sm:text-base font-bold text-[#978457] text-center">
+                {(voucher as any)?.signatureDepartment || signerUser?.signatureDepartment || ((voucher as any)?.isException ? "معتمد الاستثناء" : "الإدارة المالية")}
+              </span>
+              <div className="w-32 sm:w-48 h-12 sm:h-16 flex items-center justify-center relative my-1">
                 {signatureUrl ? (
                   <img
                     src={signatureUrl}
-                    alt="توقيع الإدارة المالية"
-                    className="max-h-14 max-w-full object-contain"
+                    alt={(voucher as any)?.isException ? "توقيع معتمد الاستثناء" : "توقيع الإدارة المالية"}
+                    className="max-h-12 sm:max-h-16 max-w-full object-contain"
                   />
                 ) : (
-                  <div className="w-36 h-14"></div>
+                  <div className="w-28 sm:w-36 h-12 sm:h-14"></div>
                 )}
               </div>
+              {signerUser?.name && (
+                <span className="text-[11px] font-bold text-slate-700 font-sans text-center">
+                  {signerUser.signatureName || signerUser.name}
+                </span>
+              )}
             </div>
           </div>
 
           {/* Page Footer Section */}
-          <div className="border-t-2 border-[#978457] pt-2 mt-auto relative z-10">
-            <div className="flex flex-row items-end justify-between text-xs text-slate-700 gap-4">
-              <div className="text-right space-y-0.5">
+          <div className="border-t-2 border-[#978457] pt-2.5 sm:pt-2 mt-auto relative z-10">
+            <div className="flex flex-col sm:flex-row print:flex-row items-center sm:items-end print:items-end justify-between text-xs text-slate-700 gap-2 sm:gap-4 text-center sm:text-right print:text-right">
+              <div className="space-y-0.5">
                 <span className="block font-black text-[#978457] text-xs">المركز الرئيسي</span>
                 <span className="block font-bold text-slate-600 text-[11px] leading-tight">
                   {orgSettings?.address || "المملكة العربية السعودية - أبها - طريق الملك فهد العزيزية"}
@@ -459,7 +490,7 @@ export default function ReceiptVoucherPrint() {
                 </span>
               </div>
 
-              <div className="text-left pb-0.5">
+              <div className="sm:text-left print:text-left pb-0.5">
                 <span className="font-sans font-bold text-slate-700 text-xs sm:text-sm tracking-wide dir-ltr inline-block">
                   E: {orgSettings?.email || "info@manarah.org.sa"}
                 </span>
@@ -468,6 +499,7 @@ export default function ReceiptVoucherPrint() {
           </div>
 
         </div>
+      </div>
       </div>
     </div>
   );

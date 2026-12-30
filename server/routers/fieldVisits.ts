@@ -2,8 +2,8 @@ import { router, protectedProcedure } from "../_core/trpc";
 import { permissionProcedure } from "../permissions";
 import { z } from "zod";
 import { getDb } from "../db";
-import { fieldVisits, requestComments, users, requestHistory, auditLogs, mosqueRequests } from "../../drizzle/schema";
-import { eq, and, gte, lte, ne } from "drizzle-orm";
+import { fieldVisits, requestComments, users, requestHistory, auditLogs, mosqueRequests, fieldVisitReports } from "../../drizzle/schema";
+import { eq, and, gte, lte, ne, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { notifyFieldVisitScheduled } from "./notifications";
 
@@ -40,29 +40,41 @@ export const fieldVisitsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "فشل الاتصال بقاعدة البيانات" });
 
-      // التحقق من تعارض المواعيد للموظف المختار (في نفس اليوم ونفس الوقت)
-      if (assignedUserId) {
-        const startOfDay = new Date(`${visitDate}T00:00:00`);
-        const endOfDay = new Date(`${visitDate}T23:59:59`);
-
-        const conflict = await db
-          .select()
+      // التحقق الصارم من تعارض المواعيد للموظف المختار (في نفس اليوم ونفس الوقت بدقة)
+      if (assignedUserId && visitTime && visitDate) {
+        // فحص جدول field_visits
+        const conflictsInVisits = await db
+          .select({ id: fieldVisits.id, requestId: fieldVisits.requestId })
           .from(fieldVisits)
           .where(
             and(
               eq(fieldVisits.assignedTo, assignedUserId),
-              gte(fieldVisits.scheduledDate, startOfDay),
-              lte(fieldVisits.scheduledDate, endOfDay),
+              sql`DATE(${fieldVisits.scheduledDate}) = DATE(${visitDate})`,
               eq(fieldVisits.scheduledTime, visitTime),
-              ne(fieldVisits.requestId, requestId) // باستثناء الطلب الحالي (في حال إعادة الجدولة)
+              sql`COALESCE(${fieldVisits.status}, 'scheduled') != 'cancelled'`,
+              ne(fieldVisits.requestId, requestId)
             )
           )
           .limit(1);
 
-        if (conflict.length > 0) {
+        // فحص جدول mosque_requests
+        const conflictsInRequests = await db
+          .select({ id: mosqueRequests.id })
+          .from(mosqueRequests)
+          .where(
+            and(
+              eq(mosqueRequests.fieldVisitAssignedTo, assignedUserId),
+              sql`DATE(${mosqueRequests.fieldVisitScheduledDate}) = DATE(${visitDate})`,
+              eq(mosqueRequests.fieldVisitScheduledTime, visitTime),
+              ne(mosqueRequests.id, requestId)
+            )
+          )
+          .limit(1);
+
+        if (conflictsInVisits.length > 0 || conflictsInRequests.length > 0) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "هذا الموظف لديه زيارة ميدانية مجدولة بالفعل في نفس اليوم والوقت المختارين",
+            message: `هذا الموظف لديه زيارة ميدانية محجوزة بالفعل في تاريخ (${visitDate}) الساعة (${visitTime}). لا يمكن إسناد زيارة أخرى له في نفس الوقت.`,
           });
         }
       }
@@ -132,12 +144,13 @@ export const fieldVisitsRouter = router({
         newValues: { requestId, visitDate, visitTime, assignedUserId },
       });
 
-      // إضافة التعليق إلى request_comments إذا كان موجوداً
+      // إضافة التعليق إلى request_comments كتعليق داخلي للفريق إذا كان موجوداً
       if (notes && notes.trim()) {
         await db.insert(requestComments).values({
           requestId,
           userId: ctx.user.id,
           comment: `📅 تعليق من جدولة الزيارة الميدانية:\n${notes}`,
+          isInternal: true,
           isRead: false,
         });
       }
@@ -248,6 +261,56 @@ export const fieldVisitsRouter = router({
       return { success: true, visitId: visits[0].id };
     }),
 
+  // حذف تقرير الزيارة الميدانية لإتاحة إعادة الرفع أو تغيير المعاينة الميدانية
+  deleteReport: protectedProcedure
+    .input(
+      z.object({
+        requestId: z.number(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { requestId } = input;
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "فشل الاتصال بقاعدة البيانات" });
+
+      const { calculateUserPermissions } = await import("../permissions");
+      const userPerms = await calculateUserPermissions(ctx.user.id);
+      const isPrivileged = ["super_admin", "system_admin", "projects_office"].includes(ctx.user.role);
+      const hasPerm = isPrivileged || 
+                      userPerms.includes("field_visits.delete") || 
+                      userPerms.includes("field_visits.edit") || 
+                      userPerms.includes("requests.manage_as_field_team") ||
+                      userPerms.includes("requests.view_details");
+      if (!hasPerm) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لحذف تقرير الزيارة الميدانية" });
+      }
+
+      // حذف التقرير من جدول field_visit_reports
+      await db.delete(fieldVisitReports).where(eq(fieldVisitReports.requestId, requestId));
+
+      // إعادة تعيين حالة الزيارة الميدانية في جدول field_visits
+      await db
+        .update(fieldVisits)
+        .set({
+          reportSubmitted: false,
+          reportSubmittedBy: null,
+          reportSubmittedAt: null,
+          status: "scheduled",
+          updatedAt: new Date(),
+        })
+        .where(eq(fieldVisits.requestId, requestId));
+
+      // تسجيل الحدث في سجل تاريخ الطلب
+      await db.insert(requestHistory).values({
+        requestId,
+        userId: ctx.user.id,
+        action: "field_visit_report_deleted",
+        notes: `قام المسؤول (${ctx.user.name || "المسؤول"}) بحذف تقرير الزيارة الميدانية لإعادة الجدولة أو إسناد الزيارة لشخص آخر`,
+      });
+
+      return { success: true, message: "تم حذف تقرير الزيارة الميدانية بنجاح" };
+    }),
+
   getVisit: protectedProcedure
     .input(
       z.object({
@@ -257,7 +320,12 @@ export const fieldVisitsRouter = router({
     .query(async ({ input, ctx }) => {
       const { calculateUserPermissions } = await import("../permissions");
       const userPerms = await calculateUserPermissions(ctx.user.id);
-      const hasViewPerm = userPerms.includes("field_visits.view") || userPerms.includes("requests.manage_as_field_team");
+      const isPrivileged = ["super_admin", "system_admin", "projects_office", "executive_director", "general_manager"].includes(ctx.user.role);
+      const hasViewPerm = isPrivileged || 
+                          userPerms.includes("field_visits.view") || 
+                          userPerms.includes("requests.manage_as_field_team") ||
+                          userPerms.includes("requests.view_details") ||
+                          userPerms.includes("requests.view");
       if (!hasViewPerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض الزيارة الميدانية" });
       }
@@ -282,30 +350,57 @@ export const fieldVisitsRouter = router({
   getBusySlots: protectedProcedure
     .input(
       z.object({
-        userId: z.number(),
+        userId: z.number().optional().nullable(),
         date: z.string(),
+        excludeRequestId: z.number().optional().nullable(),
       })
     )
     .query(async ({ input }) => {
-      const { userId, date } = input;
+      const { userId, date, excludeRequestId } = input;
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "فشل الاتصال بقاعدة البيانات" });
 
-      const startOfDay = new Date(`${date}T00:00:00`);
-      const endOfDay = new Date(`${date}T23:59:59`);
+      if (!date) return [];
 
+      // 1. جلب المواعيد المحجوزة من جدول field_visits
       const visits = await db
-        .select({ scheduledTime: fieldVisits.scheduledTime })
+        .select({
+          scheduledTime: fieldVisits.scheduledTime,
+          assignedTo: fieldVisits.assignedTo,
+          requestId: fieldVisits.requestId,
+        })
         .from(fieldVisits)
         .where(
           and(
-            eq(fieldVisits.assignedTo, userId),
-            gte(fieldVisits.scheduledDate, startOfDay),
-            lte(fieldVisits.scheduledDate, endOfDay)
+            sql`DATE(${fieldVisits.scheduledDate}) = DATE(${date})`,
+            sql`${fieldVisits.scheduledTime} IS NOT NULL`,
+            sql`COALESCE(${fieldVisits.status}, 'scheduled') != 'cancelled'`,
+            userId ? eq(fieldVisits.assignedTo, userId) : sql`1=1`,
+            excludeRequestId ? ne(fieldVisits.requestId, excludeRequestId) : sql`1=1`
           )
         );
 
-      // إرجاع مصفوفة من الساعات المحجوزة
-      return visits.map(v => v.scheduledTime).filter(Boolean) as string[];
+      const busyFromVisits = visits.map((v) => v.scheduledTime).filter(Boolean) as string[];
+
+      // 2. جلب المواعيد المحجوزة من جدول mosque_requests (الزيارات الميدانية)
+      const reqVisits = await db
+        .select({
+          scheduledTime: mosqueRequests.fieldVisitScheduledTime,
+          assignedTo: mosqueRequests.fieldVisitAssignedTo,
+          id: mosqueRequests.id,
+        })
+        .from(mosqueRequests)
+        .where(
+          and(
+            sql`DATE(${mosqueRequests.fieldVisitScheduledDate}) = DATE(${date})`,
+            sql`${mosqueRequests.fieldVisitScheduledTime} IS NOT NULL`,
+            userId ? eq(mosqueRequests.fieldVisitAssignedTo, userId) : sql`1=1`,
+            excludeRequestId ? ne(mosqueRequests.id, excludeRequestId) : sql`1=1`
+          )
+        );
+
+      const busyFromReqs = reqVisits.map((r) => r.scheduledTime).filter(Boolean) as string[];
+
+      return Array.from(new Set([...busyFromVisits, ...busyFromReqs]));
     }),
 });

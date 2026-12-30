@@ -6,10 +6,86 @@
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1" />
-    <title>بوابة تمام للعناية بالمساجد</title>
+    <title>البوابة الإلكترونية</title>
+    <!-- Open Graph / Facebook / WhatsApp -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="البوابة الإلكترونية" />
+    <meta property="og:title" content="البوابة الإلكترونية" />
+    <meta property="og:description" content="البوابة الإلكترونية الموحدة" />
+    <meta property="og:image" content="/logo-1779000301419-m8mhso.png" />
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="البوابة الإلكترونية" />
+    <meta name="twitter:description" content="البوابة الإلكترونية الموحدة" />
+    <meta name="twitter:image" content="/logo-1779000301419-m8mhso.png" />
+    <script>
+      (function() {
+        if (typeof window !== "undefined") {
+          if (!window.crypto) {
+            window.crypto = {};
+          }
+          if (!window.crypto.randomUUID) {
+            window.crypto.randomUUID = function() {
+              return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+                var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+                return v.toString(16);
+              });
+            };
+          }
+          if (typeof globalThis !== "undefined" && !globalThis.crypto) {
+            globalThis.crypto = window.crypto;
+          }
+        }
+      })();
+    </script>
+    <script>
+      (function() {
+        try {
+          var savedTitle = localStorage.getItem("app_meta_title");
+          if (savedTitle && savedTitle.trim()) {
+            var path = window.location.pathname.replace(/\/$/, "") || "/";
+            if (path === "/") {
+              document.title = savedTitle.trim();
+            } else {
+              var routeNames = {
+                "/login": "تسجيل الدخول",
+                "/admin/login": "تسجيل دخول المشرفين",
+                "/register": "إنشاء حساب جديد",
+                "/dashboard": "الرئيسية",
+                "/requester": "لوحة تحكم طالب الخدمة",
+                "/supplier-registration": "تسجيل مورد جديد",
+                "/supplier/join": "تسجيل مورد جديد",
+                "/track": "متابعة الطلب",
+                "/mosques": "المساجد",
+                "/requests": "الطلبات",
+                "/projects": "المشاريع",
+                "/organization-settings": "إعدادات الجمعية",
+                "/branding": "الهوية البصرية",
+                "/suppliers": "الموردون",
+                "/contracts": "العقود",
+                "/disbursements": "طلبات الصرف",
+                "/disbursement-orders": "أوامر الصرف",
+                "/receipt-vouchers": "سندات القبض",
+                "/staff": "إدارة المستخدمين والأدوار",
+                "/users": "إدارة المستخدمين",
+                "/roles": "إدارة الأدوار"
+              };
+              var pageName = routeNames[path];
+              if (pageName) {
+                document.title = pageName + " - " + savedTitle.trim();
+              } else {
+                document.title = savedTitle.trim();
+              }
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
     <!-- Favicon / Browser Tab Logo -->
     <link rel="icon" type="image/png" href="/logo-1779000301419-m8mhso.png" />
     <link rel="apple-touch-icon" href="/logo-1779000301419-m8mhso.png" />
+    <!-- Preload crisp hero backdrop WebP in parallel with initial JS -->
+    <link rel="preload" as="image" href="/hero-mosque-hd.webp" type="image/webp" fetchpriority="high" />
     <!-- Google Fonts - Cairo -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

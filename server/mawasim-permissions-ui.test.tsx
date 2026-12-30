@@ -1,0 +1,693 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultSeasonalSettings, MAWASIM_PERMISSIONS } from "../shared/mawasim";
+import { sectionPermissionSelection } from "../shared/sectionPermissions";
+
+const state = vi.hoisted(() => ({
+  permissions: [] as string[],
+  sessionPermissions: ["*", "mawasim.view", "mawasim.create", "mawasim.manage"] as string[],
+  role: "super_admin",
+  search: "",
+  data: {} as Record<string, any>,
+  queries: [] as { path: string; enabled: boolean }[],
+}));
+
+vi.mock("@/_core/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: 1, role: state.role, permissions: state.sessionPermissions } }),
+}));
+vi.mock("wouter", () => ({
+  Link: ({ href, children }: any) => <a href={href}>{children}</a>,
+  useLocation: () => ["/mawasim", vi.fn()],
+  useParams: () => ({ seasonId: "10", requestId: "12" }),
+  useSearch: () => state.search,
+}));
+vi.mock("@/components/DashboardLayout", () => ({ default: ({ children }: any) => children }));
+vi.mock("@/components/EnhancedPagination", () => ({ default: () => null, usePersistedPage: () => [1, vi.fn(), vi.fn()] }));
+vi.mock("@/components/FileUpload", () => ({ FileUpload: () => null }));
+vi.mock("@/lib/trpc", () => {
+  function proxy(path: string[] = []): any {
+    return new Proxy(() => undefined, {
+      get: (_target, name: string) => {
+        if (name === "useQuery") {
+          return (_input: any, options: any = {}) => {
+            const key = path.join(".");
+            const enabled = options.enabled !== false;
+            state.queries.push({ path: key, enabled });
+            const value = key === "permissions.getUserPermissions" ? state.permissions : state.data[key];
+            return { data: enabled ? value : undefined, isLoading: false, error: null, refetch: vi.fn() };
+          };
+        }
+        if (name === "useMutation") return () => ({ mutate: vi.fn(), isPending: false });
+        if (name === "useUtils") return () => proxy();
+        return proxy([...path, name]);
+      },
+    });
+  }
+  return { trpc: proxy() };
+});
+
+let MawasimStaff: React.ComponentType;
+let RequestDetails: React.ComponentType<any>;
+let SeasonEditor: React.ComponentType<any>;
+let MawasimScheduleReportDocument: React.ComponentType<any>;
+let MawasimWorkOrderPrint: React.ComponentType;
+let NewDirectDisbursementOrder: React.ComponentType;
+let MawasimRequestForm: React.ComponentType<any>;
+let filterAndSortSeasonRequests: any;
+let buildSeasonalExcelPayload: any;
+let Requests: React.ComponentType;
+let SeasonalRequestCreate: React.ComponentType;
+
+beforeAll(async () => {
+  vi.stubGlobal("React", React);
+  const staffMod = await import("../client/src/pages/MawasimStaff");
+  MawasimStaff = staffMod.default;
+  RequestDetails = staffMod.RequestDetails;
+  SeasonEditor = staffMod.SeasonEditor;
+  MawasimScheduleReportDocument = (await import("../client/src/components/MawasimScheduleReport")).MawasimScheduleReportDocument;
+  MawasimWorkOrderPrint = (await import("../client/src/pages/MawasimWorkOrderPrint")).default;
+  NewDirectDisbursementOrder = (await import("../client/src/pages/NewDirectDisbursementOrder")).default;
+  MawasimRequestForm = (await import("../client/src/components/MawasimRequestForm")).default;
+  filterAndSortSeasonRequests = staffMod.filterAndSortSeasonRequests;
+  buildSeasonalExcelPayload = staffMod.buildSeasonalExcelPayload;
+  Requests = (await import("../client/src/pages/Requests")).default;
+  SeasonalRequestCreate = (await import("../client/src/pages/SeasonalRequestCreate")).default;
+});
+
+function sampleStaffData(withSeason = true) {
+  const settings = defaultSeasonalSettings();
+  const season = withSeason
+    ? { id: 10, hijriYear: 1448, title: "موسم رمضان 1448", managerId: 5, managerName: "خالد العمري", isOpen: true, settings }
+    : null;
+  return {
+    season,
+    seasons: season ? [season] : [],
+    employees: [
+      { id: 5, name: "خالد العمري", email: "khaled@example.com", role: "project_manager", roleNameAr: "مدير المشروع", position: "مدير برامج", department: "المشاريع" },
+      { id: 8, name: "فاطمة السالم", email: "fatima@example.com", role: "projects_office", roleNameAr: "مكتب المشاريع", position: null, department: null },
+    ],
+    capacity: [],
+    requests: [],
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  state.role = "super_admin";
+  state.search = "";
+  state.permissions = ["mawasim.view"];
+  state.sessionPermissions = ["*", "mawasim.view", "mawasim.create", "mawasim.manage"];
+  state.queries = [];
+  state.data = {
+    "mawasim.staff": sampleStaffData(true),
+    "mawasim.searchMosques": [],
+    "requests.search": { requests: [], total: 0 },
+  };
+});
+
+it("removes work-order navigation and the requested fields from the two print views", () => {
+  state.permissions = ["mawasim.view_requests"];
+  const workOrder = {
+    id: "wo_12_01", orderNumber: "WO-12-01", services: ["water"], status: "completed",
+    scheduledFor: "2026-04-15", assigneeName: "المسؤول التجريبي",
+    closure: { closedAt: "2026-04-16", items: [], totalAmountSar: 100, notes: "تم التنفيذ" },
+  };
+  const request = {
+    id: 12, mosqueName: "جامع الفاروق", requested: { water: 20 }, scheduledFor: workOrder.scheduledFor,
+    snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 50 },
+    specialRequest: "طلب تجريبي خاص", createdAt: "2026-04-13", workOrders: [workOrder],
+  };
+  state.data["mawasim.workOrder"] = { request, season: sampleStaffData().season, selectedWorkOrder: workOrder };
+  for (const mode of ["work_order", "closure"]) {
+    state.search = `workOrderId=${workOrder.id}&mode=${mode}`;
+    const html = renderToStaticMarkup(<MawasimWorkOrderPrint />);
+    expect(html).toContain("طباعة / حفظ PDF");
+    expect(html).toContain("WO-12-01");
+    for (const removed of ["الطلب الكامل", "عرض أمر العمل", "موعد التنفيذ", "الفترة الزمنية", "المسؤول المكلّف", "المقاول / المنفّذ", "تأكيد إمام المسجد بالاستلام", request.specialRequest]) {
+      expect(html).not.toContain(removed);
+    }
+    if (mode === "closure") {
+      expect(html).toContain("2026-04-16");
+      expect(html).not.toContain("ملاحظات");
+    }
+  }
+});
+
+it("renders the direct disbursement form with fields from the Mawasim closure", () => {
+  state.search = "source=mawasim&seasonId=10&requestId=12&workOrderId=wo_12_01";
+  state.data["mawasim.disbursementDraft"] = {
+    mainProjectName: "برنامج مواسم", customProjectName: "رمضان - جامع الفاروق",
+    title: "أمر صرف مواسم WO-12-01", description: "وصف أعمال جامع الفاروق", amount: 1575,
+    beneficiaryName: "مورد تجريبي", beneficiaryBank: "مصرف تجريبي", beneficiaryIban: "SA123", bankAccountName: "حساب المورد",
+  };
+  const html = renderToStaticMarkup(<NewDirectDisbursementOrder />);
+  expect(html).toContain('value="أمر صرف مواسم WO-12-01"');
+  expect(html).toContain('value="رمضان - جامع الفاروق"');
+  expect(html).toContain("وصف أعمال جامع الفاروق");
+  expect(html).toContain('value="1575"');
+  expect(html).toContain('value="مورد تجريبي"');
+  expect(html).toContain('value="مصرف تجريبي"');
+  expect(html).toContain('value="SA123"');
+  expect(html).toContain('value="حساب المورد"');
+});
+
+it("renders capacity cards with each tracked service's icon and booking percentage", () => {
+  state.data["mawasim.staff"] = {
+    ...sampleStaffData(),
+    capacity: [
+      { service: "water", limit: 100, requested: 40, approved: 25, reserved: 25, available: 75 },
+      { service: "audio", limit: 10, requested: 1, approved: 0, reserved: 0, available: 10 },
+      { service: "fragrance", limit: 0, requested: 0, approved: 0, reserved: 0, available: 0 },
+    ],
+  };
+
+  const html = renderToStaticMarkup(<MawasimStaff />);
+
+  expect(html).toContain("<dt>السعة</dt>");
+  expect(html).toContain("<dt>المطلوب القائم</dt>");
+  expect(html).toContain("<dt>المعتمد</dt>");
+  expect(html).toContain("<dt>المتبقي</dt>");
+  expect(html).toContain("lucide-droplets");
+  expect(html).toContain("lucide-volume2");
+  expect(html).toContain('aria-label="الاستهلاك - سقيا الماء"');
+  expect(html).toContain("width:25%");
+  expect(html).toContain('aria-valuenow="25"');
+  expect(html).toContain('aria-label="الاستهلاك - ضبط الصوتيات"');
+  expect(html).not.toContain('aria-label="الاستهلاك - تعطير المسجد"');
+});
+
+it.each([false, true])("shows the exhausted service and the season status (all exhausted: %s)", allExhausted => {
+  const data = sampleStaffData();
+  data.season!.settings.services.water.enabled = true;
+  data.season!.settings.services.audio.enabled = true;
+  const audioReserved = allExhausted ? 1 : 0;
+  state.data["mawasim.staff"] = {
+    ...data,
+    capacity: [
+      { service: "water", limit: 100, requested: 100, approved: 100, reserved: 100, available: 0 },
+      { service: "audio", limit: 1, requested: 1, approved: audioReserved, reserved: audioReserved, available: 1 - audioReserved },
+    ],
+  };
+
+  const html = renderToStaticMarkup(<MawasimStaff />);
+
+  expect(html).toContain("السعة والمتابعة");
+  expect(html.match(/نفدت الكمية/g)).toHaveLength(allExhausted ? 2 : 1);
+  expect(html).toContain(allExhausted ? "نفدت كل كميات الموسم" : "التسجيل مفتوح");
+});
+
+describe.each(["super_admin", "system_admin", "projects_office", "custom_role_test"])(
+  "Mawasim UI permission boundaries for %s",
+  role => {
+    beforeEach(() => {
+      state.role = role;
+    });
+
+    it("view-only hides 'إضافة موسم', 'إضافة أول موسم', and 'إعدادات الموسم' in both populated and empty states (ignoring stale session perms)", () => {
+      state.permissions = ["mawasim.view"];
+      // Populated state
+      const populatedHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(populatedHtml).toContain("برنامج مواسم");
+      expect(populatedHtml).toContain("عام 1448 هـ");
+      expect(populatedHtml).toContain("السعة والمتابعة");
+      expect(populatedHtml).not.toContain("إضافة موسم");
+      expect(populatedHtml).not.toContain("إعدادات الموسم");
+      expect(populatedHtml).not.toContain("إنشاء موسم جديد");
+      expect(populatedHtml).not.toContain("افتح «إعدادات الموسم»");
+
+      // Empty state (no seasons yet) - critical check!
+      state.data["mawasim.staff"] = sampleStaffData(false);
+      const emptyHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(emptyHtml).toContain("لا توجد مواسم محفوظة بعد");
+      expect(emptyHtml).not.toContain("إضافة موسم");
+      expect(emptyHtml).not.toContain("إضافة أول موسم");
+      expect(emptyHtml).not.toContain("ابدأ بإنشاء موسم جديد");
+      expect(emptyHtml).not.toContain("إنشاء موسم جديد");
+    });
+
+    it("shows 'إضافة موسم' / 'إضافة أول موسم' only when mawasim.create is granted", () => {
+      state.permissions = ["mawasim.view", "mawasim.create"];
+      const populatedHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(populatedHtml).toContain("إضافة موسم");
+      expect(populatedHtml).not.toContain("إعدادات الموسم");
+
+      state.data["mawasim.staff"] = sampleStaffData(false);
+      const emptyHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(emptyHtml).toContain("إضافة أول موسم");
+    });
+
+    it("shows 'إعدادات الموسم' only when mawasim.manage is granted without exposing 'إضافة موسم'", () => {
+      state.permissions = ["mawasim.view", "mawasim.manage"];
+      const populatedHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(populatedHtml).toContain("إعدادات الموسم");
+      expect(populatedHtml).not.toContain("إضافة موسم");
+
+      state.data["mawasim.staff"] = sampleStaffData(false);
+      const emptyHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(emptyHtml).not.toContain("إضافة أول موسم");
+    });
+
+    it("blocks view and stops queries when permissions are revoked or only wildcard exists", () => {
+      for (const perms of [[], ["*"]]) {
+        state.permissions = perms;
+        state.queries = [];
+        const staffHtml = renderToStaticMarkup(<MawasimStaff />);
+        expect(staffHtml).toContain("ليس لديك صلاحية");
+        expect(state.queries.find(q => q.path === "mawasim.staff")?.enabled).toBe(false);
+
+        const reqHtml = renderToStaticMarkup(<Requests />);
+        expect(reqHtml).not.toContain("/requests/seasonal");
+
+        const createReqHtml = renderToStaticMarkup(<SeasonalRequestCreate />);
+        expect(createReqHtml).toContain("ليس لديك صلاحية");
+      }
+
+      // Granting requests.create_seasonal_request shows the "برنامج مواسم" button in /requests for any role (not just super_admin)
+      state.permissions = ["requests.view", "requests.create_seasonal_request"];
+      const reqWithSeasonalPermHtml = renderToStaticMarkup(<Requests />);
+      expect(reqWithSeasonalPermHtml).toContain("/requests/seasonal");
+      expect(reqWithSeasonalPermHtml).toContain("برنامج مواسم");
+      const createWithSeasonalPermHtml = renderToStaticMarkup(<SeasonalRequestCreate />);
+      expect(createWithSeasonalPermHtml).not.toContain("ليس لديك صلاحية");
+      expect(createWithSeasonalPermHtml).not.toContain("إدارة مواسم");
+      expect(createWithSeasonalPermHtml).not.toContain("/mawasim");
+      expect(createWithSeasonalPermHtml).toContain("تنبيه هام حول التسجيل");
+      expect(createWithSeasonalPermHtml).toContain(
+        "نؤكد على أن التسجيل الحالي لحصر الاحتياج فقط، وسيتم التواصل معكم بعد اكتمال الدعم واكتمال الشروط والمعايير.",
+      );
+
+      // Having only mawasim.view without requests.create_seasonal_request does NOT show the button on /requests
+      state.permissions = ["requests.view", "mawasim.view"];
+      const reqWithoutSeasonalPermHtml = renderToStaticMarkup(<Requests />);
+      expect(reqWithoutSeasonalPermHtml).not.toContain("/requests/seasonal");
+    });
+
+    it("renders LinkedRequesterSummary with beneficiary details on SeasonalRequestCreate when linkedRequester exists", async () => {
+      const { LinkedRequesterSummary } = await import("../client/src/pages/SeasonalRequestCreate");
+      const html = renderToStaticMarkup(
+        <LinkedRequesterSummary
+          linkedRequester={{
+            id: 42,
+            name: "الشيخ خالد",
+            phone: "0551234567",
+            email: "khalid@example.com",
+            requesterType: "imam",
+          }}
+        />,
+      );
+      expect(html).toContain("بيانات المستفيد المرتبط بالمسجد");
+      expect(html).toContain("الشيخ خالد");
+      expect(html).toContain("إمام");
+      expect(html).toContain("0551234567");
+      expect(html).toContain("khalid@example.com");
+
+      expect(renderToStaticMarkup(<LinkedRequesterSummary linkedRequester={null} />)).toBe("");
+    });
+
+    it("view-only hides 'طلبات الموسم' section, while view_requests reveals it without approve actions, and approve_requests enables approval", () => {
+      const base = sampleStaffData(true);
+      const reqs: any[] = [
+        {
+          id: 11,
+          seasonId: 10,
+          mosqueId: 1,
+          mosqueName: "جامع الفاروق",
+          governorate: "عسير",
+          mosqueCity: "أبها",
+          applicantName: "عبدالله القحطاني",
+          applicantPhone: "0500000011",
+          applicantEmail: "abdullah@example.com",
+          applicantNationalId: "1023456789",
+          applicantCity: "أبها",
+          applicantRequesterType: "imam",
+          status: "submitted",
+          requested: { water: 20 },
+          approved: null,
+          execution: null,
+          snapshot: { city: "أبها", district: "المنسك", address: "طريق الملك", worshippers: 200, men: null, women: null },
+          contact: { name: "إمام", phone: "0500000001" },
+          hasPhotos: false,
+        },
+        {
+          id: 12,
+          seasonId: 10,
+          mosqueId: 2,
+          mosqueName: "مسجد السلام",
+          governorate: "مكة المكرمة",
+          mosqueCity: "جدة",
+          status: "approved",
+          scheduledFor: "2026-04-20",
+          assignedTo: 5,
+          assignee: "خالد العمري",
+          requested: { water: 10 },
+          approved: { water: 10 },
+          execution: null,
+          snapshot: { city: "جدة", district: "الروضة", address: "شارع 2", worshippers: 150, men: null, women: null },
+          contact: { name: "إمام 2", phone: "0500000002" },
+          hasPhotos: false,
+        },
+      ];
+      state.data["mawasim.staff"] = { ...base, requests: reqs };
+
+      // 1. mawasim.view only: seasons & capacity visible, طلبات الموسم section hidden
+      state.permissions = ["mawasim.view"];
+      const viewOnlyHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(viewOnlyHtml).toContain("برنامج مواسم");
+      expect(viewOnlyHtml).toContain("السعة والمتابعة");
+      expect(viewOnlyHtml).not.toContain("طلبات الموسم");
+      expect(viewOnlyHtml).not.toContain("مراجعة الطلبات الموسمية واعتماد الكميات وحجز السعة");
+      expect(viewOnlyHtml).not.toContain("جامع الفاروق");
+      expect(viewOnlyHtml).not.toContain("تصفية حسب المحافظة");
+
+      // 2. mawasim.view + mawasim.view_requests: طلبات الموسم section & filters visible, approval actions hidden
+      state.permissions = ["mawasim.view", "mawasim.view_requests"];
+      const html = renderToStaticMarkup(<MawasimStaff />);
+      expect(html).toContain("طلبات الموسم");
+      expect(html).toContain("توزيع طلبات برنامج مواسم");
+      expect(html).toContain("توزيع الطلبات المسجلة في الموسم المحدد حسب المحافظة والمدينة");
+      expect(html).toContain("عسير · أبها");
+      expect(html).toContain("مكة المكرمة · جدة");
+      expect(html).toContain("تصفية حسب المحافظة");
+      expect(html).toContain("تصفية حسب المدينة");
+      expect(html).toContain("ترتيب الطلبات");
+      expect(html).toContain("تصدير إلى Excel");
+      expect(html).toContain("عسير · أبها · المنسك");
+      expect(html).toContain("مكة المكرمة · جدة · الروضة");
+
+      const detailsReadOnly = renderToStaticMarkup(
+        <RequestDetails request={reqs[0]} season={base.season} canApprove={false} refresh={vi.fn()} />,
+      );
+      expect(detailsReadOnly).toContain("ملخص الخدمات والكميات");
+      expect(detailsReadOnly).not.toContain("مراجعة الطلب والاعتماد وحجز السعة");
+      expect(detailsReadOnly).not.toContain("اعتماد الكميات");
+      expect(detailsReadOnly).not.toContain("الاعتذار عن الطلب");
+      expect(detailsReadOnly).not.toContain("حذف الطلب");
+
+      // 3. mawasim.approve_requests shows 'أمر العمل' on scheduled cards, approval action in details, and work-order document
+      state.permissions = ["mawasim.view", "mawasim.view_requests", "mawasim.approve_requests"];
+      const withApproveHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(withApproveHtml).toContain("مراجعة الطلبات الموسمية واعتماد الكميات وحجز السعة");
+      expect(withApproveHtml).toContain("أمر العمل");
+      expect(withApproveHtml).toContain('/mawasim/requests/10/12/print');
+
+      const detailsApprove = renderToStaticMarkup(
+        <RequestDetails
+          request={reqs[0]}
+          season={base.season}
+          employees={base.employees}
+          canApprove={true}
+          canDelete={false}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsApprove).toContain("مراجعة الطلب والاعتماد وحجز السعة");
+      expect(detailsApprove).toContain("اعتماد الكميات");
+      expect(detailsApprove).toContain("الاعتذار عن الطلب");
+      expect(detailsApprove).not.toContain("حذف الطلب");
+
+      const detailsApproveAndDelete = renderToStaticMarkup(
+        <RequestDetails
+          request={reqs[0]}
+          season={base.season}
+          employees={base.employees}
+          canApprove={true}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsApproveAndDelete).toContain("حذف الطلب");
+
+      const detailsDeleteOnlyOnCompleted = renderToStaticMarkup(
+        <RequestDetails
+          request={{ ...reqs[0], status: "approved" }}
+          season={base.season}
+          employees={base.employees}
+          canApprove={false}
+          canDelete={true}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsDeleteOnlyOnCompleted).toContain("حذف الطلب");
+      expect(detailsDeleteOnlyOnCompleted).not.toContain("اعتماد الكميات");
+
+      const scheduledReq = {
+        ...reqs[0],
+        status: "approved",
+        scheduledFor: "2026-04-15",
+        assignedTo: 5,
+        assignee: "خالد العمري",
+        approved: { water: 20 },
+      };
+      const printableReportHtml = renderToStaticMarkup(
+        <MawasimScheduleReportDocument request={scheduledReq} season={base.season} orgSettings={null} />,
+      );
+      expect(printableReportHtml).toContain("أمر العمل — جدول تنفيذ طلب برنامج مواسم");
+      expect(printableReportHtml).toContain("1. معلومات المستفيد (طالب الخدمة):");
+      expect(printableReportHtml).toContain("2. معلومات المسجد وموعد التنفيذ:");
+      expect(printableReportHtml).toContain("3. تفاصيل الخدمات والكميات المطلوبة:");
+      expect(printableReportHtml).toContain("عبدالله القحطاني");
+      expect(printableReportHtml).toContain("إمام");
+      expect(printableReportHtml).toContain("1023456789");
+      expect(printableReportHtml).toContain("جامع الفاروق");
+      expect(printableReportHtml).toContain("2026-04-15");
+      expect(printableReportHtml).toContain("سقيا الماء");
+      expect(printableReportHtml).toContain("المكلّف بالتنفيذ:");
+      expect(printableReportHtml).not.toContain("المكلّف بالتنفيذ / الحالة:");
+      expect(printableReportHtml).not.toContain("مسؤول الجدولة / المكلّف بالتنفيذ:");
+      expect(printableReportHtml).not.toContain("مدير الموسم / الاعتماد:");
+      expect(printableReportHtml).not.toContain("التوقيع:");
+
+      const excelPayload = buildSeasonalExcelPayload(reqs, base.season);
+      expect(excelPayload.columns.map((c: any) => c.header)).toEqual([
+        "رقم الطلب",
+        "تاريخ الطلب",
+        "اسم المسجد",
+        "المحافظة",
+        "المدينة",
+        "الحي",
+        "العنوان",
+        "اسم طالب الخدمة",
+        "صفة طالب الخدمة",
+        "رقم جوال طالب الخدمة",
+        "البريد الإلكتروني لطالب الخدمة",
+        "رقم الهوية الوطنية لطالب الخدمة",
+        "مدينة طالب الخدمة",
+        "الخدمات والكميات المطلوبة",
+        "الكميات المعتمدة",
+        "الخدمات الإضافية",
+        "حالة الطلب",
+        "الملاحظات",
+      ]);
+      expect(excelPayload.rows[0]).toContain("عبدالله القحطاني");
+      expect(excelPayload.rows[0]).toContain("إمام");
+      expect(excelPayload.rows[0]).toContain("0500000011");
+      expect(excelPayload.rows[0]).toContain("abdullah@example.com");
+      expect(excelPayload.rows[0]).toContain("1023456789");
+      expect(excelPayload.rows[0]).toContain("جامع الفاروق");
+      expect(excelPayload.rows[0]).toContain("عسير");
+      // Second row without registered applicant requesterType falls back to "-" for missing registered fields
+      expect(excelPayload.rows[1]).toContain("إمام 2");
+      expect(excelPayload.rows[1]).toContain("0500000002");
+      expect(excelPayload.rows[1][8]).toBe("-");
+
+      expect(
+        filterAndSortSeasonRequests(reqs, {
+          statusFilter: "all",
+          governorateFilter: "عسير",
+          cityFilter: "all",
+          searchQuery: "",
+          sortBy: "newest",
+        }).map((r: any) => r.id),
+      ).toEqual([11]);
+
+      expect(
+        filterAndSortSeasonRequests(reqs, {
+          statusFilter: "all",
+          governorateFilter: "all",
+          cityFilter: "all",
+          searchQuery: "",
+          sortBy: "city_desc",
+        }).map((r: any) => r.id),
+      ).toEqual([12, 11]);
+    });
+
+    it("renders season manager field and assigned manager badge on /mawasim", () => {
+      state.permissions = ["mawasim.view", "mawasim.create"];
+      const staffHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(staffHtml).toContain("مدير الموسم: خالد العمري");
+
+      const allServicesSettings = defaultSeasonalSettings();
+      for (const s of Object.keys(allServicesSettings.services) as Array<keyof typeof allServicesSettings.services>) {
+        allServicesSettings.services[s] = { ...allServicesSettings.services[s], enabled: true, capacity: 100 };
+      }
+      const editorHtml = renderToStaticMarkup(
+        <SeasonEditor
+          season={{ id: 10, hijriYear: 1448, title: "رمضان 1448", managerId: null, managerName: null, isOpen: true, settings: allServicesSettings }}
+          employees={sampleStaffData(true).employees}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(editorHtml).toContain("تعيين مدير للموسم");
+      expect(editorHtml).toContain("اختر مدير الموسم");
+      expect(editorHtml).not.toContain("سقف المسجد");
+      expect(editorHtml).toContain("الكمية المسموحة للمسجد (م²)");
+      expect(editorHtml).toContain("كمية كراتين المياه المتاحة (كرتون)");
+      expect(editorHtml).toContain("الكمية المسموحة للمسجد (مسجد)");
+    });
+
+    it("supports mawasim.view_assigned and renamed 'عرض كافة المواسم' permission metadata", () => {
+      expect(MAWASIM_PERMISSIONS.find(p => p.id === "mawasim.view")?.nameAr).toBe("عرض كافة المواسم");
+      expect(MAWASIM_PERMISSIONS.find(p => p.id === "mawasim.view_assigned")?.nameAr).toBe("عرض المواسم المسندة لك كمدير");
+
+      expect(sectionPermissionSelection(["mawasim.view_assigned", "mawasim.manage", "mawasim.view_requests"])).toEqual([
+        "mawasim.view_assigned",
+        "mawasim.manage",
+        "mawasim.view_requests",
+      ]);
+      expect(sectionPermissionSelection(["mawasim.manage", "mawasim.view_requests"])).toEqual([]);
+
+      state.permissions = ["mawasim.view_assigned"];
+      state.data["mawasim.staff"] = sampleStaffData(false);
+      const assignedEmptyHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(assignedEmptyHtml).toContain("لا توجد مواسم مسندة لك كمدير بعد");
+    });
+
+    it("renders extra services option only when allowExtraServices is enabled and renders season expenses on /mawasim", () => {
+      const settings = defaultSeasonalSettings();
+      const mosque = { id: 5, name: "جامع البر", city: "أبها", district: "المنسك", address: "الشارع العام", capacity: 300 };
+
+      const portalFormHtml = renderToStaticMarkup(
+        <MawasimRequestForm season={{ id: 10, settings }} mosque={mosque} capacity={[]} onSubmitted={vi.fn()} />,
+      );
+      expect(portalFormHtml).not.toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+
+      const staffFormHtml = renderToStaticMarkup(
+        <MawasimRequestForm
+          season={{ id: 10, settings }}
+          mosque={mosque}
+          capacity={[]}
+          allowExtraServices
+          onSubmitted={vi.fn()}
+        />,
+      );
+      expect(staffFormHtml).toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+      expect(staffFormHtml).toContain(
+        "يمكنك إضافة احتياجات أخرى للمسجد من الخدمات غير المتاحة ضمن الموسم الحالي، على أن يتم تنفيذها عند توفر الدعم اللازم.",
+      );
+      expect(staffFormHtml).toContain("إضافة خدمة أخرى");
+      expect(staffFormHtml).not.toContain("اسم / وصف الخدمة");
+      expect(staffFormHtml).not.toContain("المصرف على الموسم (ريال)");
+
+      const allEnabledSettings = defaultSeasonalSettings();
+      for (const s of Object.keys(allEnabledSettings.services) as Array<keyof typeof allEnabledSettings.services>) {
+        allEnabledSettings.services[s] = { ...allEnabledSettings.services[s], enabled: true, capacity: 100, perMosqueLimit: 50 };
+      }
+      const allEnabledFormHtml = renderToStaticMarkup(
+        <MawasimRequestForm
+          season={{ id: 10, settings: allEnabledSettings }}
+          mosque={mosque}
+          capacity={[
+            { service: "carpet", available: 100 },
+            { service: "water", available: 100 },
+            { service: "maintenance", available: 100 },
+          ]}
+          allowExtraServices
+          onSubmitted={vi.fn()}
+        />,
+      );
+      expect(allEnabledFormHtml).not.toContain("إضافة خدمة أخرى (تُقدّم عند توفر الدعم)");
+      expect(allEnabledFormHtml).not.toContain("سقف المسجد:");
+      expect(allEnabledFormHtml).toContain("الكمية المسموحة للمسجد: ٠٫٥ م²");
+      expect(allEnabledFormHtml).toContain("كمية كراتين المياه المتاحة: ٥٠ كرتون");
+      expect(allEnabledFormHtml).toContain("لطلب سقيا الماء، أدخل عدد الكراتين مباشرةً.");
+      expect(allEnabledFormHtml).toContain('placeholder="عدد الكراتين"');
+      expect(allEnabledFormHtml).toContain("تظهر حقول قياسات المصليات أسفل الخدمات عند الاختيار.");
+      expect(allEnabledFormHtml).not.toContain("قياسات المصليات لغسيل الفرش");
+      expect(allEnabledFormHtml).toContain("تُطلب الصيانة بحسب حاجة المسجد، ولا توجد كمية محددة للمسجد.");
+      expect(allEnabledFormHtml).not.toContain("٥٠ مسجد");
+
+      const base = sampleStaffData(true);
+      state.permissions = ["mawasim.view", "mawasim.view_requests"];
+      state.data["mawasim.staff"] = {
+        ...base,
+        extraExpenses: {
+          totalHalalas: 250_000,
+          approvedHalalas: 150_000,
+          pendingHalalas: 100_000,
+          items: [
+            {
+              id: "ex-1",
+              category: "audio",
+              title: "توفير صوتيات",
+              quantity: 1,
+              unit: "مسجد",
+              costHalalas: 150_000,
+              notes: "مطلوب لصلاة التراويح",
+              requestId: 11,
+              mosqueName: "جامع الفاروق",
+              requestStatus: "approved",
+            },
+          ],
+        },
+        requests: [
+          {
+            id: 11,
+            seasonId: 10,
+            mosqueName: "جامع الفاروق",
+            status: "approved",
+            createdAt: "2026-04-01T10:00:00Z",
+            scheduledFor: "2026-04-15",
+            assignedTo: 5,
+            assignee: "خالد العمري",
+            governorate: "عسير",
+            mosqueCity: "أبها",
+            snapshot: { city: "أبها", district: "المنسك", address: "الشارع العام", worshippers: 250 },
+            contact: { name: "عبدالله القحطاني", phone: "0500000011" },
+            requested: { water: 20 },
+            approved: { water: 20 },
+            extraServices: [
+              {
+                id: "ex-1",
+                category: "audio",
+                title: "توفير صوتيات",
+                quantity: 1,
+                unit: "مسجد",
+                costHalalas: 150_000,
+              },
+            ],
+          },
+        ],
+      };
+      const staffHtml = renderToStaticMarkup(<MawasimStaff />);
+      expect(staffHtml).toContain("مصارف الموسم الإضافية");
+      expect(staffHtml).toContain("توفير صوتيات");
+      expect(staffHtml).not.toContain("إجمالي المصارف:");
+      expect(staffHtml).not.toContain("ر.س");
+
+      const detailsWithExtraHtml = renderToStaticMarkup(
+        <RequestDetails
+          request={(state.data["mawasim.staff"] as any).requests[0]}
+          season={base.season}
+          canApprove={false}
+          refresh={vi.fn()}
+        />,
+      );
+      expect(detailsWithExtraHtml).toContain("خدمات إضافية مرفقة (مصرف على الموسم)");
+      expect(detailsWithExtraHtml).not.toContain("إجمالي المصرف:");
+      expect(detailsWithExtraHtml).not.toContain("ر.س");
+
+      const workOrderHtml = renderToStaticMarkup(
+        <MawasimScheduleReportDocument
+          request={(state.data["mawasim.staff"] as any).requests[0]}
+          season={base.season}
+          orgSettings={null}
+        />,
+      );
+      expect(workOrderHtml).toContain("خدمات إضافية مرفقة (مصرف للموسم)");
+      expect(workOrderHtml).toContain("توفير صوتيات");
+    });
+  },
+);

@@ -2,6 +2,8 @@
 export const USER_ROLES = {
   super_admin: { key: 'super_admin', label: 'المدير العام', labelEn: 'Super Admin' },
   system_admin: { key: 'system_admin', label: 'مدير نظام', labelEn: 'System Admin' },
+  board_chairman: { key: 'board_chairman', label: 'رئيس مجلس الإدارة', labelEn: 'Board Chairman' },
+  board_member: { key: 'board_member', label: 'عضو مجلس الإدارة', labelEn: 'Board Member' },
   general_manager: { key: 'general_manager', label: 'المدير التنفيذي', labelEn: 'Executive Director' },
   executive_director: { key: 'executive_director', label: 'المدير التنفيذي', labelEn: 'Executive Director' },
   financial_manager: { key: 'financial_manager', label: 'المدير المالي', labelEn: 'Financial Manager' },
@@ -12,11 +14,15 @@ export const USER_ROLES = {
   project_manager: { key: 'project_manager', label: 'مدير المشروع', labelEn: 'Project Manager' },
   corporate_comm: { key: 'corporate_comm', label: 'الاتصال المؤسسي', labelEn: 'Corporate Communications' },
   service_requester: { key: 'service_requester', label: 'طالب الخدمة', labelEn: 'Service Requester' },
+  procurement_officer: { key: 'procurement_officer', label: 'مسؤول المشتريات', labelEn: 'Procurement Officer' },
+  dashboard_viewer: { key: 'dashboard_viewer', label: 'مستخدم لوحة المعلومات', labelEn: 'Dashboard Viewer' },
 } as const;
 
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: 'المدير العام',
   system_admin: 'مدير نظام',
+  board_chairman: 'رئيس مجلس الإدارة',
+  board_member: 'عضو مجلس الإدارة',
   general_manager: 'المدير التنفيذي',
   executive_director: 'المدير التنفيذي',
   financial_manager: 'المدير المالي',
@@ -27,12 +33,16 @@ export const ROLE_LABELS: Record<string, string> = {
   project_manager: 'مدير المشروع',
   corporate_comm: 'الاتصال المؤسسي',
   service_requester: 'طالب الخدمة',
+  procurement_officer: 'مسؤول المشتريات',
+  dashboard_viewer: 'مستخدم لوحة المعلومات',
 };
 
 // الأدوار الداخلية (الموظفين)
 export const INTERNAL_ROLES = [
   'super_admin',
   'system_admin',
+  'board_chairman',
+  'board_member',
   'general_manager',
   'executive_director',
   'financial_manager',
@@ -42,6 +52,8 @@ export const INTERNAL_ROLES = [
   'financial',
   'project_manager',
   'corporate_comm',
+  'procurement_officer',
+  'dashboard_viewer',
 ];
 
 // ==================== البرامج ====================
@@ -90,7 +102,7 @@ export const PROGRAMS = {
     key: 'sedana',
     name: 'سدانة',
     nameEn: 'Sedana',
-    description: 'خدمات التشغيل والنظافة',
+    description: 'عقد تشغيل ورعاية سنوي مستمر وشامل لمدة 12 شهراً',
     icon: 'Sparkles',
     color: '#0891B2', // سماوي
   },
@@ -288,9 +300,16 @@ export const STAGE_LABELS: Record<string, string> = {
 };
 
 // دالة للحصول على تسمية المرحلة مع دعم مسارات الطلبات
-export function getStageLabel(stage: string, track?: string): string {
+export function getStageLabel(stage: string, track?: string, programType?: string): string {
   if (stage === 'execution' && track === 'quick_response') {
     return 'تقرير الاستجابة السريعة';
+  }
+  if (programType === 'sedana') {
+    if (stage === 'submitted') return 'دراسة وتدقيق الاحتياج';
+    if (stage === 'initial_review') return 'دراسة وتدقيق الاحتياج';
+    if (stage === 'technical_eval') return 'دراسة وتدقيق الاحتياج';
+    if (stage === 'contracting') return 'اعتماد نوع التوريد';
+    if (stage === 'execution') return 'التشغيل والتنفيذ';
   }
   return STAGE_LABELS[stage as keyof typeof STAGE_LABELS] || stage;
 }
@@ -640,7 +659,21 @@ export function canChangeStatus(userRole: string, action: string): boolean {
 }
 
 // الحصول على اسم المرحلة التالية (للمسار العادي)
-export function getNextStage(currentStage: string, track: 'standard' | 'quick_response' = 'standard'): string | null {
+export function getNextStage(currentStage: string, track: 'standard' | 'quick_response' = 'standard', programType?: string): string | null {
+  if (currentStage === 'financial_eval_and_approval') {
+    return 'contracting';
+  }
+  if (programType === 'sedana') {
+    const sedanaStages = ['submitted', 'financial_eval_and_approval', 'contracting', 'execution', 'handover', 'closed'];
+    const currentIndex = sedanaStages.indexOf(currentStage);
+    if (currentIndex >= 0 && currentIndex < sedanaStages.length - 1) {
+      return sedanaStages[currentIndex + 1];
+    }
+    if (currentStage === 'initial_review' || currentStage === 'technical_eval' || currentStage === 'boq_preparation') {
+      return 'financial_eval_and_approval';
+    }
+    return null;
+  }
   const standardStages = ['submitted', 'initial_review', 'field_visit', 'technical_eval', 'boq_preparation', 'financial_eval', 'quotation_approval', 'contracting', 'execution', 'handover', 'closed'];
   const quickResponseStages = ['submitted', 'initial_review', 'field_visit', 'technical_eval', 'execution', 'closed'];
   
@@ -654,17 +687,19 @@ export function getNextStage(currentStage: string, track: 'standard' | 'quick_re
 
 // الحصول على رقم المرحلة الحالية
 export function getStageOrder(stage: string): number {
+  if (stage === 'financial_eval_and_approval') return 6;
   const stages = ['submitted', 'initial_review', 'field_visit', 'technical_eval', 'boq_preparation', 'financial_eval', 'quotation_approval', 'contracting', 'execution', 'handover', 'closed'];
-  return stages.indexOf(stage) + 1;
+  const index = stages.indexOf(stage);
+  return index >= 0 ? index + 1 : 0;
 }
 
 // ==================== خيارات التقييم الفني (الخيارات الأربعة) ====================
 export const TECHNICAL_EVAL_OPTIONS = {
   apologize: {
     key: 'apologize',
-    name: 'الاعتذار عن الطلب',
-    nameEn: 'Apologize for Request',
-    description: 'رفض الطلب مع ذكر المبررات',
+    name: 'إغلاق الطلب',
+    nameEn: 'Close Request',
+    description: 'إغلاق الطلب مع ذكر المبررات',
     requiresJustification: true,
     nextStage: 'closed',
     resultStatus: 'rejected',
@@ -726,7 +761,7 @@ export const TECHNICAL_EVAL_OPTIONS = {
 } as const;
 
 export const TECHNICAL_EVAL_OPTION_LABELS: Record<string, string> = {
-  apologize: 'الاعتذار عن الطلب',
+  apologize: 'إغلاق الطلب',
   suspend: 'تعليق الطلب',
   quick_response: 'التحويل إلى الاستجابة السريعة',
   convert_to_project: 'التحويل إلى مشروع',
@@ -993,10 +1028,26 @@ export function getPrerequisites(
   currentStage: string,
   nextStage: string,
   requestTrack: string = 'standard',
-  technicalEvalDecision?: string
+  technicalEvalDecision?: string,
+  programType?: string
 ): StagePrerequisite[] {
   const key = `${currentStage}_to_${nextStage}`;
   
+  // لبرنامج سدانة: دراسة وتدقيق الاحتياج مكتبية في المرحلة الأولى ولا تتطلب تقارير مسبقة
+  if (programType === 'sedana') {
+    if (
+      key === 'submitted_to_financial_eval_and_approval' ||
+      key === 'submitted_to_boq_preparation' ||
+      key === 'initial_review_to_financial_eval_and_approval' ||
+      key === 'technical_eval_to_financial_eval_and_approval' ||
+      key === 'boq_preparation_to_financial_eval_and_approval' ||
+      key === 'field_visit_to_technical_eval' ||
+      key === 'initial_review_to_technical_eval'
+    ) {
+      return [];
+    }
+  }
+
   if (technicalEvalDecision === 'convert_to_donation') {
     if (currentStage === 'execution' && nextStage === 'closed') {
       return [];
@@ -1210,12 +1261,70 @@ export const FAST_RESPONSE_WORKFLOW = [
   { id: "closed", label: "الإغلاق", order: 6 },
 ] as const;
 
+// مسار سدانة (Sedana Workflow)
+// يتخطى مرحلة الزيارة الميدانية والتقييم الفني وإعداد جدول الكميات، ويبدأ بدراسة وتدقيق الاحتياج المكتبي ثم التقييم المالي واعتماد العرض
+export const SEDANA_WORKFLOW = [
+  { id: "submitted", label: "دراسة وتدقيق الاحتياج", order: 1 },
+  { id: "financial_eval_and_approval", label: "التقييم المالي واعتماد العرض", order: 2 },
+  { id: "contracting", label: "اعتماد نوع التوريد", order: 3 },
+  { id: "execution", label: "التشغيل والتنفيذ", order: 4 },
+  { id: "handover", label: "الاستلام والتسليم", order: 5 },
+  { id: "closed", label: "الإغلاق", order: 6 },
+] as const;
+
 // دالة لاختيار Workflow المناسب حسب نوع الطلب
-export function getWorkflowForRequest(requestTrack: 'standard' | 'quick_response' | 'rejected') {
+export function getWorkflowForRequest(
+  requestTrack: 'standard' | 'quick_response' | 'rejected',
+  programType?: string
+) {
+  if (programType === 'sedana') {
+    return SEDANA_WORKFLOW;
+  }
   if (requestTrack === 'quick_response') {
     return FAST_RESPONSE_WORKFLOW;
   }
   return WORKFLOW_STEPS;
+}
+
+/**
+ * تحديد ما إذا كان مسموحاً بالرجوع من المرحلة الحالية للطلب أم لا.
+ * في المسار العادي يتوقف الرجوع عند بلوغ مرحلة التعاقد (contracting)،
+ * أما في مسار سدانة فقط فيُسمح بالرجوع من مرحلة اعتماد نوع التوريد (contracting) ويُقفل عند بلوغ التشغيل والتنفيذ (execution).
+ */
+export function isStageRevertable(params: {
+  currentStage: string;
+  programType?: string | null;
+  requestTrack?: string | null;
+  technicalEvalDecision?: string | null;
+  hasDonationDisbursementRequest?: boolean;
+}): boolean {
+  const {
+    currentStage,
+    programType,
+    requestTrack,
+    technicalEvalDecision,
+    hasDonationDisbursementRequest,
+  } = params;
+
+  const isSedana = programType === 'sedana';
+  const isQuickResponseExecution =
+    !isSedana && requestTrack === 'quick_response' && currentStage === 'execution';
+  const isDonationExecutionRevertable =
+    !isSedana &&
+    technicalEvalDecision === 'convert_to_donation' &&
+    currentStage === 'execution' &&
+    !hasDonationDisbursementRequest;
+
+  const isExecutionRevertable = isQuickResponseExecution || isDonationExecutionRevertable;
+  const nonRevertableStages = [
+    'submitted',
+    ...(isSedana ? [] : ['contracting']),
+    ...(isExecutionRevertable ? [] : ['execution']),
+    'handover',
+    'closed',
+  ];
+
+  return !nonRevertableStages.includes(currentStage);
 }
 
 // ترجمة أحداث السجل الزمني
@@ -1224,6 +1333,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   request_created: "تم تقديم الطلب",
   stage_updated: "تم تحديث مرحلة الطلب",
   status_updated: "تم تحديث حالة الطلب",
+  assigned_to_user: "تم تعيين المسؤول عن الطلب",
+  assign_to: "تم تعيين المسؤول عن الطلب",
+  transferred_to_beneficiary: "تم تحويل الطلب لمستفيد",
   select_winning_quotation: "تم اختيار عرض السعر الفائز",
   financial_approval: "تمت الموافقة المالية",
   field_visit_assigned: "تم تعيين فريق الزيارة الميدانية",

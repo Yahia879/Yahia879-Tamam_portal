@@ -20,7 +20,8 @@ const entityInfoSchema = z.object({
   commercialRegister: z.string().min(1, "رقم السجل التجاري مطلوب"),
   commercialActivity: z.string().min(1, "النشاط حسب السجل التجاري مطلوب"),
   yearsOfExperience: z.number().min(0, "عدد سنوات الخبرة مطلوب"),
-  workFields: z.array(z.enum(workFields)).min(1, "يجب اختيار مجال عمل واحد على الأقل"),
+  workFields: z.array(z.string()).min(1, "يجب اختيار مجال عمل واحد على الأقل"),
+  otherWorkField: z.string().optional(),
 });
 
 // مخطط تسجيل المورد - الخطوة 2: معلومات التواصل
@@ -64,10 +65,28 @@ const fullSupplierSchema = entityInfoSchema
   .merge(attachmentsSchema);
 
 export const suppliersRouter = router({
+  // إحصائيات الموردين (إجمالي، معتمد، قيد المراجعة، مرفوض)
+  getStats: protectedProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+
+    const [total] = await db.select({ count: sql<number>`count(*)` }).from(suppliers);
+    const [approved] = await db.select({ count: sql<number>`count(*)` }).from(suppliers).where(eq(suppliers.approvalStatus, "approved" as any));
+    const [pending] = await db.select({ count: sql<number>`count(*)` }).from(suppliers).where(eq(suppliers.approvalStatus, "pending" as any));
+    const [rejected] = await db.select({ count: sql<number>`count(*)` }).from(suppliers).where(eq(suppliers.approvalStatus, "rejected" as any));
+
+    return {
+      total: Number(total?.count || 0),
+      approved: Number(approved?.count || 0),
+      pending: Number(pending?.count || 0),
+      rejected: Number(rejected?.count || 0),
+    };
+  }),
+
   // ==================== تسجيل الموردين ====================
 
   // تسجيل مورد جديد (النموذج الكامل)
-  register: permissionProcedure("suppliers.create")
+  register: publicProcedure
     .input(fullSupplierSchema)
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -88,13 +107,26 @@ export const suppliersRouter = router({
         });
       }
 
+      // معالجة مجالات العمل مع مجال العمل الإضافي إن وجد
+      let finalWorkFields = [...input.workFields];
+      if (input.otherWorkField?.trim()) {
+        const customOther = `أخرى (${input.otherWorkField.trim()})`;
+        const otherIdx = finalWorkFields.indexOf("other");
+        if (otherIdx !== -1) {
+          finalWorkFields[otherIdx] = customOther;
+        } else if (!finalWorkFields.includes(customOther)) {
+          finalWorkFields.push(customOther);
+        }
+      }
+
       const [result] = await db.insert(suppliers).values({
         name: input.name,
         entityType: input.entityType,
         commercialRegister: cleanCR,
         commercialActivity: input.commercialActivity,
         yearsOfExperience: input.yearsOfExperience,
-        workFields: input.workFields,
+        workFields: finalWorkFields,
+        notes: input.otherWorkField?.trim() ? `مجال عمل آخر: ${input.otherWorkField.trim()}` : null,
         address: input.address,
         city: input.city,
         googleMapsUrl: input.googleMapsUrl,
@@ -115,7 +147,8 @@ export const suppliersRouter = router({
         bankCertificateDoc: input.bankCertificateDoc,
         otherAttachments: input.otherAttachments || [],
         approvalStatus: "pending",
-        createdBy: ctx.user.id,
+        registrationSource: "portal",
+        createdBy: ctx.user?.id ?? null,
       });
 
       const supplierId = result.insertId;
@@ -173,6 +206,7 @@ export const suppliersRouter = router({
         entityType: input.entityType,
         workFields: input.workFields || [],
         approvalStatus: "approved", // المورد المضاف من الإدارة يعتبر معتمداً تلقائياً
+        registrationSource: "manual",
         approvedBy: ctx.user.id,
         approvedAt: new Date(),
         createdBy: ctx.user.id,
@@ -245,6 +279,7 @@ export const suppliersRouter = router({
           approvedAt: suppliers.approvedAt,
           rejectionReason: suppliers.rejectionReason,
           status: suppliers.status,
+          registrationSource: suppliers.registrationSource,
           rating: suppliers.rating,
           notes: suppliers.notes,
           createdBy: suppliers.createdBy,
@@ -291,7 +326,18 @@ export const suppliersRouter = router({
     }),
 
   // جلب مورد بالتفصيل
-  getById: permissionProcedure("suppliers.view")
+  getById: permissionProcedure([
+    "suppliers.view",
+    "contracts.view",
+    "contracts.create",
+    "contracts.edit",
+    "disbursements.view",
+    "disbursements.create",
+    "purchase_orders.view",
+    "purchase_orders.create",
+    "quotations.view",
+    "quotations.create",
+  ])
     .input(z.object({ id: z.number() }))
     .query(async ({ input }) => {
       const db = await getDb();
@@ -372,7 +418,9 @@ export const suppliersRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
       const hasViewPermission = await checkPermission(ctx.user.id, "suppliers.view");
-      const hasQuoteCreatePermission = await checkPermission(ctx.user.id, "quotations.create");
+      const hasQuoteCreatePermission = (await Promise.all([
+        "quotations.add", "quotations.template_upload", "quotations.template_download", "quotations.link_add", "sedana_quotations.add",
+      ].map(permission => checkPermission(ctx.user.id, permission)))).some(Boolean);
       const hasContractCreatePermission = await checkPermission(ctx.user.id, "contracts.create");
       const hasDisbursementCreatePermission = await checkPermission(ctx.user.id, "disbursements.create");
       const isAdmin = ["super_admin", "system_admin"].includes(ctx.user.role);
@@ -437,9 +485,10 @@ export const suppliersRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
       // التحقق من صلاحية المستخدم
-      // يُسمح للمدير العام، مدير النظام، الإدارة المالية، أو أي دور مخصص لديه صلاحية suppliers.approve أو suppliers.edit
+      // يُسمح للمدير العام، مدير النظام، الإدارة المالية، أو أي دور مخصص لديه صلاحية suppliers.approve أو suppliers.edit أو suppliers.suspend
       const isAuthorizedRole = ["super_admin", "system_admin", "financial", "financial_manager"].includes(ctx.user.role);
-      const hasPermission = await checkPermission(ctx.user.id, "suppliers.edit") || 
+      const hasPermission = await checkPermission(ctx.user.id, "suppliers.suspend") ||
+                            await checkPermission(ctx.user.id, "suppliers.edit") || 
                             await checkPermission(ctx.user.id, "suppliers.approve");
 
       if (!isAuthorizedRole && !hasPermission) {
@@ -531,7 +580,8 @@ export const suppliersRouter = router({
 
       // التحقق من صلاحية المستخدم
       const isAuthorizedRole = ["super_admin", "system_admin", "financial", "financial_manager"].includes(ctx.user.role);
-      const hasPermission = await checkPermission(ctx.user.id, "suppliers.edit") || 
+      const hasPermission = await checkPermission(ctx.user.id, "suppliers.suspend") ||
+                            await checkPermission(ctx.user.id, "suppliers.edit") || 
                             await checkPermission(ctx.user.id, "suppliers.view");
 
       if (!isAuthorizedRole && !hasPermission) {
@@ -593,7 +643,7 @@ export const suppliersRouter = router({
       // التحقق من عدم تكرار السجل التجاري لمورد آخر عند التحديث
       if (updateData.commercialRegister) {
         const cleanCR = updateData.commercialRegister.trim();
-        const existing = await db
+        const [existing] = await db
           .select({ id: suppliers.id })
           .from(suppliers)
           .where(and(eq(suppliers.commercialRegister, cleanCR), ne(suppliers.id, id)))

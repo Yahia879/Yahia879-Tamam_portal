@@ -28,7 +28,7 @@ const services = [
   { key: "enaya", name: "عناية", description: "الصيانة والترميم", icon: Wrench, color: "bg-orange-500" },
   { key: "emdad", name: "إمداد", description: "توفير تجهيزات المساجد", icon: Package, color: "bg-purple-500" },
   { key: "ethraa", name: "إثراء", description: "سداد فواتير الخدمات", icon: Receipt, color: "bg-pink-500" },
-  { key: "sedana", name: "سدانة", description: "خدمات التشغيل والنظافة", icon: Sparkles, color: "bg-cyan-500" },
+  { key: "sedana", name: "خدمات التشغيل (سدانة)", description: "خدمات التشغيل والنظافة", icon: Sparkles, color: "bg-cyan-600" },
   { key: "taqa", name: "طاقة", description: "الطاقة الشمسية", icon: Sun, color: "bg-yellow-500" },
   { key: "miyah", name: "مياه", description: "أنظمة المياه", icon: Droplets, color: "bg-sky-500" },
   { key: "suqya", name: "سقيا", description: "توفير ماء الشرب", icon: GlassWater, color: "bg-teal-500" },
@@ -100,6 +100,22 @@ export default function Home() {
 
       {/* قسم البطل */}
       <section className="relative py-20 lg:py-32" style={{ background: `linear-gradient(135deg, ${(orgSettings as any)?.colorPrimary1 || '#09707e'} 0%, ${(orgSettings as any)?.colorPrimary2 || '#0891b2'} 100%)` }}>
+        {/* صورة المسجد المدمجة بالخلفية مع قناع شعاعي لإخفاء العمود من الوسط وتوفير مساحة تنفس للنصوص */}
+        <div 
+          className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-30 mix-blend-overlay pointer-events-none"
+          style={{ 
+            backgroundImage: 'url("/hero-mosque.jpg")',
+            maskImage: 'radial-gradient(ellipse 60% 75% at 50% 50%, transparent 20%, rgba(0, 0, 0, 0.4) 55%, black 85%)',
+            WebkitMaskImage: 'radial-gradient(ellipse 60% 75% at 50% 50%, transparent 20%, rgba(0, 0, 0, 0.4) 55%, black 85%)',
+          }}
+        />
+        {/* طبقة تدرج لوني لحماية التباين */}
+        <div 
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: 'radial-gradient(ellipse at center, rgba(13, 148, 136, 0.15) 0%, rgba(15, 118, 110, 0.3) 50%, rgba(30, 64, 175, 0.45) 100%)'
+          }}
+        />
         <div className="absolute inset-0 opacity-10" style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")` }}></div>
         <div className="container mx-auto px-4 relative z-10">
           <div className="max-w-3xl mx-auto text-center">
@@ -242,7 +258,7 @@ export default function Home() {
         <div className="container mx-auto px-4">
           <div className="max-w-3xl mx-auto text-center text-white">
             <h2 className="text-3xl lg:text-4xl font-bold mb-6">
-              ابدأ رحلتك مع بوابة تمام
+              ابدأ رحلتك مع {orgName}
             </h2>
             <p className="text-lg opacity-90 mb-8">
               انضم إلى آلاف المستفيدين واحصل على أفضل الخدمات لمسجدك
@@ -263,10 +279,10 @@ export default function Home() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div>
               <div className="flex items-center gap-3 mb-4">
-                <img src="/logo-white.svg" alt="شعار بوابة تمام" className="w-10 h-10" />
+                <img src={orgSettings?.secondaryLogoUrl || orgSettings?.logoUrl || "/logo-white.svg"} alt="الشعار" className="w-10 h-10 object-contain" />
                 <div>
-                  <h3 className="font-bold text-lg">بوابة تمام</h3>
-                  <p className="text-xs opacity-70">للعناية بالمساجد</p>
+                  <h3 className="font-bold text-lg">{orgSettings?.metaTitle || orgName}</h3>
+                  {orgNameShort && <p className="text-xs opacity-70">{orgNameShort}</p>}
                 </div>
               </div>
               <p className="text-sm opacity-70">
@@ -298,15 +314,15 @@ export default function Home() {
             <div>
               <h4 className="font-semibold mb-4">تواصل معنا</h4>
               <ul className="space-y-2 text-sm opacity-70">
-                <li>البريد: info@tamam.sa</li>
-                <li>الهاتف: 920000000</li>
-                <li>العنوان: المملكة العربية السعودية</li>
+                <li>البريد: {orgSettings?.email || "info@tamam.sa"}</li>
+                <li>الهاتف: {orgSettings?.phone || "920000000"}</li>
+                <li>العنوان: {orgSettings?.address || orgSettings?.city || "المملكة العربية السعودية"}</li>
               </ul>
             </div>
           </div>
 
           <div className="border-t border-white/10 mt-8 pt-8 text-center text-sm opacity-70">
-            <p>جميع الحقوق محفوظة © {new Date().getFullYear()} بوابة تمام للعناية بالمساجد</p>
+            <p>جميع الحقوق محفوظة © {new Date().getFullYear()} {orgSettings?.metaTitle || orgName}</p>
           </div>
         </div>
       </footer>

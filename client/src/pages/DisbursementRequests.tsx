@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
+import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -69,9 +71,10 @@ import {
   Loader2,
   ShieldAlert,
   Info,
+  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import ExcelJS from "exceljs";
+import { exportStyledExcel } from "@/lib/excelExportHelper";
 
 const STATUS_MAP: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   draft: { label: "مسودة", variant: "secondary" },
@@ -108,7 +111,6 @@ export default function DisbursementRequests() {
   const handleExportExcel = async () => {
     try {
       setIsExporting(true);
-      const workbook = new ExcelJS.Workbook();
 
       if (activeTab === "requests") {
         const allData = await utils.disbursements.listRequests.fetch({
@@ -119,45 +121,41 @@ export default function DisbursementRequests() {
           limit: 5000,
         });
 
-        const worksheet = workbook.addWorksheet("طلبات الصرف", {
-          views: [{ showGridLines: true, rightToLeft: true }]
-        });
+        const columns = [
+          { header: "رقم الطلب", align: "center" as const, minWidth: 16 },
+          { header: "العنوان", align: "right" as const, minWidth: 28 },
+          { header: "المشروع", align: "right" as const, minWidth: 26 },
+          { header: "المبلغ (ريال)", align: "center" as const, isAmount: true, numFmt: "#,##0.00", minWidth: 18 },
+          { header: "الحالة", align: "center" as const, minWidth: 18 },
+          { header: "تاريخ الطلب", align: "center" as const, minWidth: 18 },
+        ];
 
-        // Add headers
-        worksheet.addRow(["رقم الطلب", "العنوان", "المشروع", "المبلغ (ريال)", "الحالة", "تاريخ الطلب"]);
-
-        // Add rows
-        (allData?.requests || []).forEach((req: any) => {
+        const rows = (allData?.requests || []).map((req: any) => {
           const statusText = req.status === "draft" ? "مسودة" :
-                             req.status === "pending" ? "قيد الاعتماد" :
+                             req.status === "pending" ? "بانتظار اعتماد مُعد الطلب" :
+                             req.status === "pending_executive" ? "بانتظار اعتماد المدير التنفيذي" :
                              req.status === "approved" ? "معتمد" :
                              req.status === "rejected" ? "مرفوض" :
-                             req.status === "paid" ? "مدفوع" : req.status || "-";
+                             req.status === "paid" ? "مصروف" : req.status || "-";
 
-          worksheet.addRow([
+          return [
             req.requestNumber || "-",
             req.title || req.description || "-",
             req.projectName || "-",
             Number(req.amount) || 0,
             statusText,
-            req.requestedAt ? new Date(req.requestedAt).toLocaleDateString("ar-SA") : "-",
-          ]);
+            req.requestedAt ? new Intl.DateTimeFormat('en-CA').format(new Date(req.requestedAt)) : "-",
+          ];
         });
 
-        // Set column widths
-        ['A', 'B', 'C', 'D', 'E', 'F'].forEach(col => {
-          worksheet.getColumn(col).width = 30;
+        await exportStyledExcel({
+          sheetName: "طلبات الصرف",
+          fileName: `تقرير_طلبات_الصرف_${new Intl.DateTimeFormat('en-CA').format(new Date())}.xlsx`,
+          columns,
+          rows,
+          includeIndex: true,
+          showTotalRow: true,
         });
-
-        // Write buffer and download
-        const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `تقرير_طلبات_الصرف_${new Intl.DateTimeFormat('en-CA').format(new Date())}.xlsx`;
-        a.click();
-        window.URL.revokeObjectURL(url);
       } else {
         const allData = await utils.disbursements.listOrders.fetch({
           status: statusFilter !== "all" ? statusFilter as any : undefined,
@@ -166,15 +164,19 @@ export default function DisbursementRequests() {
           limit: 5000,
         });
 
-        const worksheet = workbook.addWorksheet("أوامر الصرف", {
-          views: [{ showGridLines: true, rightToLeft: true }]
-        });
+        const columns = [
+          { header: "رقم الأمر", align: "center" as const, minWidth: 16 },
+          { header: "رقم طلب الصرف", align: "center" as const, minWidth: 20 },
+          { header: "المشروع", align: "right" as const, minWidth: 26 },
+          { header: "المستفيد", align: "right" as const, minWidth: 24 },
+          { header: "المبلغ (ريال)", align: "center" as const, isAmount: true, numFmt: "#,##0.00", minWidth: 18 },
+          { header: "طريقة الدفع", align: "center" as const, minWidth: 16 },
+          { header: "الحالة", align: "center" as const, minWidth: 16 },
+          { header: "البنك / رقم السداد", align: "center" as const, minWidth: 20 },
+          { header: "الآيبان / رقم المفوتر", align: "center" as const, minWidth: 26 },
+        ];
 
-        // Add headers
-        worksheet.addRow(["رقم الأمر", "رقم طلب الصرف", "المشروع", "المستفيد", "المبلغ (ريال)", "طريقة الدفع", "الحالة", "البنك / رقم السداد", "الآيبان / رقم المفوتر"]);
-
-        // Add rows
-        (allData?.orders || []).forEach((order: any) => {
+        const rows = (allData?.orders || []).map((order: any) => {
           const paymentMethodText = order.paymentMethod === "bank_transfer" ? "تحويل بنكي" :
                                     order.paymentMethod === "check" ? "شيك" :
                                     order.paymentMethod === "custody" ? "عهدة" : 
@@ -188,7 +190,7 @@ export default function DisbursementRequests() {
           const bankOrSadad = order.paymentMethod === "sadad" ? (order.sadadNumber || "-") : (order.beneficiaryBank || "-");
           const ibanOrBiller = order.paymentMethod === "sadad" ? (order.billerCode || "-") : (order.beneficiaryIban || "-");
 
-          worksheet.addRow([
+          return [
             order.orderNumber || "-",
             order.requestNumber || "-",
             order.projectName || "-",
@@ -198,23 +200,17 @@ export default function DisbursementRequests() {
             statusText,
             bankOrSadad,
             ibanOrBiller,
-          ]);
+          ];
         });
 
-        // Set column widths
-        ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].forEach(col => {
-          worksheet.getColumn(col).width = 30;
+        await exportStyledExcel({
+          sheetName: "أوامر الصرف",
+          fileName: `تقرير_أوامر_الصرف_${new Intl.DateTimeFormat('en-CA').format(new Date())}.xlsx`,
+          columns,
+          rows,
+          includeIndex: true,
+          showTotalRow: true,
         });
-
-        // Write buffer and download
-        const buffer = await workbook.xlsx.writeBuffer();
-        const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `تقرير_أوامر_الصرف_${new Intl.DateTimeFormat('en-CA').format(new Date())}.xlsx`;
-        a.click();
-        window.URL.revokeObjectURL(url);
       }
       toast.success("تم تصدير ملف Excel بنجاح");
     } catch (error) {
@@ -229,7 +225,7 @@ export default function DisbursementRequests() {
   const [paymentTypeFilter, setPaymentTypeFilter] = useState<string>("all");
   const [requestTypeFilter, setRequestTypeFilter] = useState<string>("all");
   
-  const [page, setPage] = useState(1);
+  const [page, setPage, resetPage] = usePersistedPage("disbursement_requests_page");
   const limit = 10;
   
   // نوافذ الحوار
@@ -313,6 +309,7 @@ export default function DisbursementRequests() {
       setShowApproveDialog(false);
       setApprovalNotes("");
       refetchRequests();
+      refetchOrders();
     },
     onError: (error) => {
       toast.error(error.message || "حدث خطأ أثناء اعتماد طلب الصرف");
@@ -437,23 +434,38 @@ export default function DisbursementRequests() {
   const permOrdersSign = usePermission("disbursement_orders.sign");
   const permOrdersApprove = usePermission("disbursement_orders.approve");
   const permDisbursementsEdit = usePermission("disbursements.edit");
-  const permDisbursementsAdd = usePermission("disbursements.add");
-  const permCreateCustom = usePermission("disbursements.create_custom");
-  const permDisbursementsCreate = usePermission("disbursements.create");
   const permExceptionApprove = usePermission("disbursements.exception_approve");
+  const permDisbursementsView = usePermission("disbursements.view") || usePermission("disbursements") || usePermission("disbursement_requests");
+  const permDisbursementsExport = usePermission("disbursements.export");
 
-  const hasApprovePermission = permDisbursementsApprove || permDisbursementsSign || permOrdersSign;
+  const permCreateProjectLinked = usePermission("disbursements.create_project_linked");
+  const permCreateFromFund = usePermission("disbursements.create_from_fund");
+  const permCreateDonation = usePermission("disbursements.create_donation");
+  const permCreateTamamPlatform = usePermission("disbursements.create_tamam_platform");
+  const permCreateCustom = usePermission("disbursements.create_custom");
+
+  const canCreateDisbursement = 
+    permCreateProjectLinked || 
+    permCreateFromFund || 
+    permCreateDonation || 
+    permCreateTamamPlatform || 
+    permCreateCustom;
+
+  const canEditRequest = permDisbursementsEdit;
   const canCreateRequest = permDisbursementsEdit;
-  const canCreateDisbursement = permDisbursementsCreate;
-  const canApproveRequest = hasApprovePermission;
+  const canApproveRequest = permDisbursementsApprove;
   const canExceptionApprove = permExceptionApprove;
+  const hasAnyRowAction = canApproveRequest || canEditRequest || canExceptionApprove;
+  const hasApprovePermission = permDisbursementsApprove || permDisbursementsSign || permOrdersSign;
   const canCreateOrder = hasApprovePermission;
   const canApproveOrder = permOrdersApprove || permOrdersSign || hasApprovePermission;
   const canExecuteOrder = ["super_admin", "system_admin", "financial"].includes(user?.role || "");
+  const isSuperAdmin = ["super_admin", "system_admin"].includes(user?.role || "");
   const isExecutiveDirector = 
     ["general_manager", "executive_director"].includes(user?.role || "") ||
     (user as any)?.customRole?.nameAr === "المدير التنفيذي" ||
-    (user as any)?.customRole?.nameEn?.toLowerCase() === "executive director";
+    (user as any)?.customRole?.nameEn?.toLowerCase() === "executive director" ||
+    user?.email === "ceo@manarah.org.sa";
 
   const handleCreateRequest = () => {
     if (!newRequest.projectId || !newRequest.title || !newRequest.amount) {
@@ -600,9 +612,14 @@ export default function DisbursementRequests() {
   };
 
   // إعادة تعيين الصفحة الأولى عند تغيير الفلاتر أو البحث
+  const isFirstMount = useRef(true);
   useEffect(() => {
-    setPage(1);
-  }, [searchTerm, statusFilter, paymentTypeFilter, requestTypeFilter]);
+    if (isFirstMount.current) {
+      isFirstMount.current = false;
+      return;
+    }
+    resetPage();
+  }, [searchTerm, statusFilter, paymentTypeFilter, requestTypeFilter, resetPage]);
 
   const total = requestsData?.total || 0;
   const totalPages = Math.ceil(total / limit);
@@ -613,16 +630,18 @@ export default function DisbursementRequests() {
     const list = [...requestsData.requests];
 
     return list.sort((a, b) => {
-      let aPendingAction = false;
-      let bPendingAction = false;
+      const checkPendingMyAction = (req: any) => {
+        if ((req.status === "pending" || req.status === "draft") && (req.requestedBy === user?.id || isSuperAdmin)) {
+          return true;
+        }
+        if (req.status === "pending_executive" && (isExecutiveDirector || isSuperAdmin)) {
+          return true;
+        }
+        return false;
+      };
 
-      if (isExecutiveDirector) {
-        aPendingAction = a.status === "pending_executive";
-        bPendingAction = b.status === "pending_executive";
-      } else {
-        aPendingAction = (a.status === "pending" || a.status === "draft") && a.requestedBy === user?.id;
-        bPendingAction = (b.status === "pending" || b.status === "draft") && b.requestedBy === user?.id;
-      }
+      const aPendingAction = checkPendingMyAction(a);
+      const bPendingAction = checkPendingMyAction(b);
 
       if (aPendingAction && !bPendingAction) return -1;
       if (!aPendingAction && bPendingAction) return 1;
@@ -632,28 +651,45 @@ export default function DisbursementRequests() {
       const dateB = b.requestedAt ? new Date(b.requestedAt).getTime() : b.id;
       return dateB - dateA;
     });
-  }, [requestsData?.requests, user?.id, isExecutiveDirector, canApproveRequest]);
+  }, [requestsData?.requests, user?.id, isExecutiveDirector, isSuperAdmin, canApproveRequest]);
 
   const paginatedRequests = sortedRequests;
 
 
 
+  if (!permDisbursementsView) {
+    return (
+      <DashboardLayout tabletNavigation>
+        <div className="flex flex-col items-center justify-center min-h-[50vh] text-center p-4 sm:p-6 space-y-4 font-sans" dir="rtl">
+          <div className="p-4 rounded-full bg-rose-50 text-rose-600 border border-rose-100 dark:bg-rose-950/30 dark:border-rose-900">
+            <AlertCircle className="h-10 w-10 text-rose-600" />
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-200">عذراً، ليس لديك صلاحية لعرض صفحة طلبات الصرف</h2>
+          <p className="text-xs sm:text-sm text-muted-foreground max-w-md">يرجى التواصل مع مسؤول النظام لمنحك صلاحية "عرض طلبات الصرف".</p>
+          <Button onClick={() => navigate("/dashboard")} className="mt-2 min-h-10 max-lg:min-h-11 bg-[#1a5f4a] hover:bg-[#154d3c] text-white font-bold text-xs sm:text-sm">
+            العودة للوحة التحكم
+          </Button>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
   return (
-    <DashboardLayout>
-      <div className="space-y-6 px-4 md:px-0">
+    <DashboardLayout tabletNavigation>
+      <div className="w-full min-w-0 max-w-full overflow-x-hidden space-y-4 sm:space-y-6" dir="rtl">
         {/* العنوان والإحصائيات */}
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between" dir="rtl">
-          <div className="text-right">
-            <h1 className="text-2xl font-bold">طلبات الصرف</h1>
-            <p className="text-muted-foreground">إدارة طلبات الصرف المالية للمشاريع</p>
+        <div className="flex flex-col gap-3 sm:gap-4 sm:flex-row sm:items-center sm:justify-between" dir="rtl">
+          <div className="text-right min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold">طلبات الصرف</h1>
+            <p className="text-xs sm:text-sm text-muted-foreground">إدارة طلبات الصرف المالية للمشاريع</p>
           </div>
           {canCreateDisbursement && (
-            <div className="w-full sm:w-auto flex justify-end">
+            <div className="w-full sm:w-auto flex justify-end shrink-0">
               <Button 
                 onClick={() => navigate("/disbursements/new-linked")}
-                className="w-full sm:w-auto gradient-primary text-white font-bold"
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11 gradient-primary text-white font-bold"
               >
-                <Plus className="ml-2 h-4 w-4" />
+                <Plus className="ml-2 h-4 w-4 shrink-0" />
                 إضافة طلب صرف
               </Button>
             </div>
@@ -661,45 +697,45 @@ export default function DisbursementRequests() {
         </div>
 
         {/* بطاقات الإحصائيات */}
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
-          <Card className="border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow">
-            <CardContent className="p-3 sm:p-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 text-blue-600 dark:text-blue-400">
-                  <CheckCircle className="w-5 h-5" />
+        <div className="grid gap-2.5 sm:gap-4 grid-cols-2 sm:grid-cols-3">
+          <Card className="border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow py-0 gap-0">
+            <CardContent className="p-3.5 sm:p-5">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 text-blue-600 dark:text-blue-400">
+                  <CheckCircle className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-muted-foreground font-semibold">طلبات معتمدة</p>
+                  <p className="text-[11px] sm:text-xs text-muted-foreground font-semibold truncate">طلبات معتمدة</p>
                   <p className="text-lg sm:text-2xl font-black text-foreground mt-0.5">{statsData?.approvedRequests || 0}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow">
-            <CardContent className="p-3 sm:p-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-purple-50 dark:bg-purple-950/30 border border-purple-100 dark:border-purple-900/50 text-purple-600 dark:text-purple-400">
-                  <FileText className="w-5 h-5" />
+          <Card className="border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow py-0 gap-0">
+            <CardContent className="p-3.5 sm:p-5">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 bg-purple-50 dark:bg-purple-950/30 border border-purple-100 dark:border-purple-900/50 text-purple-600 dark:text-purple-400">
+                  <FileText className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-muted-foreground font-semibold">أوامر قيد الاعتماد</p>
+                  <p className="text-[11px] sm:text-xs text-muted-foreground font-semibold truncate">أوامر قيد الاعتماد</p>
                   <p className="text-lg sm:text-2xl font-black text-foreground mt-0.5">{statsData?.pendingOrders || 0}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow">
-            <CardContent className="p-3 sm:p-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-400">
-                  <Banknote className="w-5 h-5" />
+          <Card className="col-span-2 sm:col-span-1 border-0 shadow-sm overflow-hidden bg-background hover:shadow-md transition-shadow py-0 gap-0">
+            <CardContent className="p-3.5 sm:p-5">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-400">
+                  <Banknote className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs text-muted-foreground font-semibold">إجمالي المصروف</p>
-                  <p className="text-lg sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5 truncate leading-none">
-                    {Number(statsData?.totalPaid || 0).toLocaleString()} <span className="text-[10px] sm:text-xs font-normal text-muted-foreground">ريال</span>
+                  <p className="text-[11px] sm:text-xs text-muted-foreground font-semibold">إجمالي المصروف</p>
+                  <p className="text-lg sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5 truncate leading-none inline-flex items-center gap-1">
+                    {Number(statsData?.totalPaid || 0).toLocaleString()} <SaudiRiyal className="w-4 h-4 inline shrink-0" />
                   </p>
                 </div>
               </div>
@@ -714,67 +750,67 @@ export default function DisbursementRequests() {
           </TabsList>
 
           {/* طلبات الصرف */}
-          <TabsContent value="requests" className="space-y-4 pt-4">
+          <TabsContent value="requests" className="space-y-4 pt-2 sm:pt-4">
             {/* الفلاتر */}
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
-              <div className="relative flex-1">
-                <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2.5 sm:gap-3">
+              <div className="relative sm:col-span-2 lg:flex-1">
+                <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                 <Input
                   placeholder="بحث برقم الطلب أو العنوان أو المشروع..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pr-10 text-right font-medium"
+                  className="pr-10 h-10 max-lg:min-h-11 max-md:text-base text-right font-medium"
                   dir="rtl"
                 />
               </div>
-              <div className="flex flex-wrap gap-2 w-full lg:w-auto">
-                <Select value={requestTypeFilter} onValueChange={setRequestTypeFilter}>
-                  <SelectTrigger className="w-full lg:w-[180px]">
-                    <Filter className="ml-2 h-4 w-4" />
-                    <SelectValue placeholder="نوع الطلب" />
-                  </SelectTrigger>
-                  <SelectContent dir="rtl">
-                    <SelectItem value="all">جميع الطلبات</SelectItem>
-                    <SelectItem value="linked">طلب مرتبط بمشروع</SelectItem>
-                    <SelectItem value="custom">طلب صرف مخصص</SelectItem>
-                  </SelectContent>
-                </Select>
+              <Select value={requestTypeFilter} onValueChange={setRequestTypeFilter}>
+                <SelectTrigger className="w-full lg:w-[190px] h-10 max-lg:min-h-11 pointer-coarse:min-h-11">
+                  <Filter className="ml-2 h-4 w-4 shrink-0" />
+                  <SelectValue placeholder="نوع الطلب" />
+                </SelectTrigger>
+                <SelectContent dir="rtl">
+                  <SelectItem value="all">جميع الطلبات</SelectItem>
+                  <SelectItem value="linked">طلب مرتبط بمشروع</SelectItem>
+                  <SelectItem value="custom">طلب صرف مخصص</SelectItem>
+                </SelectContent>
+              </Select>
 
-                 <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-full lg:w-[220px]">
-                    <Filter className="ml-2 h-4 w-4" />
-                    <SelectValue placeholder="الحالة" />
-                  </SelectTrigger>
-                  <SelectContent dir="rtl">
-                    <SelectItem value="all">جميع الحالات</SelectItem>
-                    <SelectItem value="pending">بانتظار اعتماد مُعد الطلب</SelectItem>
-                    <SelectItem value="pending_executive">بانتظار اعتماد المدير التنفيذي</SelectItem>
-                    <SelectItem value="approved">معتمد</SelectItem>
-                    <SelectItem value="rejected">مرفوض</SelectItem>
-                  </SelectContent>
-                </Select>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="w-full lg:w-[220px] h-10 max-lg:min-h-11 pointer-coarse:min-h-11">
+                  <Filter className="ml-2 h-4 w-4 shrink-0" />
+                  <SelectValue placeholder="الحالة" />
+                </SelectTrigger>
+                <SelectContent dir="rtl">
+                  <SelectItem value="all">جميع الحالات</SelectItem>
+                  <SelectItem value="pending">بانتظار اعتماد مُعد الطلب</SelectItem>
+                  <SelectItem value="pending_executive">بانتظار اعتماد المدير التنفيذي</SelectItem>
+                  <SelectItem value="approved">معتمد</SelectItem>
+                  <SelectItem value="rejected">مرفوض</SelectItem>
+                </SelectContent>
+              </Select>
 
+              {permDisbursementsExport && (
                 <Button 
                   onClick={handleExportExcel} 
                   disabled={isExporting}
                   variant="outline"
-                  className="w-full lg:w-auto h-10 border-[#1a5f4a]/30 text-[#1a5f4a] bg-transparent hover:bg-[#1a5f4a]/5 hover:text-[#1a5f4a] font-bold rounded-lg shrink-0 flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full sm:col-span-2 lg:w-auto h-10 max-lg:min-h-11 border-[#1a5f4a]/30 text-[#1a5f4a] bg-transparent hover:bg-[#1a5f4a]/5 hover:text-[#1a5f4a] font-bold rounded-lg shrink-0 flex items-center justify-center gap-1.5 transition-colors"
                 >
                   {isExporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   ) : (
-                    <Download className="h-4 w-4" />
+                    <Download className="h-4 w-4 shrink-0" />
                   )}
                   <span dir="rtl">تصدير إلى Excel</span>
                 </Button>
-              </div>
+              )}
             </div>
 
-            {/* جدول طلبات الصرف - Desktop & Card View - Mobile */}
-            <Card className="border-0 shadow-sm overflow-hidden">
+            {/* جدول طلبات الصرف - Desktop & Card View - Mobile/iPad */}
+            <Card className="border-0 shadow-sm overflow-hidden py-0 gap-0">
               <CardContent className="p-0">
                 {/* Desktop View Table */}
-                <div className="hidden md:block w-full overflow-x-auto">
+                <div className="hidden xl:block w-full overflow-x-auto">
                   <Table dir="rtl" className="w-full min-w-[950px]">
                     <TableHeader className="bg-slate-50/70 dark:bg-slate-900/70 border-b border-border">
                       <TableRow className="hover:bg-transparent">
@@ -784,7 +820,9 @@ export default function DisbursementRequests() {
                         <TableHead className="py-3.5 px-4 text-right min-w-[130px] font-bold text-slate-700 dark:text-slate-200">المبلغ</TableHead>
                         <TableHead className="py-3.5 px-4 text-right min-w-[210px] font-bold text-slate-700 dark:text-slate-200">الحالة</TableHead>
                         <TableHead className="py-3.5 px-4 text-right min-w-[110px] font-bold text-slate-700 dark:text-slate-200">التاريخ</TableHead>
+                        {hasAnyRowAction && (
                         <TableHead className="py-3.5 px-4 text-center min-w-[100px] font-bold text-slate-700 dark:text-slate-200">الإجراءات</TableHead>
+                      )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -807,17 +845,17 @@ export default function DisbursementRequests() {
                             ) : false)
                           ) || allReports?.find((report: any) => report.projectId === request.projectId);
 
-                          const isConverted = !!request.orderId || request.status === "paid";
-                          const isPendingMyAction = isExecutiveDirector
-                            ? request.status === "pending_executive"
-                            : (request.status === "pending" || request.status === "draft") && request.requestedBy === user?.id;
+                          const isConverted = !!request.orderId || request.status === "paid" || request.status === "approved";
+                          const isPendingMyAction = 
+                            ((request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id || isSuperAdmin)) ||
+                            (request.status === "pending_executive" && (isExecutiveDirector || isSuperAdmin));
 
                           return (
                             <TableRow 
                               key={request.id} 
-                              className={isPendingMyAction ? "bg-gradient-to-l from-emerald-50/70 via-teal-50/20 to-transparent dark:from-emerald-950/40 dark:via-teal-950/10 dark:to-transparent hover:from-emerald-50/90 border-r-4 border-r-[#1a5f4a] transition-all shadow-xs" : ""}
+                              className={isPendingMyAction ? "bg-emerald-100/75 dark:bg-emerald-950/60 hover:bg-emerald-200/70 dark:hover:bg-emerald-900/70 border-r-4 border-r-emerald-700 dark:border-r-emerald-400 transition-all shadow-xs" : ""}
                             >
-                              <TableCell className="py-3.5 px-4 font-mono text-xs text-right font-bold whitespace-nowrap">
+                              <TableCell className="py-3.5 px-4 font-sans text-xs text-right font-bold whitespace-nowrap">
                                 <div className="flex items-center gap-2 justify-start">
                                   {isPendingMyAction && (
                                     <TooltipProvider>
@@ -832,7 +870,11 @@ export default function DisbursementRequests() {
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xl border border-slate-700/60 flex items-center gap-1.5 z-50">
                                           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-                                          <span>بانتظار اعتمادك</span>
+                                          <span>
+                                            {request.status === "pending_executive" 
+                                              ? (isExecutiveDirector ? "بانتظار اعتمادك (المدير التنفيذي)" : "بانتظار اعتماد المدير التنفيذي") 
+                                              : (request.requestedBy === user?.id ? "بانتظار اعتمادك (مُعد الطلب)" : "بانتظار اعتماد مُعد الطلب")}
+                                          </span>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
@@ -868,7 +910,11 @@ export default function DisbursementRequests() {
                                   <span className="text-muted-foreground text-xs font-medium">-</span>
                                 )}
                               </TableCell>
-                              <TableCell className="py-3.5 px-4 whitespace-nowrap text-right font-semibold text-xs">{Number(request.amount).toLocaleString()} ريال</TableCell>
+                              <TableCell className="py-3.5 px-4 whitespace-nowrap text-right font-semibold text-xs">
+                                <span className="inline-flex items-center gap-1">
+                                  {Number(request.amount).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                                </span>
+                              </TableCell>
                               <TableCell className="py-3.5 px-4 text-right">
                                 <div className="flex flex-col gap-1 items-start justify-start">
                                   <DisbursementStatusBadge 
@@ -882,6 +928,7 @@ export default function DisbursementRequests() {
                                   ? new Date(request.requestedAt).toLocaleDateString("ar-SA")
                                   : "-"}
                               </TableCell>
+                              {hasAnyRowAction && (
                               <TableCell className="py-3.5 px-4 text-center">
                                 {request.status === "rejected" ? (
                                   <DropdownMenu>
@@ -911,7 +958,7 @@ export default function DisbursementRequests() {
                                           <span>تعديل طلب الصرف</span>
                                         </DropdownMenuItem>
                                       )}
-                                      {hasApprovePermission && (
+                                      {canApproveRequest && (
                                         <DropdownMenuItem
                                           onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
                                           className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-blue-600 focus:text-blue-600 focus:bg-blue-50 dark:focus:bg-blue-950/30"
@@ -920,31 +967,22 @@ export default function DisbursementRequests() {
                                           <span>عرض تقرير طلب الصرف</span>
                                         </DropdownMenuItem>
                                       )}
-                                      <DropdownMenuItem
-                                        disabled={!!request.rejectionReason}
-                                        onClick={() => handleDirectCreateOrder(request)}
-                                        className={`flex items-center gap-2 cursor-pointer ${
-                                          request.rejectionReason
-                                            ? "text-slate-400 dark:text-slate-500 opacity-50 cursor-not-allowed"
-                                            : "text-slate-700 hover:text-emerald-600 focus:text-emerald-600 focus:bg-emerald-50 dark:focus:bg-emerald-950/30"
-                                        }`}
-                                      >
-                                        <Banknote className={`h-4 w-4 ${request.rejectionReason ? "text-slate-400" : "text-emerald-500"}`} />
-                                        <span>التحويل الى طلب صرف</span>
-                                      </DropdownMenuItem>
+
                                     </DropdownMenuContent>
                                   </DropdownMenu>
                                 ) : isConverted ? (
-                                  hasApprovePermission ? (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
-                                      className="flex items-center gap-1.5 text-xs text-[#1a5f4a] border-[#1a5f4a]/20 hover:bg-[#1a5f4a]/5 hover:text-[#1a5f4a] font-bold"
-                                    >
-                                      <FileText className="h-3.5 w-3.5" />
-                                      عرض تقرير طلب الصرف
-                                    </Button>
+                                  canApproveRequest ? (
+                                    <div className="flex flex-wrap justify-center gap-1.5">
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
+                                        className="flex items-center gap-1.5 text-xs text-[#1a5f4a] border-[#1a5f4a]/20 hover:bg-[#1a5f4a]/5 hover:text-[#1a5f4a] font-bold"
+                                      >
+                                        <FileText className="h-3.5 w-3.5" />
+                                        عرض تقرير طلب الصرف
+                                      </Button>
+                                    </div>
                                   ) : (
                                     <span className="text-muted-foreground text-xs font-medium">—</span>
                                   )
@@ -956,7 +994,7 @@ export default function DisbursementRequests() {
                                       </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="w-56 text-right font-medium">
-                                      {hasApprovePermission && (
+                                      {canApproveRequest && (
                                         <DropdownMenuItem
                                           onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
                                           className="flex items-center gap-2 cursor-pointer text-[#1a5f4a] hover:text-[#1a5f4a] focus:text-[#1a5f4a] focus:bg-[#1a5f4a]/5 dark:focus:bg-[#1a5f4a]/10"
@@ -971,10 +1009,10 @@ export default function DisbursementRequests() {
                                           className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-[#1a5f4a] focus:text-[#1a5f4a] focus:bg-[#1a5f4a]/5 dark:focus:bg-[#1a5f4a]/10"
                                         >
                                           <FileText className="h-4 w-4 text-gray-500" />
-                                          <span>تعديل طلب الدفعة</span>
+                                          <span>تعديل طلب الصرف</span>
                                         </DropdownMenuItem>
                                       )}
-                                      {correspondingReport && (
+                                      {request.fundRestrictionType !== "project" && correspondingReport && (
                                         <DropdownMenuItem
                                           onClick={() => navigate(`/progress-reports/${correspondingReport.id}/print`)}
                                           className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-blue-600 focus:text-blue-600 focus:bg-blue-50 dark:focus:bg-blue-950/30"
@@ -1014,7 +1052,7 @@ export default function DisbursementRequests() {
                                       )}
 
                                       {/* Stage 1 Approval: Preparer */}
-                                      {(request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id) && (
+                                      {(request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id) && canApproveRequest && (
                                         <>
                                           <DropdownMenuItem
                                             onClick={() => {
@@ -1042,7 +1080,7 @@ export default function DisbursementRequests() {
                                       )}
 
                                       {/* Stage 2 Approval: Executive Director ONLY */}
-                                      {request.status === "pending_executive" && isExecutiveDirector && (
+                                      {request.status === "pending_executive" && isExecutiveDirector && canApproveRequest && (
                                         <>
                                           <DropdownMenuItem
                                             onClick={() => {
@@ -1068,19 +1106,12 @@ export default function DisbursementRequests() {
                                           </DropdownMenuItem>
                                         </>
                                       )}
-                                      {canCreateOrder && request.status === "approved" && (
-                                        <DropdownMenuItem
-                                          onClick={() => handleDirectCreateOrder(request)}
-                                          className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-emerald-600 focus:text-emerald-600 focus:bg-emerald-50 dark:focus:bg-emerald-950/30"
-                                        >
-                                          <Banknote className="h-4 w-4 text-emerald-500" />
-                                          <span>تحويل إلى أمر صرف</span>
-                                        </DropdownMenuItem>
-                                      )}
+
                                     </DropdownMenuContent>
                                   </DropdownMenu>
                                 )}
                               </TableCell>
+                              )}
                             </TableRow>
                           );
                         })
@@ -1089,10 +1120,10 @@ export default function DisbursementRequests() {
                   </Table>
                 </div>
 
-                {/* Mobile View Cards */}
-                <div className="md:hidden divide-y divide-border">
+                {/* Mobile & iPad View Cards */}
+                <div className="xl:hidden p-3 sm:p-4 bg-muted/15 grid grid-cols-1 md:grid-cols-2 gap-3">
                   {paginatedRequests.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground">لا توجد طلبات صرف</div>
+                    <div className="md:col-span-2 p-8 text-center text-muted-foreground">لا توجد طلبات صرف</div>
                   ) : (
                     paginatedRequests.map((request) => {
                       const correspondingReport = allReports?.find((report: any) => 
@@ -1106,249 +1137,283 @@ export default function DisbursementRequests() {
                         ) : false)
                       ) || allReports?.find((report: any) => report.projectId === request.projectId);
 
-                        const isConverted = !!request.orderId || request.status === "paid";
-                        const isPendingMyAction = isExecutiveDirector
-                          ? request.status === "pending_executive"
-                          : (request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id || canApproveRequest);
+                        const isConverted = !!request.orderId || request.status === "paid" || request.status === "approved";
+                        const isPendingMyAction = 
+                          ((request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id || isSuperAdmin)) ||
+                          (request.status === "pending_executive" && (isExecutiveDirector || isSuperAdmin));
 
                         return (
-                          <div 
-                            key={request.id} 
-                            className={`p-4 space-y-3 transition-all rounded-xl border ${
-                              isPendingMyAction 
-                                ? "bg-gradient-to-br from-emerald-50/80 via-teal-50/30 to-background dark:from-emerald-950/40 dark:via-teal-950/10 dark:to-background border-2 border-[#1a5f4a]/60 shadow-md my-3" 
-                                : "hover:bg-muted/10 border-border"
+                          <Card
+                            key={request.id}
+                            className={`border shadow-sm overflow-hidden bg-background hover:shadow-md transition-all rounded-xl py-0 gap-0 flex flex-col justify-between ${
+                              isPendingMyAction
+                                ? "bg-emerald-100/75 dark:bg-emerald-950/60 border-2 border-emerald-700 dark:border-emerald-400 shadow-md"
+                                : "border-border/80"
                             }`}
                           >
-                            {isPendingMyAction && (
-                              <div className="flex items-center justify-between border-b pb-2 border-[#1a5f4a]/20">
-                                <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">{request.requestNumber}</span>
-                                <TooltipProvider>
-                                  <Tooltip delayDuration={50}>
-                                    <TooltipTrigger asChild>
-                                      <div className="relative inline-flex items-center justify-center shrink-0 cursor-pointer">
-                                        <div className="relative flex items-center justify-center w-6 h-6 rounded-full bg-gradient-to-tr from-[#1a5f4a] via-emerald-600 to-teal-500 text-white shadow-sm border border-emerald-400/40">
-                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60"></span>
-                                          <Clock className="w-3.5 h-3.5 text-amber-200 animate-spin relative z-10" style={{ animationDuration: '4s' }} />
-                                        </div>
-                                      </div>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top" className="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xl border border-slate-700/60 flex items-center gap-1.5 z-50">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-                                      <span>بانتظار اعتمادك</span>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                            )}
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1 text-right">
-                                <p className="font-mono text-[10px] text-muted-foreground">{request.requestNumber}</p>
-                                <div className="flex items-center gap-1.5 justify-start">
-                                  <p className="font-bold text-sm truncate">{request.title || request.description}</p>
-                                  {request.isException && (
-                                    <TooltipProvider>
-                                      <Tooltip delayDuration={100}>
-                                        <TooltipTrigger asChild>
-                                          <span className="inline-flex items-center justify-center p-0.5 rounded bg-amber-100/80 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400 shrink-0 cursor-help">
-                                            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                                          </span>
-                                        </TooltipTrigger>
-                                        <TooltipContent side="top" className="bg-amber-900 text-amber-50 text-[11px] font-medium px-2.5 py-1 rounded-md shadow-lg border border-amber-700 z-50">
-                                          تم اعتماد المرحلة الأولى باستثناء اعتماد مُعد الطلب
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    </TooltipProvider>
-                                  )}
-                                </div>
-                                {request.projectId ? (
-                                  <div className="mt-0.5 flex justify-end">
-                                    <span className="text-xs text-muted-foreground truncate max-w-[150px]">{request.projectName}</span>
+                            <div className="p-3.5 sm:p-4 space-y-3.5 flex-1 flex flex-col justify-between">
+                              <div className="space-y-3">
+                                {/* Card Header (matches /disbursement-orders) */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {isPendingMyAction && (
+                                      <TooltipProvider>
+                                        <Tooltip delayDuration={50}>
+                                          <TooltipTrigger asChild>
+                                            <div className="relative inline-flex items-center justify-center shrink-0 cursor-pointer">
+                                              <div className="relative flex items-center justify-center w-6 h-6 rounded-full bg-gradient-to-tr from-[#1a5f4a] via-emerald-600 to-teal-500 text-white shadow-sm border border-emerald-400/40">
+                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60"></span>
+                                                <Clock className="w-3.5 h-3.5 text-amber-200 animate-spin relative z-10" style={{ animationDuration: '4s' }} />
+                                              </div>
+                                            </div>
+                                          </TooltipTrigger>
+                                          <TooltipContent side="top" className="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xl border border-slate-700/60 flex items-center gap-1.5 z-50">
+                                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                                            <span>
+                                              {request.status === "pending_executive"
+                                                ? (isExecutiveDirector ? "بانتظار اعتمادك (المدير التنفيذي)" : "بانتظار اعتماد المدير التنفيذي")
+                                                : (request.requestedBy === user?.id ? "بانتظار اعتمادك (مُعد الطلب)" : "بانتظار اعتماد مُعد الطلب")}
+                                            </span>
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </TooltipProvider>
+                                    )}
+                                    <span className="font-mono text-xs font-bold text-amber-700 bg-amber-50 dark:bg-amber-950/20 px-2.5 py-1 rounded-md truncate">
+                                      {request.requestNumber}
+                                    </span>
+                                    {request.isException && (
+                                      <TooltipProvider>
+                                        <Tooltip delayDuration={100}>
+                                          <TooltipTrigger asChild>
+                                            <span className="inline-flex items-center justify-center p-0.5 rounded bg-amber-100/80 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400 shrink-0 cursor-help">
+                                              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipContent side="top" className="bg-amber-900 text-amber-50 text-[11px] font-medium px-2.5 py-1 rounded-md shadow-lg border border-amber-700 z-50">
+                                            تم اعتماد المرحلة الأولى باستثناء اعتماد مُعد الطلب
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </TooltipProvider>
+                                    )}
                                   </div>
-                                ) : (
-                                  <div className="mt-0.5 flex justify-end">
-                                    <span className="text-muted-foreground text-xs font-medium">-</span>
+
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <DisbursementStatusBadge
+                                      status={request.status as any}
+                                      type="request"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Card Body */}
+                                <div className="space-y-2.5">
+                                  <div className="flex items-start gap-2 bg-muted/30 p-2 rounded-lg">
+                                    <span className="w-1.5 h-1.5 bg-blue-500 rounded-full mt-1.5 shrink-0" />
+                                    <div className="min-w-0 text-right flex-1">
+                                      <p className="text-[9px] text-muted-foreground font-medium">العنوان</p>
+                                      <p className="text-xs text-foreground font-bold leading-snug break-words">
+                                        {request.title || request.description || "—"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-start gap-2 bg-muted/30 p-2 rounded-lg">
+                                    <span className="w-1.5 h-1.5 bg-amber-500 rounded-full mt-1.5 shrink-0" />
+                                    <div className="min-w-0 text-right flex-1">
+                                      <p className="text-[9px] text-muted-foreground font-medium">المشروع</p>
+                                      <p className="text-xs text-foreground font-semibold truncate">
+                                        {request.projectId ? (request.projectName || "—") : "طلب صرف مخصص"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-3 text-right">
+                                    <div className="bg-emerald-50/20 dark:bg-emerald-950/10 border border-emerald-100/50 dark:border-emerald-900/30 p-2 rounded-lg min-w-0">
+                                      <p className="text-[9px] text-emerald-800 dark:text-emerald-400 font-semibold mb-0.5">المبلغ</p>
+                                      <div className="text-xs sm:text-sm font-semibold text-emerald-600 dark:text-emerald-400 flex flex-wrap items-center gap-1 tabular-nums break-all">
+                                        <span>{Number(request.amount).toLocaleString()}</span>
+                                        <SaudiRiyal className="w-3.5 h-3.5 shrink-0" />
+                                      </div>
+                                    </div>
+                                    <div className="bg-muted/40 p-2 rounded-lg min-w-0">
+                                      <p className="text-[9px] text-muted-foreground font-medium mb-0.5">نوع الدفعة</p>
+                                      <p className="text-xs font-semibold text-foreground truncate">
+                                        {PAYMENT_TYPE_MAP[request.paymentType || "progress"] || "—"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Card Actions Footer */}
+                              <div className="flex items-center justify-between pt-3 border-t border-border/50" onClick={(e) => e.stopPropagation()}>
+                                <span className="text-[10px] text-muted-foreground font-medium">
+                                  {request.requestedAt ? new Date(request.requestedAt).toLocaleDateString("ar-SA") : "—"}
+                                </span>
+
+                                {hasAnyRowAction && (
+                                  <div className="flex gap-1.5">
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button variant="outline" size="sm" className="h-9 w-9 p-0 hover:bg-muted rounded-full">
+                                          <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="start" className="w-56 text-right font-medium">
+                                        {/* 1. Print/View Report */}
+                                        {canApproveRequest && (
+                                          <DropdownMenuItem
+                                            onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
+                                            className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-blue-600 focus:text-blue-600 focus:bg-blue-50 dark:focus:bg-blue-950/30"
+                                          >
+                                            <Printer className="h-4 w-4 text-blue-500" />
+                                            <span>عرض تقرير طلب الصرف</span>
+                                          </DropdownMenuItem>
+                                        )}
+
+                                        {/* Approval Exception */}
+                                        {canExceptionApprove && request.requestedBy !== user?.id && (request.status === "pending" || request.status === "draft") && (
+                                          <DropdownMenuItem
+                                            onClick={() => {
+                                              setSelectedRequest(request);
+                                              setExceptionNotes("");
+                                              setShowExceptionDialog(true);
+                                            }}
+                                            className="flex items-center gap-2 cursor-pointer font-bold text-amber-700 hover:text-amber-800 focus:text-amber-800 focus:bg-amber-50 dark:focus:bg-amber-950/30"
+                                          >
+                                            <ShieldAlert className="h-4 w-4 text-amber-600" />
+                                            <span>استثناء اعتماد مُعد الطلب</span>
+                                          </DropdownMenuItem>
+                                        )}
+
+                                        {/* Rejection Reason */}
+                                        {request.status === "rejected" && request.rejectionReason && (
+                                          <DropdownMenuItem
+                                            onClick={() => {
+                                              setSelectedRequest(request);
+                                              setViewRejectionReasonText(request.rejectionReason || "");
+                                              setShowViewRejectionDialog(true);
+                                            }}
+                                            className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-red-600 focus:text-red-600 focus:bg-red-50 dark:focus:bg-red-950/30"
+                                          >
+                                            <AlertCircle className="h-4 w-4 text-red-500" />
+                                            <span>عرض سبب الإلغاء</span>
+                                          </DropdownMenuItem>
+                                        )}
+
+                                        {/* Edit Request */}
+                                        {canEditRequest && (request.status === "draft" || request.status === "rejected" || request.status === "pending") && (
+                                          <DropdownMenuItem
+                                            onClick={() => navigate(`/disbursements/requests/${request.id}/edit`)}
+                                            className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-[#1a5f4a] focus:text-[#1a5f4a] focus:bg-[#1a5f4a]/5 dark:focus:bg-[#1a5f4a]/10"
+                                          >
+                                            <FileText className="h-4 w-4 text-gray-500" />
+                                            <span>تعديل طلب الصرف</span>
+                                          </DropdownMenuItem>
+                                        )}
+
+                                        {/* Stage 1 Approval: Preparer */}
+                                        {(request.status === "pending" || request.status === "draft") && (request.requestedBy === user?.id) && canApproveRequest && (
+                                          <>
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                setSelectedRequest(request);
+                                                setApprovalNotes("");
+                                                setShowApproveDialog(true);
+                                              }}
+                                              className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-emerald-600 focus:text-emerald-600 focus:bg-emerald-50 dark:focus:bg-emerald-950/30"
+                                            >
+                                              <CheckCircle className="h-4 w-4 text-emerald-500" />
+                                              <span>اعتماد طلب الصرف</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                setSelectedRequest(request);
+                                                setRejectionReason("");
+                                                setShowRejectDialog(true);
+                                              }}
+                                              className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/30"
+                                            >
+                                              <XCircle className="h-4 w-4 text-rose-500" />
+                                              <span>إلغاء طلب الصرف</span>
+                                            </DropdownMenuItem>
+                                          </>
+                                        )}
+
+                                        {/* Stage 2 Approval: Executive Director */}
+                                        {request.status === "pending_executive" && isExecutiveDirector && canApproveRequest && (
+                                          <>
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                setSelectedRequest(request);
+                                                setApprovalNotes("");
+                                                setShowApproveDialog(true);
+                                              }}
+                                              className="flex items-center gap-2 cursor-pointer font-bold text-[#1a5f4a] hover:text-emerald-700 focus:text-emerald-700 focus:bg-emerald-50 dark:focus:bg-emerald-950/30"
+                                            >
+                                              <CheckCircle className="h-4 w-4 text-emerald-600 animate-pulse" />
+                                              <span>اعتماد طلب الصرف</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                setSelectedRequest(request);
+                                                setRejectionReason("");
+                                                setShowRejectDialog(true);
+                                              }}
+                                              className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/30"
+                                            >
+                                              <XCircle className="h-4 w-4 text-rose-500" />
+                                              <span>إلغاء طلب الصرف</span>
+                                            </DropdownMenuItem>
+                                          </>
+                                        )}
+
+                                        {/* Progress Report */}
+                                        {request.fundRestrictionType !== "project" && correspondingReport && (
+                                          <DropdownMenuItem
+                                            onClick={() => navigate(`/progress-reports/${correspondingReport.id}/print`)}
+                                            className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-purple-600 focus:text-purple-600 focus:bg-purple-50 dark:focus:bg-purple-950/30"
+                                          >
+                                            <FileText className="h-4 w-4 text-purple-500" />
+                                            <span>عرض تقرير الإنجاز</span>
+                                          </DropdownMenuItem>
+                                        )}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
                                   </div>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                <DisbursementStatusBadge 
-                                  status={request.status as any} 
-                                  type="request" 
-                                />
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full hover:bg-muted shrink-0">
-                                        <MoreVertical className="h-4 w-4 text-muted-foreground" />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" className="w-56 text-right font-medium">
-                                    {/* 1. Print/View Report - Available if has approve permission */}
-                                    {hasApprovePermission && (
-                                      <DropdownMenuItem
-                                        onClick={() => navigate(`/disbursements/requests/${request.id}/print`)}
-                                        className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-blue-600 focus:text-blue-600 focus:bg-blue-50 dark:focus:bg-blue-950/30"
-                                      >
-                                        <Printer className="h-4 w-4 text-blue-500" />
-                                        <span>عرض تقرير طلب الصرف</span>
-                                      </DropdownMenuItem>
-                                    )}
-
-                                    {/* Super Admin ONLY: Approval Exception (استثناء اعتماد) */}
-                                    {canExceptionApprove && request.requestedBy !== user?.id && (request.status === "pending" || request.status === "draft") && (
-                                      <DropdownMenuItem
-                                        onClick={() => {
-                                          setSelectedRequest(request);
-                                          setExceptionNotes("");
-                                          setShowExceptionDialog(true);
-                                        }}
-                                        className="flex items-center gap-2 cursor-pointer font-bold text-amber-700 hover:text-amber-800 focus:text-amber-800 focus:bg-amber-50 dark:focus:bg-amber-950/30"
-                                      >
-                                        <ShieldAlert className="h-4 w-4 text-amber-600" />
-                                        <span>استثناء اعتماد مُعد الطلب</span>
-                                      </DropdownMenuItem>
-                                    )}
-
-                                    {/* 2. View Rejection Reason - If rejected */}
-                                    {request.status === "rejected" && request.rejectionReason && (
-                                      <DropdownMenuItem
-                                        onClick={() => {
-                                          setSelectedRequest(request);
-                                          setViewRejectionReasonText(request.rejectionReason || "");
-                                          setShowViewRejectionDialog(true);
-                                        }}
-                                        className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-red-600 focus:text-red-600 focus:bg-red-50 dark:focus:bg-red-950/30"
-                                      >
-                                        <AlertCircle className="h-4 w-4 text-red-500" />
-                                        <span>عرض سبب الإلغاء</span>
-                                      </DropdownMenuItem>
-                                    )}
-
-                                    {/* 3. Edit Request - If editable */}
-                                    {canCreateRequest && (request.status === "draft" || request.status === "rejected") && (
-                                      <DropdownMenuItem
-                                        onClick={() => navigate(`/disbursements/requests/${request.id}/edit`)}
-                                        className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-[#1a5f4a] focus:text-[#1a5f4a] focus:bg-[#1a5f4a]/5 dark:focus:bg-[#1a5f4a]/10"
-                                      >
-                                        <FileText className="h-4 w-4 text-gray-500" />
-                                        <span>تعديل طلب الصرف</span>
-                                      </DropdownMenuItem>
-                                    )}
-
-                                    {/* 4. Progress Report - If exists */}
-                                    {correspondingReport && (
-                                      <DropdownMenuItem
-                                        onClick={() => navigate(`/progress-reports/${correspondingReport.id}/print`)}
-                                        className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-purple-600 focus:text-purple-600 focus:bg-purple-50 dark:focus:bg-purple-950/30"
-                                      >
-                                        <FileText className="h-4 w-4 text-purple-500" />
-                                        <span>عرض تقرير الإنجاز</span>
-                                      </DropdownMenuItem>
-                                    )}
-
-                                     {/* 5. Convert to Order - If allowed */}
-
-                                     {/* 6. Convert to Order - If allowed and approved */}
-                                     {canCreateOrder && request.status === "approved" && !isConverted && (
-                                      <DropdownMenuItem
-                                        onClick={() => handleDirectCreateOrder(request)}
-                                        className="flex items-center gap-2 cursor-pointer text-slate-700 hover:text-emerald-600 focus:text-emerald-600 focus:bg-emerald-50 dark:focus:bg-emerald-950/30"
-                                      >
-                                        <Banknote className="h-4 w-4 text-emerald-500" />
-                                        <span>تحويل إلى أمر صرف</span>
-                                      </DropdownMenuItem>
-                                    )}
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
-                              </div>
                             </div>
-
-                          <div className="flex justify-between items-end pt-1">
-                            <div>
-                              <p className="text-[10px] text-muted-foreground mb-0.5">المبلغ</p>
-                              <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">{Number(request.amount).toLocaleString()} ريال</p>
-                            </div>
-                            <span className="text-[10px] text-muted-foreground">
-                              {request.requestedAt ? new Date(request.requestedAt).toLocaleDateString("ar-SA") : "-"}
-                            </span>
-                          </div>
-                        </div>
-                      );
+                          </Card>
+                        );
                     })
                   )}
                 </div>
 
                 {/* Footer with Pagination */}
-                <div className="px-4 py-4 bg-muted/20 border-t flex flex-col items-center justify-center gap-4">
-                  <div className="text-[11px] md:text-xs text-muted-foreground text-center">
-                    يعرض {total > 0 ? (page - 1) * limit + 1 : 0} - {Math.min(page * limit, total)} من أصل {total} طلب صرف
-                  </div>
-                  
-                  {totalPages > 1 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-1">
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-                        disabled={page === 1}
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                      </Button>
-                      
-                      {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
-                        if (
-                          totalPages <= 5 ||
-                          p === 1 ||
-                          p === totalPages ||
-                          (p >= page - 1 && p <= page + 1)
-                        ) {
-                          return (
-                            <Button
-                              key={p}
-                              variant={page === p ? "default" : "outline"}
-                              size="sm"
-                              className={`h-8 min-w-[32px] px-2 text-[11px] shrink-0 ${page === p ? 'gradient-primary text-white border-0' : ''}`}
-                              onClick={() => setPage(p)}
-                            >
-                              {p}
-                            </Button>
-                          );
-                        }
-                        
-                        if (p === 2 || p === totalPages - 1) {
-                          return (
-                            <span key={p} className="text-muted-foreground text-xs px-1">
-                              ...
-                            </span>
-                          );
-                        }
-                        
-                        return null;
-                      })}
-                      
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => setPage((prev) => Math.min(prev + 1, totalPages))}
-                        disabled={page === totalPages}
-                      >
-                        <ChevronLeft className="h-4 w-4 rotate-180" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                <EnhancedPagination
+                  page={page}
+                  totalPages={totalPages}
+                  onPageChange={(newPage) => {
+                    setPage(newPage);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  totalItems={total}
+                  itemsPerPage={limit}
+                  itemName="طلب صرف"
+                  itemNamePlural="طلبات صرف"
+                  className="max-sm:px-2 max-sm:[&_button]:px-2 pointer-coarse:[&_button]:min-h-11"
+                />
               </CardContent>
             </Card>
           </TabsContent>
 
           {/* أوامر الصرف */}
           <TabsContent value="orders" className="space-y-4">
-            <Card className="border-0 shadow-sm overflow-hidden">
+            <Card className="border-0 shadow-sm overflow-hidden py-0 gap-0">
               <CardContent className="p-0">
                 {/* Desktop View Table */}
-                <div className="hidden md:block overflow-x-auto">
+                <div className="hidden xl:block overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -1391,7 +1456,11 @@ export default function DisbursementRequests() {
                               )}
                             </TableCell>
                             <TableCell className="max-w-[150px] truncate">{order.beneficiaryName}</TableCell>
-                            <TableCell className="whitespace-nowrap">{Number(order.amount).toLocaleString()} ريال</TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1">
+                                {Number(order.amount).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                              </span>
+                            </TableCell>
                             <TableCell className="whitespace-nowrap">
                               {PAYMENT_METHOD_MAP[order.paymentMethod || "bank_transfer"]}
                             </TableCell>
@@ -1457,13 +1526,14 @@ export default function DisbursementRequests() {
                   </Table>
                 </div>
 
-                {/* Mobile View Cards */}
-                <div className="md:hidden divide-y divide-border">
+                {/* Mobile & iPad View Cards */}
+                <div className="xl:hidden p-3 sm:p-4 bg-muted/15 grid grid-cols-1 md:grid-cols-2 gap-3">
                   {ordersData?.orders?.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground">لا توجد أوامر صرف</div>
+                    <div className="col-span-full p-8 text-center text-muted-foreground">لا توجد أوامر صرف</div>
                   ) : (
                     ordersData?.orders?.map((order) => (
-                      <div key={order.id} className="p-4 space-y-3 hover:bg-muted/10 transition-colors">
+                      <div key={order.id} className="p-3.5 sm:p-4 space-y-3 rounded-xl border border-border/80 bg-card shadow-2xs hover:bg-muted/10 transition-colors flex flex-col justify-between">
+                        <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <p className="font-mono text-[10px] text-muted-foreground">{order.orderNumber}</p>
@@ -1477,7 +1547,7 @@ export default function DisbursementRequests() {
                             />
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full hover:bg-muted">
+                                <Button variant="ghost" size="icon" className="h-9 w-9 max-lg:min-h-10 max-lg:min-w-10 rounded-full hover:bg-muted">
                                   <MoreVertical className="h-4 w-4 text-muted-foreground" />
                                 </Button>
                               </DropdownMenuTrigger>
@@ -1525,19 +1595,22 @@ export default function DisbursementRequests() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4 pt-1">
+                        <div className="grid grid-cols-2 gap-3 pt-1">
                           <div>
                             <p className="text-[10px] text-muted-foreground mb-0.5">المبلغ</p>
-                            <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">{Number(order.amount).toLocaleString()} ريال</p>
+                            <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                              {Number(order.amount).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                            </p>
                           </div>
                           <div>
                             <p className="text-[10px] text-muted-foreground mb-0.5">طريقة الدفع</p>
                             <p className="text-xs font-medium">{PAYMENT_METHOD_MAP[order.paymentMethod || "bank_transfer"]}</p>
                           </div>
                         </div>
+                        </div>
 
                         <div className="flex items-center justify-between pt-2 border-t border-border/50">
-                          <p className="text-[10px] text-muted-foreground truncate max-w-[200px]">{order.projectName}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">{order.projectName || "أمر صرف مخصص"}</p>
                         </div>
                       </div>
                     ))
@@ -1553,13 +1626,13 @@ export default function DisbursementRequests() {
           setShowCreateDialog(open);
           if (!open) resetNewRequest();
         }}>
-          <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle>طلب صرف جديد</DialogTitle>
               <DialogDescription>اختر المشروع وسيتم تعبئة البيانات تلقائياً</DialogDescription>
             </DialogHeader>
             
-            <div className="space-y-6">
+            <div className="space-y-5">
               {/* اختيار المشروع */}
               <div className="space-y-2">
                 <Label className="text-base font-semibold">المشروع *</Label>
@@ -1567,7 +1640,7 @@ export default function DisbursementRequests() {
                   value={newRequest.projectId ? newRequest.projectId.toString() : ""}
                   onValueChange={handleProjectSelect}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="h-10 max-lg:min-h-11">
                     <SelectValue placeholder="اختر المشروع" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1582,18 +1655,18 @@ export default function DisbursementRequests() {
 
               {/* بيانات المشروع المختار */}
               {selectedProjectData && (
-                <Card className="bg-muted/50">
-                  <CardHeader className="pb-3">
+                <Card className="bg-muted/50 py-0 gap-0">
+                  <CardHeader className="p-4 pb-2.5">
                     <CardTitle className="text-sm flex items-center gap-2">
                       <Building2 className="h-4 w-4" />
                       بيانات المشروع والعقد
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4 text-sm">
+                  <CardContent className="p-4 pt-2 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
                       <div>
                         <span className="text-muted-foreground">اسم المشروع:</span>
-                        <p className="font-medium">{selectedProjectData.projectName}</p>
+                        <p className="font-medium break-words">{selectedProjectData.projectName}</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">رقم المشروع:</span>
@@ -1601,42 +1674,42 @@ export default function DisbursementRequests() {
                       </div>
                       <div>
                         <span className="text-muted-foreground">وصف الأعمال:</span>
-                        <p className="font-medium">{selectedProjectData.contractTitle || "-"}</p>
+                        <p className="font-medium break-words">{selectedProjectData.contractTitle || "-"}</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">إجمالي قيمة العقد:</span>
-                        <p className="font-medium text-primary">
-                          {Number(selectedProjectData.contractAmount || 0).toLocaleString()} ريال
+                        <p className="font-medium text-primary inline-flex items-center gap-1">
+                          {Number(selectedProjectData.contractAmount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">إجمالي ما تم دفعه:</span>
-                        <p className="font-medium text-green-600">
-                          {Number(selectedProjectData.totalPaid || 0).toLocaleString()} ريال
+                        <p className="font-medium text-green-600 inline-flex items-center gap-1">
+                          {Number(selectedProjectData.totalPaid || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">المبلغ المتبقي:</span>
-                        <p className="font-medium text-orange-600">
-                          {Number(selectedProjectData.remainingAmount || 0).toLocaleString()} ريال
+                        <p className="font-medium text-orange-600 inline-flex items-center gap-1">
+                          {Number(selectedProjectData.remainingAmount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                     </div>
                     
                     <Separator />
                     
-                    <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
                       <div>
                         <span className="text-muted-foreground">اسم المورد:</span>
-                        <p className="font-medium">{selectedProjectData.supplierName || "-"}</p>
+                        <p className="font-medium break-words">{selectedProjectData.supplierName || "-"}</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">البنك:</span>
                         <p className="font-medium">{selectedProjectData.supplierBank || "-"}</p>
                       </div>
-                      <div className="col-span-2">
+                      <div className="sm:col-span-2">
                         <span className="text-muted-foreground">رقم الآيبان:</span>
-                        <p className="font-medium font-mono" dir="ltr">
+                        <p className="font-medium font-mono break-all" dir="ltr">
                           {selectedProjectData.supplierIban || "-"}
                         </p>
                       </div>
@@ -1657,6 +1730,7 @@ export default function DisbursementRequests() {
                     value={newRequest.title}
                     onChange={(e) => setNewRequest({ ...newRequest, title: e.target.value })}
                     placeholder="مثال: دفعة مرحلية للأعمال الإنشائية"
+                    className="max-md:text-base h-10 max-lg:min-h-11"
                   />
                 </div>
                 
@@ -1667,21 +1741,23 @@ export default function DisbursementRequests() {
                     onChange={(e) => setNewRequest({ ...newRequest, description: e.target.value })}
                     placeholder="تفاصيل إضافية عن طلب الصرف..."
                     rows={3}
+                    className="max-md:text-base"
                   />
                 </div>
                 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>الدفعة المطلوبة (ريال) *</Label>
+                    <Label className="flex items-center gap-1">الدفعة المطلوبة (<SaudiRiyal className="w-3.5 h-3.5" />) *</Label>
                     <Input
                       type="number"
                       value={newRequest.amount}
                       onChange={(e) => setNewRequest({ ...newRequest, amount: e.target.value })}
                       placeholder="0"
+                      className="max-md:text-base h-10 max-lg:min-h-11"
                     />
                     {selectedProjectData && newRequest.amount && (
-                      <p className="text-xs text-muted-foreground">
-                        المتبقي بعد هذه الدفعة: {(Number(selectedProjectData.remainingAmount || 0) - Number(newRequest.amount || 0)).toLocaleString()} ريال
+                      <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                        المتبقي بعد هذه الدفعة: {(Number(selectedProjectData.remainingAmount || 0) - Number(newRequest.amount || 0)).toLocaleString()} <SaudiRiyal className="w-3 h-3" />
                       </p>
                     )}
                   </div>
@@ -1691,7 +1767,7 @@ export default function DisbursementRequests() {
                       value={newRequest.paymentType}
                       onValueChange={(v: any) => setNewRequest({ ...newRequest, paymentType: v })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger className="h-10 max-lg:min-h-11">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1713,16 +1789,18 @@ export default function DisbursementRequests() {
                     value={newRequest.completionPercentage}
                     onChange={(e) => setNewRequest({ ...newRequest, completionPercentage: e.target.value })}
                     placeholder="مثال: 30"
+                    className="max-md:text-base h-10 max-lg:min-h-11"
                   />
                 </div>
               </div>
             </div>
             
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowCreateDialog(false)}>
                 إلغاء
               </Button>
               <Button 
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11"
                 onClick={handleCreateRequest} 
                 disabled={createRequestMutation.isPending || !newRequest.projectId}
               >
@@ -1734,8 +1812,8 @@ export default function DisbursementRequests() {
 
         {/* نافذة تفاصيل طلب الصرف */}
         <Dialog open={showDetailsDialog} onOpenChange={setShowDetailsDialog}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle>تفاصيل طلب الصرف</DialogTitle>
               <DialogDescription>
                 طلب رقم {selectedRequest?.requestNumber}
@@ -1743,19 +1821,19 @@ export default function DisbursementRequests() {
             </DialogHeader>
             {selectedRequest && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div>
                     <Label className="text-muted-foreground">العنوان</Label>
-                    <p className="font-medium">{selectedRequest.title}</p>
+                    <p className="font-medium break-words">{selectedRequest.title}</p>
                   </div>
                   <div>
                     <Label className="text-muted-foreground">المشروع</Label>
-                    <p className="font-medium">{selectedRequest.projectName}</p>
+                    <p className="font-medium break-words">{selectedRequest.projectName}</p>
                   </div>
                   <div>
                     <Label className="text-muted-foreground">المبلغ</Label>
-                    <p className="font-medium text-primary">
-                      {Number(selectedRequest.amount).toLocaleString()} ريال
+                    <p className="font-medium text-primary inline-flex items-center gap-1">
+                      {Number(selectedRequest.amount).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                     </p>
                   </div>
                   <div>
@@ -1799,25 +1877,25 @@ export default function DisbursementRequests() {
                   return (
                     <div className="space-y-4">
                       {showFundingInfo && (
-                        <div className="mt-4 p-4 border rounded-xl bg-primary/[0.02] border-primary/10 space-y-3 text-right" dir="rtl">
+                        <div className="mt-4 p-3.5 sm:p-4 border rounded-xl bg-primary/[0.02] border-primary/10 space-y-3 text-right" dir="rtl">
                           <h4 className="font-bold text-xs text-primary border-b pb-2">بيانات التمويل والمشروع</h4>
-                          <div className="grid grid-cols-2 gap-4 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-xs">
                             {metadata.fundingSupport && (
                               <div>
                                 <span className="text-muted-foreground">التمويل / الدعم:</span>
-                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.fundingSupport}</p>
+                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.fundingSupport}</p>
                               </div>
                             )}
                             {metadata.mainProjectName && (
                               <div>
                                 <span className="text-muted-foreground">اسم المشروع الرئيسي:</span>
-                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.mainProjectName}</p>
+                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.mainProjectName}</p>
                               </div>
                             )}
                             {metadata.customProjectName && (
                               <div>
                                 <span className="text-muted-foreground">اسم المشروع المخصص:</span>
-                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.customProjectName}</p>
+                                <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.customProjectName}</p>
                               </div>
                             )}
                             {metadata.requestType && (
@@ -1836,15 +1914,47 @@ export default function DisbursementRequests() {
                         </div>
                       )}
 
+                      {/* توصية إدارة المشاريع وتقرير الإنجاز المرتبط */}
+                      {(metadata?.recommendations || metadata?.reportId || metadata?.requestType === "project_linked") && (
+                        <div className="p-3.5 sm:p-4 border border-emerald-200 dark:border-emerald-800 rounded-xl bg-emerald-50/40 dark:bg-emerald-950/20 space-y-3 text-right" dir="rtl">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 dark:border-emerald-800 pb-2">
+                            <h4 className="font-bold text-xs text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
+                              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                              توصية إدارة المشاريع المعتمدة
+                            </h4>
+                            {metadata?.reportId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => window.open(`/progress-reports/${metadata.reportId}/print`, "_blank")}
+                                className="h-8 text-[11px] gap-1 font-bold text-emerald-700 border-emerald-300 bg-white hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-400 dark:border-emerald-700 shadow-xs"
+                              >
+                                <FileText className="h-3 w-3 ml-1" />
+                                معاينة تقرير الإنجاز (PDF)
+                              </Button>
+                            )}
+                          </div>
+                          {metadata?.recommendations ? (
+                            <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed bg-white/70 dark:bg-slate-900/50 p-2.5 rounded-lg border border-emerald-100 dark:border-emerald-900">
+                              {metadata.recommendations}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground italic">
+                              تم ربط الطلب بتقرير الإنجاز رقم {metadata?.reportNumber || `#${metadata?.reportId}`}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
                       {metadata && metadata.requestType && metadata.requestType !== "project_linked" && metadata.requestType !== "custom_standard" && (
-                        <div className="p-4 border rounded-xl bg-slate-50 dark:bg-slate-900/50 space-y-3 text-right" dir="rtl">
+                        <div className="p-3.5 sm:p-4 border rounded-xl bg-slate-50 dark:bg-slate-900/50 space-y-3 text-right" dir="rtl">
                           <h4 className="font-bold text-xs text-primary border-b pb-2">تفاصيل الطلب والبيانات المالية</h4>
-                          <div className="grid grid-cols-2 gap-4 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-xs">
                             {isSadad ? (
                               <>
                                 <div>
                                   <span className="text-muted-foreground">اسم المفوتر:</span>
-                                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.billerName || metadata.name}</p>
+                                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.billerName || metadata.name}</p>
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground">رمز المفوتر:</span>
@@ -1852,19 +1962,19 @@ export default function DisbursementRequests() {
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground">رقم سداد:</span>
-                                  <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5">{metadata.sadadNumber || metadata.iban}</p>
+                                  <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5 break-all">{metadata.sadadNumber || metadata.iban}</p>
                                 </div>
                               </>
                             ) : (
                               <>
                                 <div>
                                   <span className="text-muted-foreground">اسم المستفيد:</span>
-                                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.beneficiaryName || metadata.name}</p>
+                                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.beneficiaryName || metadata.name}</p>
                                 </div>
                                 {metadata.bankAccountName && (
                                   <div>
                                     <span className="text-muted-foreground">اسم الحساب البنكي:</span>
-                                    <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5">{metadata.bankAccountName}</p>
+                                    <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5 break-words">{metadata.bankAccountName}</p>
                                   </div>
                                 )}
                                 <div>
@@ -1873,13 +1983,13 @@ export default function DisbursementRequests() {
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground">رقم الآيبان (IBAN):</span>
-                                  <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5" dir="ltr">{metadata.iban}</p>
+                                  <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5 break-all" dir="ltr">{metadata.iban}</p>
                                 </div>
                               </>
                             )}
                             <div>
                               <span className="text-muted-foreground">المبلغ:</span>
-                              <p className="font-bold text-primary mt-0.5">{Number(metadata.agreedAmount || selectedRequest.amount).toLocaleString()} ريال</p>
+                              <p className="font-bold text-primary mt-0.5 inline-flex items-center gap-1">{Number(metadata.agreedAmount || selectedRequest.amount).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></p>
                             </div>
                           </div>
                         </div>
@@ -1887,16 +1997,16 @@ export default function DisbursementRequests() {
 
                       {/* دعم النوع القديم للمورد المخصص */}
                       {metadata && (metadata.requestType === "custom_standard" || (!metadata.requestType && metadata.name)) && (
-                        <div className="p-4 border rounded-xl bg-slate-50 dark:bg-slate-900/50 space-y-3 text-right" dir="rtl">
+                        <div className="p-3.5 sm:p-4 border rounded-xl bg-slate-50 dark:bg-slate-900/50 space-y-3 text-right" dir="rtl">
                           <h4 className="font-bold text-xs text-primary border-b pb-2">تفاصيل المستفيد والبيانات البنكية</h4>
-                          <div className="grid grid-cols-2 gap-4 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-xs">
                             <div>
                               <span className="text-muted-foreground">اسم المستفيد:</span>
-                              <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{metadata.name}</p>
+                              <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{metadata.name}</p>
                             </div>
                             <div>
                               <span className="text-muted-foreground">بيان الأعمال:</span>
-                              <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5">{metadata.work}</p>
+                              <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5 break-words">{metadata.work}</p>
                             </div>
                             <div>
                               <span className="text-muted-foreground">البنك:</span>
@@ -1904,12 +2014,12 @@ export default function DisbursementRequests() {
                             </div>
                             <div>
                               <span className="text-muted-foreground">رقم الآيبان (IBAN):</span>
-                              <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5" dir="ltr">{metadata.iban}</p>
+                              <p className="font-mono font-medium text-slate-700 dark:text-slate-300 mt-0.5 break-all" dir="ltr">{metadata.iban}</p>
                             </div>
                             {metadata.agreedAmount > 0 && (
                               <div>
                                 <span className="text-muted-foreground">المبلغ المتفق عليه:</span>
-                                <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5">{metadata.agreedAmount.toLocaleString()} ريال</p>
+                                <p className="font-medium text-slate-700 dark:text-slate-300 mt-0.5 inline-flex items-center gap-1">{metadata.agreedAmount.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></p>
                               </div>
                             )}
                           </div>
@@ -1920,8 +2030,8 @@ export default function DisbursementRequests() {
                 })()}
               </div>
             )}
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowDetailsDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowDetailsDialog(false)}>
                 إغلاق
               </Button>
             </DialogFooter>
@@ -1930,8 +2040,8 @@ export default function DisbursementRequests() {
 
         {/* نافذة اعتماد طلب الصرف */}
         <Dialog open={showApproveDialog} onOpenChange={setShowApproveDialog}>
-          <DialogContent dir="rtl">
-            <DialogHeader>
+          <DialogContent dir="rtl" className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle>
                 {selectedRequest?.status === "pending"
                   ? "اعتماد طلب الصرف (اعتماد مُعد الطلب - المرحلة الأولى)"
@@ -1944,30 +2054,33 @@ export default function DisbursementRequests() {
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4">
-              <div className="rounded-lg bg-muted p-4 space-y-1">
-                <p className="font-bold text-slate-800">{selectedRequest?.title}</p>
-                <p className="text-sm text-slate-600">
-                  المبلغ: <span className="font-bold text-[#1a5f4a]">{Number(selectedRequest?.amount || 0).toLocaleString()} ريال</span>
+              <div className="rounded-lg bg-muted p-3.5 sm:p-4 space-y-1">
+                <p className="font-bold text-slate-800 break-words">{selectedRequest?.title}</p>
+                <p className="text-sm text-slate-600 inline-flex items-center gap-1">
+                  المبلغ: <span className="font-bold text-[#1a5f4a] inline-flex items-center gap-1">{Number(selectedRequest?.amount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></span>
                 </p>
                 {selectedRequest?.projectName && (
-                  <p className="text-xs text-slate-500">المشروع: {selectedRequest.projectName}</p>
+                  <p className="text-xs text-slate-500 break-words">المشروع: {selectedRequest.projectName}</p>
                 )}
               </div>
+
+
               <div className="space-y-2">
                 <Label>ملاحظات الاعتماد (اختياري)</Label>
                 <Textarea
                   value={approvalNotes}
                   onChange={(e) => setApprovalNotes(e.target.value)}
                   placeholder="أدخل أي ملاحظات..."
+                  className="max-md:text-base"
                 />
               </div>
             </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowApproveDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowApproveDialog(false)}>
                 إلغاء
               </Button>
               <Button
-                className="bg-[#1a5f4a] hover:bg-[#154d3c] text-white font-bold"
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11 bg-[#1a5f4a] hover:bg-[#154d3c] text-white font-bold"
                 onClick={() =>
                   approveRequestMutation.mutate({
                     id: selectedRequest?.id,
@@ -1986,8 +2099,8 @@ export default function DisbursementRequests() {
 
         {/* نافذة إلغاء طلب الصرف */}
         <Dialog open={showRejectDialog} onOpenChange={setShowRejectDialog}>
-          <DialogContent>
-            <DialogHeader>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle>إلغاء طلب الصرف</DialogTitle>
               <DialogDescription>
                 هل تريد إلغاء طلب الصرف رقم {selectedRequest?.requestNumber}؟
@@ -2000,15 +2113,17 @@ export default function DisbursementRequests() {
                   value={rejectionReason}
                   onChange={(e) => setRejectionReason(e.target.value)}
                   placeholder="يرجى توضيح سبب إلغاء الطلب..."
+                  className="max-md:text-base"
                 />
               </div>
             </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowRejectDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowRejectDialog(false)}>
                 إلغاء
               </Button>
               <Button
                 variant="destructive"
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11"
                 onClick={() =>
                   rejectRequestMutation.mutate({
                     id: selectedRequest?.id,
@@ -2025,10 +2140,10 @@ export default function DisbursementRequests() {
 
         {/* نافذة استثناء اعتماد طلب الصرف */}
         <Dialog open={showExceptionDialog} onOpenChange={setShowExceptionDialog}>
-          <DialogContent dir="rtl">
-            <DialogHeader>
+          <DialogContent dir="rtl" className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-500">
-                <ShieldAlert className="w-5 h-5 text-amber-600" />
+                <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
                 <span>استثناء اعتماد طلب الصرف</span>
               </DialogTitle>
             </DialogHeader>
@@ -2039,16 +2154,16 @@ export default function DisbursementRequests() {
                   value={exceptionNotes}
                   onChange={(e) => setExceptionNotes(e.target.value)}
                   placeholder="اكتب سبب أو مبرر استثناء اعتماد مُعد الطلب (إجباري)..."
-                  className="min-h-[100px]"
+                  className="min-h-[100px] max-md:text-base"
                 />
               </div>
             </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowExceptionDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowExceptionDialog(false)}>
                 إلغاء
               </Button>
               <Button
-                className="bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11 bg-amber-600 hover:bg-amber-700 text-white font-bold"
                 onClick={() => {
                   if (selectedRequest?.id && exceptionNotes.trim()) {
                     exceptionApproveRequestMutation.mutate({
@@ -2069,10 +2184,10 @@ export default function DisbursementRequests() {
 
         {/* نافذة عرض مبررات استثناء الاعتماد */}
         <Dialog open={showViewExceptionDialog} onOpenChange={setShowViewExceptionDialog}>
-          <DialogContent dir="rtl" className="max-w-md">
-            <DialogHeader>
+          <DialogContent dir="rtl" className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle className="flex items-center gap-2 text-amber-800 dark:text-amber-400">
-                <Info className="w-5 h-5 text-amber-600" />
+                <Info className="w-5 h-5 text-amber-600 shrink-0" />
                 <span>مبررات استثناء اعتماد مُعد الطلب</span>
               </DialogTitle>
             </DialogHeader>
@@ -2098,8 +2213,8 @@ export default function DisbursementRequests() {
                 </div>
               </div>
             </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowViewExceptionDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowViewExceptionDialog(false)}>
                 إغلاق
               </Button>
             </DialogFooter>
@@ -2108,23 +2223,23 @@ export default function DisbursementRequests() {
 
         {/* نافذة عرض سبب إلغاء طلب الصرف */}
         <Dialog open={showViewRejectionDialog} onOpenChange={setShowViewRejectionDialog}>
-          <DialogContent className="sm:max-w-[500px]">
-            <DialogHeader>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-[500px] max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
-                <AlertCircle className="h-5 w-5" />
+                <AlertCircle className="h-5 w-5 shrink-0" />
                 <span>سبب إلغاء طلب الصرف</span>
               </DialogTitle>
               <DialogDescription className="text-right">
                 تفاصيل سبب إلغاء طلب الصرف رقم {selectedRequest?.requestNumber}
               </DialogDescription>
             </DialogHeader>
-            <div className="py-4">
-              <div className="bg-red-50 dark:bg-red-950/20 border border-red-100 dark:border-red-900/30 rounded-lg p-4 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed text-right">
+            <div className="py-2 sm:py-4">
+              <div className="bg-red-50 dark:bg-red-950/20 border border-red-100 dark:border-red-900/30 rounded-lg p-3.5 sm:p-4 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed text-right">
                 {viewRejectionReasonText || "لا يوجد سبب محدد."}
               </div>
             </div>
             <DialogFooter className="sm:justify-start">
-              <Button variant="outline" onClick={() => setShowViewRejectionDialog(false)} className="w-full sm:w-auto">
+              <Button variant="outline" onClick={() => setShowViewRejectionDialog(false)} className="w-full sm:w-auto min-h-10 max-lg:min-h-11">
                 إغلاق
               </Button>
             </DialogFooter>
@@ -2136,30 +2251,30 @@ export default function DisbursementRequests() {
           setShowCreateOrderDialog(open);
           if (!open) resetNewOrder();
         }}>
-          <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
+            <DialogHeader className="text-right">
               <DialogTitle>إنشاء أمر صرف</DialogTitle>
               <DialogDescription>
                 إنشاء أمر صرف لطلب رقم {selectedRequest?.requestNumber}
               </DialogDescription>
             </DialogHeader>
             
-            <div className="space-y-6">
+            <div className="space-y-5">
               {/* معلومات الطلب */}
-              <Card className="bg-muted/50">
-                <CardHeader className="pb-3">
+              <Card className="bg-muted/50 py-0 gap-0">
+                <CardHeader className="p-4 pb-2.5">
                   <CardTitle className="text-sm">بيانات طلب الصرف</CardTitle>
                 </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 gap-4 text-sm">
+                <CardContent className="p-4 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
                     <div>
                       <span className="text-muted-foreground">العنوان:</span>
-                      <p className="font-medium">{selectedRequest?.title}</p>
+                      <p className="font-medium break-words">{selectedRequest?.title}</p>
                     </div>
                     <div>
                       <span className="text-muted-foreground">المبلغ:</span>
-                      <p className="font-medium text-primary">
-                        {Number(selectedRequest?.amount || 0).toLocaleString()} ريال
+                      <p className="font-medium text-primary inline-flex items-center gap-1">
+                        {Number(selectedRequest?.amount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                       </p>
                     </div>
                   </div>
@@ -2168,15 +2283,15 @@ export default function DisbursementRequests() {
 
               {/* خاص بالمشاريع */}
               {selectedProjectData && (
-                <Card className="bg-blue-50/50 border-blue-200">
-                  <CardHeader className="pb-3">
+                <Card className="bg-blue-50/50 border-blue-200 py-0 gap-0">
+                  <CardHeader className="p-4 pb-2.5">
                     <CardTitle className="text-sm text-blue-800">خاص بالمشاريع</CardTitle>
                   </CardHeader>
-                  <CardContent>
-                    <div className="grid grid-cols-2 gap-4 text-sm">
+                  <CardContent className="p-4 pt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
                       <div>
                         <span className="text-muted-foreground">اسم المشروع:</span>
-                        <p className="font-medium">{selectedProjectData.projectName}</p>
+                        <p className="font-medium break-words">{selectedProjectData.projectName}</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">الجهة الداعمة:</span>
@@ -2184,24 +2299,24 @@ export default function DisbursementRequests() {
                       </div>
                       <div>
                         <span className="text-muted-foreground">إجمالي قيمة الدعم:</span>
-                        <p className="font-medium">0 ريال</p>
+                        <p className="font-medium inline-flex items-center gap-1">0 <SaudiRiyal className="w-3.5 h-3.5" /></p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">إجمالي قيمة العقد:</span>
-                        <p className="font-medium">
-                          {Number(selectedProjectData.contractAmount || 0).toLocaleString()} ريال
+                        <p className="font-medium inline-flex items-center gap-1">
+                          {Number(selectedProjectData.contractAmount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">إجمالي ما تم دفعه:</span>
-                        <p className="font-medium text-green-600">
-                          {Number(selectedProjectData.totalPaid || 0).toLocaleString()} ريال
+                        <p className="font-medium text-green-600 inline-flex items-center gap-1">
+                          {Number(selectedProjectData.totalPaid || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">المبلغ المتبقي بعد صرف المبلغ أعلاه:</span>
-                        <p className="font-medium text-orange-600">
-                          {(Number(selectedProjectData.remainingAmount || 0) - Number(selectedRequest?.amount || 0)).toLocaleString()} ريال
+                        <p className="font-medium text-orange-600 inline-flex items-center gap-1">
+                          {(Number(selectedProjectData.remainingAmount || 0) - Number(selectedRequest?.amount || 0)).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
                         </p>
                       </div>
                     </div>
@@ -2212,13 +2327,13 @@ export default function DisbursementRequests() {
               <Separator />
 
               {/* طريقة الدفع */}
-              <div className="space-y-4">
+              <div className="space-y-3">
                 <Label className="text-base font-semibold">طريقة الدفع</Label>
                 <Select
                   value={newOrder.paymentMethod}
                   onValueChange={(v: any) => setNewOrder({ ...newOrder, paymentMethod: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="h-10 max-lg:min-h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2231,21 +2346,22 @@ export default function DisbursementRequests() {
 
               {/* بيانات التحويل البنكي */}
               {newOrder.paymentMethod === "bank_transfer" && (
-                <Card className="bg-green-50/50 border-green-200">
-                  <CardHeader className="pb-3">
+                <Card className="bg-green-50/50 border-green-200 py-0 gap-0">
+                  <CardHeader className="p-4 pb-2.5">
                     <CardTitle className="text-sm text-green-800 flex items-center gap-2">
                       <CreditCard className="h-4 w-4" />
                       تحويل بنكي من حساب الجمعية إلى
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
+                  <CardContent className="p-4 pt-2 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label>اسم الحساب *</Label>
                         <Input
                           value={newOrder.beneficiaryAccountName || newOrder.beneficiaryName}
                           onChange={(e) => setNewOrder({ ...newOrder, beneficiaryAccountName: e.target.value })}
                           placeholder="اسم صاحب الحساب"
+                          className="max-md:text-base h-10 max-lg:min-h-11"
                         />
                       </div>
                       <div className="space-y-2">
@@ -2254,6 +2370,7 @@ export default function DisbursementRequests() {
                           value={newOrder.beneficiaryBank}
                           onChange={(e) => setNewOrder({ ...newOrder, beneficiaryBank: e.target.value })}
                           placeholder="مثال: مصرف الراجحي"
+                          className="max-md:text-base h-10 max-lg:min-h-11"
                         />
                       </div>
                     </div>
@@ -2264,16 +2381,17 @@ export default function DisbursementRequests() {
                         onChange={(e) => setNewOrder({ ...newOrder, beneficiaryIban: e.target.value })}
                         placeholder="SA..."
                         dir="ltr"
-                        className="font-mono"
+                        className="font-mono max-md:text-base h-10 max-lg:min-h-11"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label>رقم سداد</Label>
                         <Input
                           value={newOrder.sadadNumber}
                           onChange={(e) => setNewOrder({ ...newOrder, sadadNumber: e.target.value })}
                           placeholder="رقم سداد (اختياري)"
+                          className="max-md:text-base h-10 max-lg:min-h-11"
                         />
                       </div>
                       <div className="space-y-2">
@@ -2282,6 +2400,7 @@ export default function DisbursementRequests() {
                           value={newOrder.billerCode}
                           onChange={(e) => setNewOrder({ ...newOrder, billerCode: e.target.value })}
                           placeholder="رمز المفوتر (اختياري)"
+                          className="max-md:text-base h-10 max-lg:min-h-11"
                         />
                       </div>
                     </div>
@@ -2291,17 +2410,18 @@ export default function DisbursementRequests() {
 
               {/* بيانات الشيك */}
               {newOrder.paymentMethod === "check" && (
-                <Card className="bg-purple-50/50 border-purple-200">
-                  <CardHeader className="pb-3">
+                <Card className="bg-purple-50/50 border-purple-200 py-0 gap-0">
+                  <CardHeader className="p-4 pb-2.5">
                     <CardTitle className="text-sm text-purple-800">بيانات الشيك</CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4">
+                  <CardContent className="p-4 pt-2 space-y-4">
                     <div className="space-y-2">
                       <Label>اسم المستفيد *</Label>
                       <Input
                         value={newOrder.beneficiaryName}
                         onChange={(e) => setNewOrder({ ...newOrder, beneficiaryName: e.target.value })}
                         placeholder="اسم المستفيد من الشيك"
+                        className="max-md:text-base h-10 max-lg:min-h-11"
                       />
                     </div>
                   </CardContent>
@@ -2310,17 +2430,18 @@ export default function DisbursementRequests() {
 
               {/* صرف من العهدة */}
               {newOrder.paymentMethod === "custody" && (
-                <Card className="bg-orange-50/50 border-orange-200">
-                  <CardHeader className="pb-3">
+                <Card className="bg-orange-50/50 border-orange-200 py-0 gap-0">
+                  <CardHeader className="p-4 pb-2.5">
                     <CardTitle className="text-sm text-orange-800">صرف من العهدة</CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4">
+                  <CardContent className="p-4 pt-2 space-y-4">
                     <div className="space-y-2">
                       <Label>اسم المستلم *</Label>
                       <Input
                         value={newOrder.beneficiaryName}
                         onChange={(e) => setNewOrder({ ...newOrder, beneficiaryName: e.target.value })}
                         placeholder="اسم مستلم المبلغ"
+                        className="max-md:text-base h-10 max-lg:min-h-11"
                       />
                     </div>
                   </CardContent>
@@ -2328,11 +2449,11 @@ export default function DisbursementRequests() {
               )}
             </div>
             
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowCreateOrderDialog(false)}>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowCreateOrderDialog(false)}>
                 إلغاء
               </Button>
-              <Button onClick={handleCreateOrder} disabled={createOrderMutation.isPending}>
+              <Button className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={handleCreateOrder} disabled={createOrderMutation.isPending}>
                 {createOrderMutation.isPending ? "جاري الإنشاء..." : "إنشاء أمر الصرف"}
               </Button>
             </DialogFooter>
@@ -2341,8 +2462,8 @@ export default function DisbursementRequests() {
 
         {/* نافذة معاينة أمر الصرف - حسب القالب */}
         <Dialog open={showOrderPreviewDialog} onOpenChange={setShowOrderPreviewDialog}>
-          <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto print:max-w-full print:max-h-full print:overflow-visible">
-            <DialogHeader className="print:hidden">
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-4xl max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6 print:max-w-full print:max-h-full print:overflow-visible">
+            <DialogHeader className="print:hidden text-right">
               <DialogTitle>معاينة أمر الصرف</DialogTitle>
               <DialogDescription>
                 أمر صرف رقم {selectedOrder?.orderNumber}
@@ -2350,53 +2471,53 @@ export default function DisbursementRequests() {
             </DialogHeader>
             
             {selectedOrder && (
-              <div className="space-y-4 p-6 border rounded-lg bg-white print:border-none print:p-0" id="disbursement-order-print">
+              <div className="space-y-4 p-3.5 sm:p-6 border rounded-lg bg-white print:border-none print:p-0" id="disbursement-order-print">
                 {/* رأس أمر الصرف */}
-                <div className="flex justify-between items-start border-b pb-4">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 border-b pb-4">
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">رقم أمر الصرف</p>
-                    <p className="font-bold text-lg">{selectedOrder.orderNumber}</p>
+                    <p className="font-bold text-base sm:text-lg">{selectedOrder.orderNumber}</p>
                   </div>
-                  <div className="text-center flex-1">
-                    <h2 className="text-2xl font-bold text-primary">
+                  <div className="text-right sm:text-center flex-1">
+                    <h2 className="text-lg sm:text-2xl font-bold text-primary">
                       أمر صرف | {PAYMENT_METHOD_MAP[selectedOrder.paymentMethod || "bank_transfer"]}
                     </h2>
                   </div>
-                  <div className="text-left">
+                  <div className="text-right sm:text-left">
                     <p className="text-xs text-muted-foreground">التاريخ</p>
-                    <p className="font-medium">{new Date().toLocaleDateString("ar-SA")}</p>
+                    <p className="font-medium text-sm">{new Date().toLocaleDateString("ar-SA")}</p>
                   </div>
                 </div>
 
                 {/* بيانات الصرف الأساسية */}
-                <div className="bg-gray-50 rounded-lg p-4 space-y-3">
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="col-span-2">
-                      <span className="text-muted-foreground text-sm">اصرفوا للمكرم/</span>
-                      <p className="font-bold text-lg">{selectedOrder.beneficiaryName}</p>
+                <div className="bg-gray-50 rounded-lg p-3.5 sm:p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="sm:col-span-2">
+                      <span className="text-muted-foreground text-xs sm:text-sm">اصرفوا للمكرم/</span>
+                      <p className="font-bold text-base sm:text-lg break-words">{selectedOrder.beneficiaryName}</p>
                     </div>
                     <div>
-                      <span className="text-muted-foreground text-sm">رقم طلب الصرف/</span>
-                      <p className="font-bold">{selectedOrder.requestNumber}</p>
+                      <span className="text-muted-foreground text-xs sm:text-sm">رقم طلب الصرف/</span>
+                      <p className="font-bold font-mono text-sm sm:text-base">{selectedOrder.requestNumber}</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     <div>
-                      <span className="text-muted-foreground text-sm">مبلغ وقدره/ (رقماً)</span>
-                      <p className="font-bold text-xl text-primary">
-                        {Number(selectedOrder.amount).toLocaleString()} ريال
+                      <span className="text-muted-foreground text-xs sm:text-sm">مبلغ وقدره/ (رقماً)</span>
+                      <p className="font-bold text-lg sm:text-xl text-primary inline-flex items-center gap-1">
+                        {Number(selectedOrder.amount).toLocaleString()} <SaudiRiyal className="w-4 h-4" />
                       </p>
                     </div>
                     <div>
-                      <span className="text-muted-foreground text-sm">(كتابة)</span>
+                      <span className="text-muted-foreground text-xs sm:text-sm">(كتابة)</span>
                       <p className="font-medium text-sm">
                         {numberToArabicText(Number(selectedOrder.amount))}
                       </p>
                     </div>
                   </div>
                   <div>
-                    <span className="text-muted-foreground text-sm">وذلك مقابل/</span>
-                    <p className="font-medium whitespace-pre-wrap break-words">
+                    <span className="text-muted-foreground text-xs sm:text-sm">وذلك مقابل/</span>
+                    <p className="font-medium whitespace-pre-wrap break-words text-sm sm:text-base">
                       {(() => {
                         try {
                           if (selectedOrder.attachmentsJson) {
@@ -2422,40 +2543,40 @@ export default function DisbursementRequests() {
 
                 {/* خاص بالمشاريع */}
                 <div className="border rounded-lg overflow-hidden">
-                  <div className="bg-blue-600 text-white px-4 py-2 font-bold">
+                  <div className="bg-blue-600 text-white px-4 py-2 font-bold text-sm sm:text-base">
                     خاص بالمشاريع
                   </div>
-                  <div className="p-4">
-                    <table className="w-full text-sm">
+                  <div className="p-3 sm:p-4 overflow-x-auto">
+                    <table className="w-full text-xs sm:text-sm">
                       <tbody>
                         <tr className="border-b">
-                          <td className="py-2 text-muted-foreground w-1/3">اسم المشروع</td>
-                          <td className="py-2 font-medium">{selectedOrder.projectName}</td>
+                          <td className="py-2 pl-2 text-muted-foreground w-2/5 sm:w-1/3">اسم المشروع</td>
+                          <td className="py-2 font-medium break-words">{selectedOrder.projectName}</td>
                         </tr>
                         <tr className="border-b">
-                          <td className="py-2 text-muted-foreground">الجهة الداعمة</td>
+                          <td className="py-2 pl-2 text-muted-foreground">الجهة الداعمة</td>
                           <td className="py-2 font-medium">لا يوجد</td>
                         </tr>
                         <tr className="border-b">
-                          <td className="py-2 text-muted-foreground">إجمالي قيمة الدعم</td>
-                          <td className="py-2 font-medium">0 ريال</td>
+                          <td className="py-2 pl-2 text-muted-foreground">إجمالي قيمة الدعم</td>
+                          <td className="py-2 font-medium"><span className="inline-flex items-center gap-1">0 <SaudiRiyal className="w-3.5 h-3.5" /></span></td>
                         </tr>
                         <tr className="border-b">
-                          <td className="py-2 text-muted-foreground">إجمالي قيمة العقد</td>
+                          <td className="py-2 pl-2 text-muted-foreground">إجمالي قيمة العقد</td>
                           <td className="py-2 font-medium">
-                            {Number(selectedOrder.contractAmount || 0).toLocaleString()} ريال
+                            <span className="inline-flex items-center gap-1">{Number(selectedOrder.contractAmount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></span>
                           </td>
                         </tr>
                         <tr className="border-b">
-                          <td className="py-2 text-muted-foreground">إجمالي ما تم دفعه</td>
+                          <td className="py-2 pl-2 text-muted-foreground">إجمالي ما تم دفعه</td>
                           <td className="py-2 font-medium text-green-600">
-                            {Number(selectedOrder.totalPaid || 0).toLocaleString()} ريال
+                            <span className="inline-flex items-center gap-1">{Number(selectedOrder.totalPaid || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></span>
                           </td>
                         </tr>
                         <tr>
-                          <td className="py-2 text-muted-foreground">المبلغ المتبقي بعد صرف المبلغ أعلاه</td>
+                          <td className="py-2 pl-2 text-muted-foreground">المبلغ المتبقي بعد صرف المبلغ أعلاه</td>
                           <td className="py-2 font-medium text-orange-600">
-                            {Number(selectedOrder.remainingAmount || 0).toLocaleString()} ريال
+                            <span className="inline-flex items-center gap-1">{Number(selectedOrder.remainingAmount || 0).toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></span>
                           </td>
                         </tr>
                       </tbody>
@@ -2466,30 +2587,30 @@ export default function DisbursementRequests() {
                 {/* تحويل بنكي */}
                 {selectedOrder.paymentMethod === "bank_transfer" && (
                   <div className="border rounded-lg overflow-hidden">
-                    <div className="bg-green-600 text-white px-4 py-2 font-bold">
+                    <div className="bg-green-600 text-white px-4 py-2 font-bold text-sm sm:text-base">
                       تحويل بنكي من حساب الجمعية إلى
                     </div>
-                    <div className="p-4">
-                      <table className="w-full text-sm">
+                    <div className="p-3 sm:p-4 overflow-x-auto">
+                      <table className="w-full text-xs sm:text-sm">
                         <tbody>
                           <tr className="border-b">
-                            <td className="py-2 text-muted-foreground w-1/3">اسم الحساب</td>
-                            <td className="py-2 font-medium">{selectedOrder.beneficiaryAccountName || selectedOrder.beneficiaryName}</td>
+                            <td className="py-2 pl-2 text-muted-foreground w-2/5 sm:w-1/3">اسم الحساب</td>
+                            <td className="py-2 font-medium break-words">{selectedOrder.beneficiaryAccountName || selectedOrder.beneficiaryName}</td>
                           </tr>
                           <tr className="border-b">
-                            <td className="py-2 text-muted-foreground">اسم البنك</td>
+                            <td className="py-2 pl-2 text-muted-foreground">اسم البنك</td>
                             <td className="py-2 font-medium">{selectedOrder.beneficiaryBank || "-"}</td>
                           </tr>
                           <tr className="border-b">
-                            <td className="py-2 text-muted-foreground">رقم الآيبان</td>
-                            <td className="py-2 font-medium font-mono" dir="ltr">{selectedOrder.beneficiaryIban || "-"}</td>
+                            <td className="py-2 pl-2 text-muted-foreground">رقم الآيبان</td>
+                            <td className="py-2 font-medium font-mono break-all" dir="ltr">{selectedOrder.beneficiaryIban || "-"}</td>
                           </tr>
                           <tr className="border-b">
-                            <td className="py-2 text-muted-foreground">رقم سداد</td>
+                            <td className="py-2 pl-2 text-muted-foreground">رقم سداد</td>
                             <td className="py-2 font-medium">{selectedOrder.sadadNumber || "-"}</td>
                           </tr>
                           <tr>
-                            <td className="py-2 text-muted-foreground">رمز المفوتر</td>
+                            <td className="py-2 pl-2 text-muted-foreground">رمز المفوتر</td>
                             <td className="py-2 font-medium">{selectedOrder.billerCode || "-"}</td>
                           </tr>
                         </tbody>
@@ -2501,15 +2622,15 @@ export default function DisbursementRequests() {
                 {/* إصدار شيك */}
                 {selectedOrder.paymentMethod === "check" && (
                   <div className="border rounded-lg overflow-hidden">
-                    <div className="bg-purple-600 text-white px-4 py-2 font-bold">
+                    <div className="bg-purple-600 text-white px-4 py-2 font-bold text-sm sm:text-base">
                       بيانات الشيك
                     </div>
-                    <div className="p-4">
-                      <table className="w-full text-sm">
+                    <div className="p-3 sm:p-4">
+                      <table className="w-full text-xs sm:text-sm">
                         <tbody>
                           <tr>
-                            <td className="py-2 text-muted-foreground w-1/3">اسم المستفيد</td>
-                            <td className="py-2 font-medium">{selectedOrder.beneficiaryName}</td>
+                            <td className="py-2 pl-2 text-muted-foreground w-2/5 sm:w-1/3">اسم المستفيد</td>
+                            <td className="py-2 font-medium break-words">{selectedOrder.beneficiaryName}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -2520,15 +2641,15 @@ export default function DisbursementRequests() {
                 {/* صرف من العهدة */}
                 {selectedOrder.paymentMethod === "custody" && (
                   <div className="border rounded-lg overflow-hidden">
-                    <div className="bg-orange-600 text-white px-4 py-2 font-bold">
+                    <div className="bg-orange-600 text-white px-4 py-2 font-bold text-sm sm:text-base">
                       صرف من العهدة
                     </div>
-                    <div className="p-4">
-                      <table className="w-full text-sm">
+                    <div className="p-3 sm:p-4">
+                      <table className="w-full text-xs sm:text-sm">
                         <tbody>
                           <tr>
-                            <td className="py-2 text-muted-foreground w-1/3">اسم المستلم</td>
-                            <td className="py-2 font-medium">{selectedOrder.beneficiaryName}</td>
+                            <td className="py-2 pl-2 text-muted-foreground w-2/5 sm:w-1/3">اسم المستلم</td>
+                            <td className="py-2 font-medium break-words">{selectedOrder.beneficiaryName}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -2537,28 +2658,28 @@ export default function DisbursementRequests() {
                 )}
 
                 {/* جدول التوقيعات */}
-                <div className="border rounded-lg overflow-hidden mt-6">
-                  <table className="w-full text-sm">
+                <div className="border rounded-lg overflow-x-auto mt-6">
+                  <table className="w-full min-w-[420px] text-xs sm:text-sm">
                     <thead>
                       <tr className="bg-gray-100">
-                        <th className="py-3 px-4 text-right border-l">الوظيفة</th>
-                        <th className="py-3 px-4 text-right border-l">الاسم</th>
-                        <th className="py-3 px-4 text-right border-l">التوقيع</th>
-                        <th className="py-3 px-4 text-right">التاريخ</th>
+                        <th className="py-2.5 sm:py-3 px-3 sm:px-4 text-right border-l">الوظيفة</th>
+                        <th className="py-2.5 sm:py-3 px-3 sm:px-4 text-right border-l">الاسم</th>
+                        <th className="py-2.5 sm:py-3 px-3 sm:px-4 text-right border-l">التوقيع</th>
+                        <th className="py-2.5 sm:py-3 px-3 sm:px-4 text-right">التاريخ</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr className="border-t">
-                        <td className="py-4 px-4 border-l">المحاسب</td>
-                        <td className="py-4 px-4 border-l">{selectedOrder.createdByName || "-"}</td>
-                        <td className="py-4 px-4 border-l h-16"></td>
-                        <td className="py-4 px-4"></td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l">المحاسب</td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l">{selectedOrder.createdByName || "-"}</td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l h-14 sm:h-16"></td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4"></td>
                       </tr>
                       <tr className="border-t">
-                        <td className="py-4 px-4 border-l">المدير التنفيذي</td>
-                        <td className="py-4 px-4 border-l">{selectedOrder.approvedByName || "-"}</td>
-                        <td className="py-4 px-4 border-l h-16"></td>
-                        <td className="py-4 px-4">
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l">المدير التنفيذي</td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l">{selectedOrder.approvedByName || "-"}</td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4 border-l h-14 sm:h-16"></td>
+                        <td className="py-3 sm:py-4 px-3 sm:px-4">
                           {selectedOrder.approvedAt
                             ? new Date(selectedOrder.approvedAt).toLocaleDateString("ar-SA")
                             : ""}
@@ -2580,7 +2701,7 @@ export default function DisbursementRequests() {
                         ? "destructive"
                         : "secondary"
                     }
-                    className="text-base px-6 py-2"
+                    className="text-sm sm:text-base px-5 sm:px-6 py-1.5 sm:py-2"
                   >
                     {selectedOrder.status === "draft"
                       ? "مسودة"
@@ -2596,11 +2717,11 @@ export default function DisbursementRequests() {
               </div>
             )}
             
-            <DialogFooter className="print:hidden">
-              <Button variant="outline" onClick={() => setShowOrderPreviewDialog(false)}>
+            <DialogFooter className="print:hidden flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => setShowOrderPreviewDialog(false)}>
                 إغلاق
               </Button>
-              <Button variant="outline" onClick={() => window.print()}>
+              <Button variant="outline" className="w-full sm:w-auto min-h-10 max-lg:min-h-11" onClick={() => window.print()}>
                 <Printer className="h-4 w-4 ml-2" />
                 طباعة
               </Button>

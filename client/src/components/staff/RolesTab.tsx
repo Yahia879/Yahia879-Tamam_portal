@@ -33,6 +33,10 @@ export const SYSTEM_ROLE_DESCRIPTIONS: Record<string, string> = {
   field_team: "تنفيذ المعاينات والزيارات الميدانية للمساجد، تشخيص الحالة الإنشائية والفنية، وإعداد تقارير التقييم وتحديد الاحتياجات.",
   quick_response: "الاستجابة الفورية للبلاغات العاجلة، تشخيص الأعطال الطارئة في المساجد، وإجراء الصيانة الفورية والوقائية السريعة.",
   corporate_comm: "متابعة التقارير العامة للجمعية، تنسيق ونشر الفرص التبرعية والمساهمات المجتمعية، والتواصل العام مع المصلين والمساجد.",
+  board_chairman: "دور قيادي أعلى له كامل صلاحيات الاطلاع والاعتماد البنكي المباشر لطلبات وأوامر الصرف والوصول الشامل لجميع بيانات المنصة.",
+  board_member: "دور قيادي مخصص لعضو مجلس الإدارة للاطلاع الشامل على لوحة إحصائيات ومؤشرات البوابة والمنصة دون صلاحيات تنفيذية مباشرة.",
+  procurement_officer: "استعراض عروض الأسعار وإدخالها للنظام، مع اقتصار اعتماد وترسية العروض على المدير التنفيذي فقط.",
+  dashboard_viewer: "دور مخصص للاطلاع الحصري على لوحة المعلومات الشاملة ومؤشرات الأداء دون صلاحيات تشغيلية أخرى.",
 };
 
 export interface RolesTabProps {
@@ -43,6 +47,8 @@ export interface RolesTabProps {
 export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProps) {
   const [, setLocation] = useLocation();
   const canCustomize = usePermission("staff_roles.customize");
+  const canSuspend = usePermission("staff_roles.suspend");
+  const showActions = canCustomize || canSuspend;
 
   const utils = trpc.useContext();
   const { data: allRoles, isLoading } = trpc.permissions.getRoles.useQuery();
@@ -59,15 +65,19 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
   
   // تصفية الأدوار لإخفاء "طالب الخدمة" ولإظهار الأدوار الافتراضية فقط مع ترتيب مخصص
   const rolePriority: Record<string, number> = {
-    system_admin: 1,
-    super_admin: 2,
-    general_manager: 3,
-    projects_office: 4,
-    project_manager: 5,
-    financial: 6,
-    field_team: 7,
-    quick_response: 8,
-    corporate_comm: 9,
+    board_chairman: 1,
+    board_member: 2,
+    system_admin: 3,
+    super_admin: 4,
+    general_manager: 5,
+    projects_office: 6,
+    project_manager: 7,
+    financial: 8,
+    procurement_officer: 9,
+    field_team: 10,
+    quick_response: 11,
+    corporate_comm: 12,
+    dashboard_viewer: 13,
   };
 
   const roles = allRoles
@@ -145,7 +155,7 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
                 <TableHead className="text-right">الوصف</TableHead>
                 <TableHead className="text-right">النوع</TableHead>
                 <TableHead className="text-right">الحالة</TableHead>
-                <TableHead className="text-left">الإجراءات</TableHead>
+                {showActions && <TableHead className="text-left">الإجراءات</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -178,7 +188,7 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
                         <Badge variant="destructive">موقوف</Badge>
                       )}
                     </TableCell>
-                     <TableCell className="text-left animate-fade-in" onClick={(e) => e.stopPropagation()}>
+                    {showActions && <TableCell className="text-left animate-fade-in" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center gap-2 justify-end" dir="rtl">
                         {role.id !== 'super_admin' && role.id !== 'system_admin' ? (
                           <DropdownMenu>
@@ -214,12 +224,12 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
                           <span className="text-xs text-muted-foreground font-medium pl-2">-</span>
                         )}
                       </div>
-                    </TableCell>
+                    </TableCell>}
                   </TableRow>
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8">
+                  <TableCell colSpan={showActions ? 5 : 4} className="text-center py-8">
                     <div className="flex flex-col items-center gap-2">
                       <Shield className="h-12 w-12 text-muted-foreground/50" />
                       <p className="text-muted-foreground">لا توجد أدوار</p>
@@ -256,7 +266,7 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
                     </div>
                   </div>
                   
-                  <div onClick={(e) => e.stopPropagation()}>
+                  {showActions && <div onClick={(e) => e.stopPropagation()}>
                     {role.id !== 'super_admin' && role.id !== 'system_admin' ? (
                        <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -289,7 +299,7 @@ export default function RolesTab({ openAddModal, setOpenAddModal }: RolesTabProp
                     ) : (
                       <span className="text-xs text-muted-foreground font-medium pl-2">-</span>
                     )}
-                  </div>
+                  </div>}
                 </div>
 
                 {(SYSTEM_ROLE_DESCRIPTIONS[role.id] || (role.description && !role.description.startsWith("["))) && (

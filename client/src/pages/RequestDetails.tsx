@@ -1,4 +1,7 @@
 import DashboardLayout from "@/components/DashboardLayout";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
+import BeneficiaryLayout from "@/components/BeneficiaryLayout";
+import { BeneficiaryRequestDetails } from "@/components/BeneficiaryRequestDetails";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,6 +37,8 @@ import {
   PauseCircle,
   FolderKanban,
   AlertCircle,
+  AlertTriangle,
+  CreditCard,
   Loader2,
   Star,
 } from "lucide-react";
@@ -53,6 +58,7 @@ import {
 } from "@shared/constants";
 import { ProgramIcon } from "@/components/ProgramIcon";
 import { RequestProgressCard } from "@/components/RequestProgressCard";
+import { MultiVendorContractingCard } from "@/components/MultiVendorContractingCard";
 
 // ترجمة أنواع الأحداث في سجل الطلب
 const ACTION_LABELS: Record<string, string> = {
@@ -80,7 +86,8 @@ const ACTION_LABELS: Record<string, string> = {
   'project_started': 'تم بدء المشروع',
   'project_completed': 'تم إكمال المشروع',
 };
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Image, Download, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
@@ -161,8 +168,58 @@ export default function RequestDetails() {
   // جلب العقد المرتبط بالطلب
   const { data: existingContract } = trpc.contracts.getByRequestId.useQuery(
     { requestId },
-    { enabled: !!request && ['financial_eval_and_approval', 'execution', 'closed'].includes(request.currentStage) }
+    { enabled: !!request && ['financial_eval_and_approval', 'contracting', 'execution', 'handover', 'closed'].includes(request.currentStage) }
   );
+  
+  // جلب كافة العقود المسجلة لهذا الطلب
+  const { data: requestContracts = [] } = trpc.contracts.getAllByRequestId.useQuery(
+    { requestId },
+    { enabled: !!requestId }
+  );
+
+  // جلب تفاصيل المشروع والدفعات
+  const { data: projectDetails } = trpc.projects.getById.useQuery(
+    { id: request?.project?.id! },
+    { enabled: !!request?.project?.id }
+  );
+
+  // التحقق من وجود دفعة ختامية وحالتها
+  const { hasFinalClosingPayment, finalPaymentItem, isFinalPaymentPaid } = useMemo(() => {
+    const contractsList = requestContracts.length > 0 ? requestContracts : (existingContract ? [existingContract] : []);
+    const fromContracts = contractsList.some((c: any) => {
+      let sched: any = null;
+      try {
+        sched = typeof c.paymentScheduleJson === "string" ? JSON.parse(c.paymentScheduleJson) : c.paymentScheduleJson;
+      } catch (e) {}
+      return sched?.hasFinalPayment === true;
+    });
+
+    const paymentsList = (projectDetails as any)?.payments || [];
+    const fromPayments = paymentsList.some((p: any) => 
+      p.description?.includes("الختامية") || p.description?.includes("ختامية") || p.phaseName?.includes("الختامية")
+    );
+
+    const hasFinal = fromContracts || fromPayments;
+
+    let finalItem: any = null;
+    if (hasFinal) {
+      finalItem = paymentsList.find((p: any) => 
+        p.description?.includes("الختامية") || p.description?.includes("ختامية") || p.phaseName?.includes("الختامية")
+      );
+      if (!finalItem && fromContracts) {
+        const cpPayments = paymentsList.filter((p: any) => String(p.id).startsWith("cp-") || p.source === "contract");
+        if (cpPayments.length >= 2) finalItem = cpPayments[cpPayments.length - 1];
+      }
+    }
+
+    const isPaid = !hasFinal || (finalItem ? (finalItem.status === "paid" || (finalItem.paidAmount && finalItem.paidAmount >= finalItem.agreedAmount)) : false);
+
+    return {
+      hasFinalClosingPayment: hasFinal,
+      finalPaymentItem: finalItem,
+      isFinalPaymentPaid: isPaid,
+    };
+  }, [requestContracts, existingContract, projectDetails]);
   
   // جلب موظفي الفريق الميداني
   const { data: fieldTeamMembers } = trpc.requests.getFieldTeamMembers.useQuery(
@@ -385,14 +442,17 @@ export default function RequestDetails() {
     // المراحل الـ 11 الجديدة
     const standardStages = ["submitted", "initial_review", "field_visit", "technical_eval", "boq_preparation", "financial_eval_and_approval", "quotation_approval", "contracting", "execution", "handover", "closed"];
     const quickResponseStages = ["submitted", "initial_review", "field_visit", "technical_eval", "execution", "closed"];
+    const sedanaStages = ["submitted", "financial_eval_and_approval", "contracting", "execution", "handover", "closed"];
     
     // تحديد المسار بناءً على نوع الطلب
     const isQuickResponse = request.requestTrack === 'quick_response' || request.technicalEvalDecision === 'quick_response';
-    const stages = isQuickResponse ? quickResponseStages : standardStages;
+    const isSedana = request.programType === 'sedana';
+    const stages = isQuickResponse ? quickResponseStages : isSedana ? sedanaStages : standardStages;
     
     const currentIndex = stages.indexOf(request.currentStage);
     if (currentIndex < stages.length - 1) {
       const nextStage = stages[currentIndex + 1] as any;
+
       updateStageMutation.mutate({
         requestId,
         newStage: nextStage,
@@ -420,6 +480,17 @@ export default function RequestDetails() {
   };
 
   if (isLoading) {
+    if (user?.role === "service_requester") {
+      return (
+        <BeneficiaryRequestDetails
+          request={null}
+          isLoading={true}
+          comment={comment}
+          setComment={setComment}
+          addCommentMutation={addCommentMutation}
+        />
+      );
+    }
     return (
       <DashboardLayout>
         <div className="flex items-center justify-center h-64">
@@ -430,6 +501,19 @@ export default function RequestDetails() {
   }
 
   if (!request) {
+    if (user?.role === "service_requester") {
+      return (
+        <BeneficiaryLayout activeTab="requests" title="الطلب غير موجود" backUrl="/my-requests">
+          <div className="text-center py-16">
+            <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground font-bold">الطلب المطلوب غير موجود أو ليس لديك صلاحية للوصول إليه</p>
+            <Link href="/my-requests">
+              <Button variant="outline" className="mt-4 rounded-xl font-bold">العودة لطلباتي</Button>
+            </Link>
+          </div>
+        </BeneficiaryLayout>
+      );
+    }
     return (
       <DashboardLayout>
         <div className="text-center py-12">
@@ -440,6 +524,20 @@ export default function RequestDetails() {
           </Link>
         </div>
       </DashboardLayout>
+    );
+  }
+
+  // إذا كان المستخدم طالب خدمة، عرض الواجهة المخصصة والحديثة للمستفيد
+  if (user?.role === "service_requester") {
+    return (
+      <BeneficiaryRequestDetails
+        request={request}
+        attachments={attachments}
+        isLoading={false}
+        comment={comment}
+        setComment={setComment}
+        addCommentMutation={addCommentMutation}
+      />
     );
   }
 
@@ -499,9 +597,13 @@ export default function RequestDetails() {
         );
         break;
       case 'contracting':
-        const hasContract = !!existingContract;
+        const allApprovedQuotes = quotations?.quotations?.filter((q: any) => q.status === 'approved' || q.status === 'accepted') || [];
+        const isMultiVendorReq = request.programType === 'sedana' || allApprovedQuotes.length > 1;
+        const hasContract = isMultiVendorReq 
+          ? (allApprovedQuotes.length > 0 && allApprovedQuotes.every((q: any) => requestContracts.some((c: any) => c.supplierId === q.supplierId)))
+          : !!existingContract;
         checklist.push(
-          { id: '1', label: 'إنشاء العقد', completed: hasContract, required: true },
+          { id: '1', label: isMultiVendorReq ? 'إنشاء عقود كافة الموردين' : 'إنشاء العقد', completed: hasContract, required: true },
           { id: '2', label: 'توقيع العقد', completed: false, required: true }
         );
         break;
@@ -529,7 +631,7 @@ export default function RequestDetails() {
 
   const stageChecklist = getStageChecklist();
 
-  const isBeneficiaryUser = !!user && (user.id === request.userId || user.role === "service_requester" || ["super_admin", "system_admin"].includes(user.role));
+  const isBeneficiaryUser = !!user && (user.id === request.userId || ["super_admin", "system_admin"].includes(user.role));
 
   return (
     <DashboardLayout>
@@ -575,7 +677,7 @@ export default function RequestDetails() {
                 <h3 className="font-bold text-lg text-white">تقييم رضا المستفيد (استبيان الخدمة)</h3>
                 <p className="text-amber-100 text-sm mt-0.5">
                   {request.isEvaluated 
-                    ? `تم التقييم بنجاح! التقييم المسجل: ${request.satisfactionRating || 5} نجوم ⭐` 
+                    ? `تم التقييم بنجاح! التقييم المسجل: ${request.satisfactionRating || 5} من 5 نجوم` 
                     : "وصل الطلب إلى المرحلة النهائية، يسعدنا جداً مشاركة رأيك وتقييمك لمستوى الخدمة المقدمة."}
                 </p>
               </div>
@@ -589,8 +691,8 @@ export default function RequestDetails() {
           </div>
         )}
 
-        {/* شريط المراحل - للموظفين الداخليين فقط */}
-        {user?.role !== "service_requester" && !isDirectQuickRequest ? (
+        {/* شريط المراحل - للموظفين الداخليين */}
+        {!isDirectQuickRequest ? (
           <Card className="border-0 shadow-sm">
             <CardContent className="p-6">
               <div className="flex items-center justify-between overflow-x-auto pb-2">
@@ -630,40 +732,9 @@ export default function RequestDetails() {
           </Card>
         ) : null}
 
-        {/* بطاقة التقدم - للموظفين فقط */}
-        {user?.role !== "service_requester" && !isDirectQuickRequest && (
+        {/* بطاقة التقدم - للموظفين */}
+        {!isDirectQuickRequest && (
           <RequestProgressCard stage={request.currentStage} checklist={stageChecklist} />
-        )}
-
-        {/* شريط التقدم بالنسبة المئوية - لطالب الخدمة */}
-        {user?.role === "service_requester" && !isDirectQuickRequest && (
-          <Card className="border-0 shadow-sm">
-            <CardContent className="p-6">
-              <div className="text-center mb-4">
-                <h3 className="text-lg font-bold text-foreground mb-2">نسبة التقدم في الطلب</h3>
-                <p className="text-muted-foreground text-sm">يتم معالجة طلبك حالياً</p>
-              </div>
-              <div className="relative">
-                <div className="w-full bg-muted rounded-full h-6 overflow-hidden">
-                  <div 
-                    className="h-full bg-gradient-to-r from-primary to-green-500 rounded-full transition-all duration-500 flex items-center justify-center"
-                    style={{ width: `${request.progressPercentage || 0}%` }}
-                  >
-                    {(request.progressPercentage || 0) >= 20 && (
-                      <span className="text-white text-xs font-bold">{request.progressPercentage}%</span>
-                    )}
-                  </div>
-                </div>
-                {(request.progressPercentage || 0) < 20 && (
-                  <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-xs font-bold text-foreground">{request.progressPercentage || 0}%</span>
-                )}
-              </div>
-              <div className="flex justify-between mt-3 text-sm">
-                <span className="text-muted-foreground">تم التقديم</span>
-                <span className="text-muted-foreground">مكتمل</span>
-              </div>
-            </CardContent>
-          </Card>
         )}
 
         {/* شريط الحالة الذكي */}
@@ -715,23 +786,18 @@ export default function RequestDetails() {
             </Card>
 
             {/* التبويبات */}
-            <Tabs defaultValue={user?.role === "service_requester" ? "comments" : "history"} className="space-y-4">
+            <Tabs defaultValue="history" className="space-y-4">
               <TabsList className="flex-wrap h-auto gap-1">
-                {/* سجل الطلب - للموظفين فقط */}
-                {user?.role !== "service_requester" && (
-                  <TabsTrigger value="history">سجل الطلب</TabsTrigger>
-                )}
+                <TabsTrigger value="history">سجل الطلب</TabsTrigger>
                 <TabsTrigger value="comments">التعليقات</TabsTrigger>
                 <TabsTrigger value="attachments">المرفقات</TabsTrigger>
-                {/* التقييم المالي - للموظفين فقط */}
-                {user?.role !== "service_requester" && (request.currentStage === 'financial_eval_and_approval' || request.currentStage === 'contracting' || request.currentStage === 'execution' || request.currentStage === 'closed') && (
+                {/* التقييم المالي */}
+                {(request.currentStage === 'financial_eval_and_approval' || request.currentStage === 'contracting' || request.currentStage === 'execution' || request.currentStage === 'closed') && (
                   <TabsTrigger value="financial">التقييم المالي</TabsTrigger>
                 )}
               </TabsList>
 
-              {/* سجل الطلب - للموظفين فقط */}
-              {user?.role !== "service_requester" && (
-                <TabsContent value="history">
+              <TabsContent value="history">
                   <Card className="border-0 shadow-sm">
                     <CardContent className="p-4">
                       {request.history && request.history.length > 0 ? (
@@ -778,60 +844,50 @@ export default function RequestDetails() {
                     </CardContent>
                   </Card>
                 </TabsContent>
-              )}
 
               <TabsContent value="comments">
                 <Card className="border-0 shadow-sm">
                   <CardContent className="p-4 space-y-4">
-                    {/* إضافة تعليق - للموظفين فقط */}
-                    {user?.role !== "service_requester" && (
-                      <div className="flex gap-3">
-                        <Textarea
-                          placeholder="أضف تعليقاً..."
-                          value={comment}
-                          onChange={(e) => setComment(e.target.value)}
-                          className="flex-1"
-                        />
-                        <Button 
-                          onClick={() => addCommentMutation.mutate({ requestId, comment: comment })}
-                          disabled={!comment.trim() || addCommentMutation.isPending}
-                        >
-                          <Send className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    )}
+                    {/* إضافة تعليق */}
+                    <div className="flex gap-3">
+                      <Textarea
+                        placeholder="أضف تعليقاً..."
+                        value={comment}
+                        onChange={(e) => setComment(e.target.value)}
+                        className="flex-1"
+                      />
+                      <Button 
+                        onClick={() => addCommentMutation.mutate({ requestId, comment: comment })}
+                        disabled={!comment.trim() || addCommentMutation.isPending}
+                      >
+                        <Send className="w-4 h-4" />
+                      </Button>
+                    </div>
 
-                    {/* قائمة التعليقات - للموظفين فقط */}
-                    {user?.role !== "service_requester" ? (
-                      request.comments && request.comments.length > 0 ? (
-                        <div className="space-y-4 pt-4 border-t">
-                          {request.comments.map((c: any) => (
-                            <div key={c.id} className="flex gap-3">
-                              <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center shrink-0">
-                                <User className="w-5 h-5 text-muted-foreground" />
-                              </div>
-                              <div className="flex-1 bg-muted/50 rounded-lg p-3">
-                                <div className="flex items-center justify-between">
-                                  <p className="font-medium text-sm">{c.userName || "مستخدم"}</p>
-                                  <p className="text-xs text-muted-foreground">
-                                    {new Date(c.createdAt).toLocaleString("ar-SA")}
-                                  </p>
-                                </div>
-                                <p className="text-sm mt-1">{c.content}</p>
-                              </div>
+                    {/* قائمة التعليقات */}
+                    {request.comments && request.comments.length > 0 ? (
+                      <div className="space-y-4 pt-4 border-t">
+                        {request.comments.map((c: any) => (
+                          <div key={c.id} className="flex gap-3">
+                            <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center shrink-0">
+                              <User className="w-5 h-5 text-muted-foreground" />
                             </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-center py-8">
-                          <MessageSquare className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                          <p className="text-muted-foreground">لا توجد تعليقات</p>
-                        </div>
-                      )
+                            <div className="flex-1 bg-muted/50 rounded-lg p-3">
+                              <div className="flex items-center justify-between">
+                                <p className="font-medium text-sm">{c.userName || "مستخدم"}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {new Date(c.createdAt).toLocaleString("ar-SA")}
+                                </p>
+                              </div>
+                              <p className="text-sm mt-1 whitespace-pre-wrap">{c.comment || c.content}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     ) : (
                       <div className="text-center py-8">
                         <MessageSquare className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                        <p className="text-muted-foreground">التعليقات متاحة للموظفين فقط</p>
+                        <p className="text-muted-foreground">لا توجد تعليقات</p>
                       </div>
                     )}
                   </CardContent>
@@ -841,12 +897,7 @@ export default function RequestDetails() {
               <TabsContent value="attachments">
                 <Card className="border-0 shadow-sm">
                   <CardContent className="p-4">
-                    {user?.role === "service_requester" ? (
-                      <div className="text-center py-8">
-                        <Paperclip className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                        <p className="text-muted-foreground">المرفقات متاحة للموظفين فقط</p>
-                      </div>
-                    ) : attachments && attachments.length > 0 ? (
+                    {attachments && attachments.length > 0 ? (
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                         {attachments.map((attachment: any) => (
                           <div key={attachment.id} className="border rounded-lg overflow-hidden">
@@ -904,8 +955,8 @@ export default function RequestDetails() {
                 </Card>
               </TabsContent>
 
-              {/* تبويب التقييم المالي - للموظفين فقط */}
-              {user?.role !== "service_requester" && (request.currentStage === 'financial_eval_and_approval' || request.currentStage === 'contracting' || request.currentStage === 'execution' || request.currentStage === 'closed') && (
+              {/* تبويب التقييم المالي */}
+              {(request.currentStage === 'financial_eval_and_approval' || request.currentStage === 'contracting' || request.currentStage === 'execution' || request.currentStage === 'closed') && (
                 <TabsContent value="financial">
                   <div className="space-y-6">
                     {/* تفاصيل الاعتماد المالي - يظهر فقط بعد الاعتماد */}
@@ -965,16 +1016,25 @@ export default function RequestDetails() {
                                       <td className="p-3 text-muted-foreground">{item.description || '-'}</td>
                                       <td className="p-3">{item.unit}</td>
                                       <td className="p-3">{item.quantity?.toLocaleString()}</td>
-                                      <td className="p-3">{item.unitPrice?.toLocaleString()} ريال</td>
-                                      <td className="p-3 font-medium">{item.totalPrice?.toLocaleString()} ريال</td>
+                                      <td className="p-3">
+                                        <span className="inline-flex items-center gap-1">
+                                          {item.unitPrice?.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                                        </span>
+                                      </td>
+                                      <td className="p-3 font-medium">
+                                        <span className="inline-flex items-center gap-1">
+                                          {item.totalPrice?.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                                        </span>
+                                      </td>
                                     </tr>
                                   ))}
                                 </tbody>
                               </table>
                             </div>
                             <div className="mt-4 p-3 bg-primary/10 rounded-lg">
-                              <p className="text-lg font-bold text-primary">
-                                إجمالي جدول الكميات: {boqItems.items.reduce((sum: number, item: any) => sum + (parseFloat(item.totalPrice) || 0), 0).toLocaleString('ar-SA')} ريال
+                              <p className="text-lg font-bold text-primary inline-flex items-center gap-1">
+                                <span>إجمالي جدول الكميات: {boqItems.items.reduce((sum: number, item: any) => sum + (parseFloat(item.totalPrice) || 0), 0).toLocaleString('ar-SA')}</span>
+                                <SaudiRiyal className="w-4 h-4 inline" />
                               </p>
                             </div>
                           </>
@@ -982,7 +1042,7 @@ export default function RequestDetails() {
                           <div className="text-center py-8 bg-muted/30 rounded-lg border-2 border-dashed">
                             <ClipboardList className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
                             <p className="text-muted-foreground mb-4">لم يتم إعداد جدول الكميات بعد</p>
-                            <Link href="/boq">
+                            <Link href={`/boq-preparations/${request.id}`}>
                               <Button variant="outline">
                                 <FileText className="w-4 h-4 ml-2" />
                                 إعداد جدول الكميات
@@ -1022,10 +1082,16 @@ export default function RequestDetails() {
                                   <tr key={q.id} className="border-b hover:bg-muted/30">
                                     <td className="p-3 font-mono text-xs">{q.quotationNumber}</td>
                                     <td className="p-3">{q.supplier?.companyName || '-'}</td>
-                                    <td className="p-3">{q.totalAmount?.toLocaleString()} ريال</td>
+                                    <td className="p-3">
+                                      <span className="inline-flex items-center gap-1">
+                                        {q.totalAmount?.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                                      </span>
+                                    </td>
                                     <td className="p-3">
                                       {q.approvedAmount ? (
-                                        <span className="text-green-600 font-medium">{q.approvedAmount.toLocaleString()} ريال</span>
+                                        <span className="text-green-600 font-medium inline-flex items-center gap-1">
+                                          {q.approvedAmount.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" />
+                                        </span>
                                       ) : '-'}
                                     </td>
                                     <td className="p-3">{q.validUntil ? new Date(q.validUntil).toLocaleDateString('ar-SA') : '-'}</td>
@@ -1116,9 +1182,30 @@ export default function RequestDetails() {
                       </CardContent>
                     </Card>
 
-                    {/* ملخص التكلفة */}
+                    {/* ملخص التكلفة وعقود التعاقد */}
                     {(() => {
-                      const approvedQuotation = quotations?.quotations?.find((q: any) => q.status === 'approved' || q.status === 'accepted');
+                      const allAccepted = quotations?.quotations?.filter((q: any) => q.status === 'approved' || q.status === 'accepted') || [];
+                      const isMultiVendor = request.programType === 'sedana' || allAccepted.length > 1;
+
+                      if (isMultiVendor && allAccepted.length > 0) {
+                        return (
+                          <MultiVendorContractingCard
+                            requestId={requestId}
+                            projectId={request.project?.id}
+                            isSedanaProgram={request.programType === 'sedana'}
+                            boqItems={boqItems?.items || []}
+                            allQuotations={quotations?.quotations || []}
+                            hasAcceptedQuotation={allAccepted.length > 0}
+                            userRole={user?.role}
+                            onRefresh={() => {
+                              utils.requests.getById.invalidate({ id: requestId });
+                              utils.contracts.invalidate();
+                            }}
+                          />
+                        );
+                      }
+
+                      const approvedQuotation = allAccepted[0];
                       const originalAmount = parseFloat(approvedQuotation?.totalAmount || '0');
                       const negotiatedAmount = approvedQuotation?.negotiatedAmount ? parseFloat(approvedQuotation.negotiatedAmount) : null;
                       const approvedAmount = approvedQuotation?.approvedAmount ? parseFloat(approvedQuotation.approvedAmount) : null;
@@ -1143,20 +1230,26 @@ export default function RequestDetails() {
                                   {hasNegotiation && (
                                     <div className="p-4 bg-white rounded-lg text-center">
                                       <p className="text-sm text-muted-foreground">السعر الأصلي</p>
-                                      <p className="text-xl font-bold line-through text-muted-foreground">{originalAmount.toLocaleString()} ريال</p>
+                                      <p className="text-xl font-bold line-through text-muted-foreground inline-flex items-center gap-1 justify-center">
+                                        {originalAmount.toLocaleString()} <SaudiRiyal className="w-4 h-4 inline" />
+                                      </p>
                                     </div>
                                   )}
                                   {/* الوفر - يظهر فقط إذا كان هناك تفاوض */}
                                   {hasNegotiation && (
                                     <div className="p-4 bg-green-100 rounded-lg text-center border border-green-300">
                                       <p className="text-sm text-green-700">الوفر المحقق ({savingsPercentage}%)</p>
-                                      <p className="text-xl font-bold text-green-700">{savingsAmount.toLocaleString()} ريال</p>
+                                      <p className="text-xl font-bold text-green-700 inline-flex items-center gap-1 justify-center">
+                                        {savingsAmount.toLocaleString()} <SaudiRiyal className="w-4 h-4 inline" />
+                                      </p>
                                     </div>
                                   )}
                                   {/* التكلفة المعتمدة */}
                                   <div className={`p-6 bg-white rounded-lg text-center border-2 border-green-500 ${!hasNegotiation ? 'min-w-[250px] mx-auto' : ''}`}>
                                     <p className="text-sm text-muted-foreground">تكلفة المورد المعتمدة</p>
-                                    <p className="text-2xl font-bold text-green-700">{supplierCost.toLocaleString()} ريال</p>
+                                    <p className="text-2xl font-bold text-green-700 inline-flex items-center gap-1 justify-center">
+                                      {supplierCost.toLocaleString()} <SaudiRiyal className="w-5 h-5 inline" />
+                                    </p>
                                     <p className="text-xs text-muted-foreground mt-2">نسبة الإشراف تُضاف عند إنشاء العقد</p>
                                   </div>
                                 </div>
@@ -1291,9 +1384,8 @@ export default function RequestDetails() {
               </Card>
             )}
 
-            {/* الإجراءات - للموظفين فقط */}
-            {user?.role !== "service_requester" && (
-              <Card className="border-0 shadow-sm">
+            {/* الإجراءات */}
+            <Card className="border-0 shadow-sm">
                 <CardHeader>
                   <CardTitle>الإجراءات</CardTitle>
                 </CardHeader>
@@ -1559,16 +1651,53 @@ export default function RequestDetails() {
                               </Link>
                             )}
 
+                            {/* تنبيه شرط صرف الدفعة الختامية في مرحلة الاستلام */}
+                            {(request.currentStage as string) === "handover" && hasFinalClosingPayment && !isFinalPaymentPaid && (
+                              <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200 text-right space-y-2.5 shadow-xs">
+                                <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300 text-xs sm:text-sm">
+                                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                                  <span>يجب صرف الدفعة الختامية أولاً لإتمام مرحلة الاستلام</span>
+                                </div>
+                                <p className="text-[11px] sm:text-xs text-amber-700 dark:text-amber-300/90 leading-relaxed">
+                                  يتضمن العقد دفعة ختامية {finalPaymentItem?.amount ? `بمبلغ (${parseFloat(String(finalPaymentItem.amount)).toLocaleString()} ر.س)` : ""}. يشترط النظام صرفها قبل التمكن من إنهاء مرحلة الاستلام وإغلاق الطلب.
+                                </p>
+                                {request.project?.id && (
+                                  <Link href={`/disbursements/new-linked?projectId=${request.project.id}`}>
+                                    <Button size="sm" className="bg-amber-600 hover:bg-amber-700 text-white font-bold w-full text-xs shadow-xs">
+                                      <CreditCard className="w-3.5 h-3.5 ml-1.5" />
+                                      صرف الدفعة الختامية الآن
+                                    </Button>
+                                  </Link>
+                                )}
+                              </div>
+                            )}
+
                             {/* زر إغلاق الطلب رسمياً للطلبات غير المغلقة بعد */}
                             {(request.currentStage as string) !== "closed" && (
                               canTransition ? (
                                 <Button 
-                                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm justify-center" 
-                                  onClick={() => updateStageMutation.mutate({ requestId, newStage: 'closed' as any })}
-                                  disabled={updateStageMutation.isPending}
+                                  className={cn(
+                                    "w-full font-bold shadow-sm justify-center transition-all",
+                                    (hasFinalClosingPayment && !isFinalPaymentPaid)
+                                      ? "bg-muted text-muted-foreground hover:bg-muted cursor-not-allowed border"
+                                      : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  )} 
+                                  onClick={() => {
+                                    if (hasFinalClosingPayment && !isFinalPaymentPaid) {
+                                      toast.error("لا يمكن إغلاق الطلب: يجب صرف الدفعة الختامية أولاً لإتمام مرحلة الاستلام والانتقال لمرحلة الإغلاق.");
+                                      return;
+                                    }
+                                    updateStageMutation.mutate({ requestId, newStage: 'closed' as any });
+                                  }}
+                                  disabled={updateStageMutation.isPending || (hasFinalClosingPayment && !isFinalPaymentPaid)}
+                                  title={hasFinalClosingPayment && !isFinalPaymentPaid ? "يجب صرف الدفعة الختامية أولاً قبل إغلاق الطلب" : undefined}
                                 >
                                   <CheckCircle2 className="w-4 h-4 ml-2" />
-                                  {updateStageMutation.isPending ? "جاري الإغلاق..." : "إغلاق الطلب رسمياً"}
+                                  {updateStageMutation.isPending 
+                                    ? "جاري الإغلاق..." 
+                                    : (hasFinalClosingPayment && !isFinalPaymentPaid)
+                                    ? "بانتظار صرف الدفعة الختامية للإغلاق"
+                                    : "إغلاق الطلب رسمياً"}
                                 </Button>
                               ) : (
                                 <div className="p-3 bg-amber-50 rounded-lg">
@@ -1732,7 +1861,6 @@ export default function RequestDetails() {
                 })()}
                 </CardContent>
               </Card>
-            )}
           </div>
         </div>
       </div>
@@ -1836,15 +1964,15 @@ export default function RequestDetails() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">المبلغ الأصلي:</span>
-                  <span className="font-bold text-primary">
-                    {parseFloat(selectedQuotationForApproval.totalAmount || 0).toLocaleString("ar-SA")} ريال
+                  <span className="font-bold text-primary inline-flex items-center gap-1">
+                    {parseFloat(selectedQuotationForApproval.totalAmount || 0).toLocaleString("ar-SA")} <SaudiRiyal className="w-3.5 h-3.5" />
                   </span>
                 </div>
               </div>
 
               {/* المبلغ المعتمد */}
               <div>
-                <Label>المبلغ المعتمد (ريال) *</Label>
+                <Label className="flex items-center gap-1">المبلغ المعتمد (<SaudiRiyal className="w-3.5 h-3.5" />) *</Label>
                 <Input
                   type="number"
                   value={approvedAmount}

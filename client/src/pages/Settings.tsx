@@ -1,6 +1,10 @@
+import React, { useMemo } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useUserPermissions } from "@/hooks/usePermission";
+import { trpc } from "@/lib/trpc";
+import { canViewHomeBannerSettings } from "@shared/homeBanner";
 import { Button } from "@/components/ui/button";
 import {
   Settings as SettingsIcon,
@@ -15,6 +19,11 @@ import {
   Layers,
   ArrowRight,
   Bell,
+  SlidersHorizontal,
+  ShieldAlert,
+  Clock,
+  Send,
+  Megaphone,
 } from "lucide-react";
 
 interface SettingCard {
@@ -48,7 +57,17 @@ const settingCards: SettingCard[] = [
     color: "text-purple-600",
     bgColor: "bg-purple-50 dark:bg-purple-950/30",
     group: "الجمعية",
-    permission: "settings_branding.edit",
+    permission: "settings_branding.view",
+  },
+  {
+    icon: Megaphone,
+    title: "بانر الصفحة الرئيسية",
+    description: "تخصيص بطاقة الإعلان والخدمات الطارئة أو الموسمية (مثل التأهيل الرمضاني) والرابط المباشر",
+    path: "/settings/home-banner",
+    color: "text-emerald-600",
+    bgColor: "bg-emerald-50 dark:bg-emerald-950/30",
+    group: "الجمعية",
+    permission: "settings_home_banner.view",
   },
   // مجموعة: إدارة البيانات
   {
@@ -71,6 +90,26 @@ const settingCards: SettingCard[] = [
     group: "البيانات",
     permission: "services.view",
   },
+  {
+    icon: SlidersHorizontal,
+    title: "تخصيص النماذج",
+    description: "إدارة وتخصيص نماذج الإدخال والحقول والاستمارات",
+    path: "/forms-customization",
+    color: "text-emerald-600",
+    bgColor: "bg-emerald-50 dark:bg-emerald-950/30",
+    group: "البيانات",
+    permission: "forms_customization",
+  },
+  {
+    icon: Clock,
+    title: "تعيين وقت التأخير ومدد المراحل",
+    description: "تحديد وضبط المدد الزمنية لمراحل الطلبات ومهلة قبول المستفيدين لحساب وقت التأخير",
+    path: "/forms-customization/escalation?from=/escalation",
+    color: "text-rose-600",
+    bgColor: "bg-rose-50 dark:bg-rose-950/30",
+    group: "العمليات",
+    permission: "settings_escalation.view",
+  },
   // مجموعة: المستخدمون
   {
     icon: Bell,
@@ -80,7 +119,17 @@ const settingCards: SettingCard[] = [
     color: "text-indigo-600",
     bgColor: "bg-indigo-50 dark:bg-indigo-950/30",
     group: "المستخدمون",
-    permission: "staff_notifications.edit",
+    permission: "staff_notifications.view",
+  },
+  {
+    icon: Send,
+    title: "مركز الإشعارات",
+    description: "إرسال إشعارات مباشرة للمستفيدين والموظفين ومتابعة سجلات وحالات الإرسال",
+    path: "/notifications/center",
+    color: "text-blue-600",
+    bgColor: "bg-blue-50 dark:bg-blue-950/30",
+    group: "المستخدمون",
+    permission: "notification_center",
   },
 ];
 
@@ -97,22 +146,123 @@ const groupIcons: Record<string, React.ElementType> = {
 export default function Settings() {
   const [, navigate] = useLocation();
   const { user } = useAuth();
+  const userPermissions = useUserPermissions();
+  const { data: directPerms } = trpc.permissions.getUserPermissions.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user, staleTime: 0 }
+  );
 
-  const isAdmin = ["super_admin", "system_admin"].includes(user?.role || "");
-  const userPermissions: string[] = (user as any)?.permissions ?? [];
+  const effectivePermissions = useMemo(() => {
+    const set = new Set<string>();
+    if (Array.isArray(directPerms)) {
+      directPerms.forEach((p: string) => set.add(p));
+    } else if (userPermissions && userPermissions.length > 0) {
+      userPermissions.forEach((p: string) => set.add(p));
+    } else if (Array.isArray((user as any)?.permissions)) {
+      (user as any).permissions.forEach((p: string) => set.add(p));
+    }
+    return Array.from(set);
+  }, [user, directPerms, userPermissions]);
 
   const hasPermission = (perm?: string) => {
-    if (isAdmin) return true;
     if (!perm) return true;
-    if (perm === "settings_categories.view") {
+    if (perm === "settings_home_banner.view") return canViewHomeBannerSettings(effectivePermissions);
+    if (effectivePermissions.includes("*")) return true;
+
+    if (perm === "settings_org.view") {
+      const orgPerms = [
+        "settings_org.edit_basic",
+        "settings_org.edit_supervision",
+        "settings_org.edit_officials",
+        "settings_org.signers_view",
+        "settings_org.signers_add",
+        "settings_org.signers_edit",
+        "settings_org.signers_set_default",
+        "settings_org.signers_delete",
+        "settings_org.edit_banks",
+        "settings_org.edit_contracts",
+        "settings_org.view"
+      ];
+      return orgPerms.some(p => effectivePermissions.includes(p));
+    }
+    if (perm === "settings_branding.view" || perm === "settings_branding.edit") {
       return (
-        userPermissions.includes("settings_categories.view") ||
-        userPermissions.includes("settings_categories.add") ||
-        userPermissions.includes("settings_categories.edit") ||
-        userPermissions.includes("settings_categories.delete")
+        effectivePermissions.some(p => p.startsWith("settings_branding.")) ||
+        effectivePermissions.includes("settings_branding")
       );
     }
-    return userPermissions.includes(perm);
+    if (perm === "settings_categories.view") {
+      return (
+        effectivePermissions.some(p => p.startsWith("settings_categories.")) ||
+        effectivePermissions.includes("settings_categories")
+      );
+    }
+    if (perm === "services.view") {
+      return effectivePermissions.some(p => p.startsWith("services."));
+    }
+    if (perm === "forms_customization") {
+      const validSubPerms = [
+        "forms_customization.dashboard_global",
+        "forms_customization.dashboard_role",
+        "forms_customization.dashboard_user",
+        "forms_customization.evaluation_view",
+        "forms_customization.evaluation_add_field",
+        "forms_customization.evaluation_delete",
+        "forms_customization.evaluation_duplicate",
+        "forms_customization.evaluation_placeholder",
+        "forms_customization.evaluation_description",
+        "forms_customization.evaluation_change_type",
+        "forms_customization.evaluation_required",
+        "forms_customization.evaluation_toggle_active",
+        "forms_customization.evaluation_reorder",
+        "forms_customization.services_view",
+        "forms_customization.services_add_field",
+        "forms_customization.services_delete",
+        "forms_customization.services_duplicate",
+        "forms_customization.services_placeholder",
+        "forms_customization.services_description",
+        "forms_customization.services_change_type",
+        "forms_customization.services_required",
+        "forms_customization.services_toggle_active",
+        "forms_customization.services_reorder",
+        "forms_customization.registration_view",
+        "forms_customization.registration_add_field",
+        "forms_customization.registration_delete",
+        "forms_customization.registration_duplicate",
+        "forms_customization.registration_placeholder",
+        "forms_customization.registration_description",
+        "forms_customization.registration_change_type",
+        "forms_customization.registration_required",
+        "forms_customization.registration_toggle_active",
+        "forms_customization.registration_reorder",
+      ];
+      return effectivePermissions.some(p => validSubPerms.includes(p));
+    }
+    if (perm === "settings_escalation.view") {
+      return (
+        effectivePermissions.some(p => p.startsWith("settings_escalation.")) ||
+        effectivePermissions.includes("escalation") ||
+        effectivePermissions.includes("escalation.view") ||
+        effectivePermissions.includes("escalation.delayed_requests") ||
+        effectivePermissions.includes("escalation.delayed_beneficiaries")
+      );
+    }
+    if (perm === "staff_notifications.view" || perm === "staff_notifications.edit") {
+      const validSubPerms = [
+        "staff_notifications.by_role",
+        "staff_notifications.by_department",
+        "staff_notifications.edit_message_formats",
+        "staff_notifications.by_person",
+        "staff_notifications.beneficiary",
+        "staff_notifications.beneficiary_message_formats"
+      ];
+      return validSubPerms.some(p => effectivePermissions.includes(p));
+    }
+    if (perm === "notification_center") {
+      return effectivePermissions.some(p => p.startsWith("notification_center."));
+    }
+
+    return effectivePermissions.includes(perm);
   };
 
   const filteredCards = settingCards.filter(card => hasPermission(card.permission));

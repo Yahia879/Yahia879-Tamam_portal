@@ -4,6 +4,15 @@ import { getDb } from "../db";
 import { categories } from "../../drizzle/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { calculateUserPermissions } from "../permissions";
+
+async function checkCatPerm(userId: number, perm: string, message: string) {
+  const userPermissions = await calculateUserPermissions(userId);
+  if (userPermissions.includes("*") || userPermissions.includes(perm)) {
+    return;
+  }
+  throw new TRPCError({ code: "FORBIDDEN", message });
+}
 
 export const categoriesRouter = router({
   // الحصول على جميع التصنيفات الرئيسية
@@ -11,7 +20,21 @@ export const categoriesRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-    return db.select().from(categories).where(eq(categories.isActive, true)).orderBy(categories.sortOrder);
+    const cats = await db.select().from(categories).where(eq(categories.isActive, true)).orderBy(categories.sortOrder);
+    return cats.map(c => {
+      let metaObj = null;
+      if (c.metadata) {
+        try {
+          metaObj = typeof c.metadata === "string" ? JSON.parse(c.metadata) : c.metadata;
+        } catch (e) {
+          metaObj = null;
+        }
+      }
+      return {
+        ...c,
+        metadata: metaObj,
+      };
+    });
   }),
 
   // الحصول على تصنيف محدد مع قيم التابعة لنفس النوع
@@ -39,13 +62,26 @@ export const categoriesRouter = router({
 
       return {
         ...category[0],
-        values: values.map(v => ({
-          id: v.id,
-          value: v.name,
-          valueAr: v.nameAr,
-          sortOrder: v.sortOrder,
-          isActive: v.isActive,
-        })),
+        values: values.map(v => {
+          let metaObj = null;
+          if (v.metadata) {
+            try {
+              metaObj = typeof v.metadata === "string" ? JSON.parse(v.metadata) : v.metadata;
+            } catch (e) {
+              metaObj = null;
+            }
+          }
+          return {
+            id: v.id,
+            name: v.name,
+            nameAr: v.nameAr,
+            value: v.name,
+            valueAr: v.nameAr,
+            sortOrder: v.sortOrder,
+            isActive: v.isActive,
+            metadata: metaObj,
+          };
+        }),
       };
     }),
 
@@ -70,13 +106,26 @@ export const categoriesRouter = router({
         .where(and(eq(categories.type, category[0].type), eq(categories.isActive, true)))
         .orderBy(categories.sortOrder);
 
-      return values.map(v => ({
-        id: v.id,
-        value: v.name,
-        valueAr: v.nameAr,
-        sortOrder: v.sortOrder,
-        isActive: v.isActive,
-      }));
+      return values.map(v => {
+        let metaObj = null;
+        if (v.metadata) {
+          try {
+            metaObj = typeof v.metadata === "string" ? JSON.parse(v.metadata) : v.metadata;
+          } catch (e) {
+            metaObj = null;
+          }
+        }
+        return {
+          id: v.id,
+          name: v.name,
+          nameAr: v.nameAr,
+          value: v.name,
+          valueAr: v.nameAr,
+          sortOrder: v.sortOrder,
+          isActive: v.isActive,
+          metadata: metaObj,
+        };
+      });
     }),
 
   // الحصول على تصنيف حسب النوع
@@ -97,13 +146,26 @@ export const categoriesRouter = router({
         .where(and(eq(categories.type, typeQuery), eq(categories.isActive, true)))
         .orderBy(categories.sortOrder);
 
-      const values = cats.map(c => ({
-        id: c.id,
-        value: c.name,
-        valueAr: c.nameAr,
-        sortOrder: c.sortOrder,
-        isActive: c.isActive,
-      }));
+      const values = cats.map(c => {
+        let metaObj = null;
+        if (c.metadata) {
+          try {
+            metaObj = typeof c.metadata === "string" ? JSON.parse(c.metadata) : c.metadata;
+          } catch (e) {
+            metaObj = null;
+          }
+        }
+        return {
+          id: c.id,
+          name: c.name,
+          nameAr: c.nameAr,
+          value: c.name,
+          valueAr: c.nameAr,
+          sortOrder: c.sortOrder,
+          isActive: c.isActive,
+          metadata: metaObj,
+        };
+      });
 
       return {
         id: 0,
@@ -132,15 +194,7 @@ export const categoriesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const allowedRoles = ["super_admin", "system_admin", "projects_office"];
-      if (!allowedRoles.includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasAddPerm = userPermissions.includes("settings_categories.add");
-        if (!hasAddPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.add", "ليس لديك صلاحية إضافة تصنيف");
       await db.insert(categories).values({
         name: input.name,
         nameAr: input.nameAr,
@@ -159,40 +213,28 @@ export const categoriesRouter = router({
         type: z.string().min(1, "نوع التصنيف مطلوب"),
         parentId: z.number().optional(),
         sortOrder: z.number().default(0),
+        metadata: z.any().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasAddPerm = userPermissions.includes("settings_categories.add");
-        if (!hasAddPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.add", "ليس لديك صلاحية إضافة تصنيف جديد");
 
-      await db.insert(categories).values({
+      const metadataStr = input.metadata ? (typeof input.metadata === "string" ? input.metadata : JSON.stringify(input.metadata)) : null;
+
+      const [created] = await db.insert(categories).values({
         name: input.name,
         nameAr: input.nameAr,
         type: input.type,
         parentId: input.parentId,
         sortOrder: input.sortOrder,
+        metadata: metadataStr,
         isActive: true,
       });
 
-      // الحصول على التصنيف المُنشأ
-      const newCategory = await db
-        .select()
-        .from(categories)
-        .where(eq(categories.type, input.type))
-        .orderBy(categories.id)
-        .limit(1);
-
-      return { id: newCategory[0]?.id || 0 };
+      return { id: created.insertId };
     }),
 
   // تحديث تصنيف (محمي)
@@ -205,25 +247,22 @@ export const categoriesRouter = router({
         type: z.string().optional(),
         sortOrder: z.number().optional(),
         isActive: z.boolean().optional(),
+        metadata: z.any().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasEditPerm = userPermissions.includes("settings_categories.edit");
-        if (!hasEditPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
+      await checkCatPerm(ctx.user.id, "settings_categories.edit", "ليس لديك صلاحية تعديل بيانات ومسميات التصنيف");
+
+      const { id, metadata, ...data } = input;
+      const updateData: any = { ...data };
+      if (metadata !== undefined) {
+        updateData.metadata = metadata ? (typeof metadata === "string" ? metadata : JSON.stringify(metadata)) : null;
       }
 
-      const { id, ...data } = input;
-
-      await db.update(categories).set(data).where(eq(categories.id, id));
+      await db.update(categories).set(updateData).where(eq(categories.id, id));
 
       return { success: true };
     }),
@@ -235,15 +274,7 @@ export const categoriesRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasDeletePerm = userPermissions.includes("settings_categories.delete");
-        if (!hasDeletePerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.delete", "ليس لديك صلاحية حذف التصنيف");
 
       // حذف ناعم (تعطيل التصنيف)
       await db
@@ -268,15 +299,7 @@ export const categoriesRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasAddPerm = userPermissions.includes("settings_categories.add");
-        if (!hasAddPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.add", "ليس لديك صلاحية إضافة تصنيف جديد");
 
       const parentCategory = await db
         .select()
@@ -312,15 +335,7 @@ export const categoriesRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasEditPerm = userPermissions.includes("settings_categories.edit");
-        if (!hasEditPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.edit", "ليس لديك صلاحية تعديل بيانات ومسميات التصنيف");
 
       const { id, value, valueAr, ...data } = input;
       const updateData: any = { ...data };
@@ -339,15 +354,7 @@ export const categoriesRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasDeletePerm = userPermissions.includes("settings_categories.delete");
-        if (!hasDeletePerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.delete", "ليس لديك صلاحية حذف التصنيف");
 
       await db
         .update(categories)
@@ -371,15 +378,7 @@ export const categoriesRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      // التحقق من الصلاحيات
-      if (!["super_admin", "system_admin"].includes(ctx.user.role)) {
-        const { calculateUserPermissions } = await import("../permissions");
-        const userPermissions = await calculateUserPermissions(ctx.user.id);
-        const hasEditPerm = userPermissions.includes("settings_categories.edit");
-        if (!hasEditPerm) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-      }
+      await checkCatPerm(ctx.user.id, "settings_categories.reorder", "ليس لديك صلاحية إعادة ترتيب وتسلسل التصنيفات");
 
       // تحديث كل عنصر بترتيبه الجديد
       for (const item of input) {

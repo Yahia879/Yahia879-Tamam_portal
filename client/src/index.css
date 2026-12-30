@@ -129,28 +129,28 @@
 
 .dark {
   /* ═══════════════════════════════════════════════
-     متغيرات الثيم الداكن - تركواز على خلفية داكنة
+     متغيرات الثيم الداكن - تصميم عصري ساطع ومريح (Crisp Slate Dark Theme)
      ═══════════════════════════════════════════════ */
-  --primary: oklch(0.65 0.14 174);          /* تركواز أفتح للداكن */
-  --primary-foreground: oklch(0.10 0.01 174);
+  --primary: oklch(0.72 0.15 174);          /* تركواز ساطع وحيوي للداكن */
+  --primary-foreground: oklch(0.12 0.01 174);
 
-  --background: oklch(0.13 0.008 174);      /* داكن مائل للتركواز */
-  --foreground: oklch(0.92 0.005 174);      /* فاتح مائل للتركواز */
-  --card: oklch(0.17 0.010 174);
-  --card-foreground: oklch(0.92 0.005 174);
-  --popover: oklch(0.17 0.010 174);
-  --popover-foreground: oklch(0.92 0.005 174);
-  --secondary: oklch(0.22 0.012 174);
-  --secondary-foreground: oklch(0.75 0.008 174);
-  --muted: oklch(0.22 0.010 174);
-  --muted-foreground: oklch(0.60 0.012 174);
-  --accent: oklch(0.25 0.015 174);
-  --accent-foreground: oklch(0.90 0.005 174);
-  --destructive: oklch(0.65 0.22 22);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.65 0.14 174);
+  --background: oklch(0.23 0.015 240);      /* خلفية كحلية رمادية مريحة ومضاءة وغير معتمة (~#182230) */
+  --foreground: oklch(0.98 0.005 240);      /* نص أبيض ساطع وواضح تماماً */
+  --card: oklch(0.29 0.018 240);            /* بطاقات واضحة ومضاءة بتدرج عصري (~#253346) */
+  --card-foreground: oklch(0.98 0.005 240);
+  --popover: oklch(0.29 0.018 240);
+  --popover-foreground: oklch(0.98 0.005 240);
+  --secondary: oklch(0.34 0.020 240);       /* مساحات ثانوية واضحة */
+  --secondary-foreground: oklch(0.92 0.008 240);
+  --muted: oklch(0.33 0.018 240);           /* خلفيات الحقول والعناصر المكتومة */
+  --muted-foreground: oklch(0.78 0.012 240); /* نصوص فرعية واضحة جداً وسهلة القراءة */
+  --accent: oklch(0.35 0.022 240);
+  --accent-foreground: oklch(0.98 0.005 240);
+  --destructive: oklch(0.68 0.22 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(1 0 0 / 16%);             /* حدود محددة وبارزة */
+  --input: oklch(1 0 0 / 18%);
+  --ring: oklch(0.72 0.15 174);
 
   /* القائمة الجانبية - لون #09707e حسب طلب المستخدم (ثيم داكن) */
   --sidebar: oklch(0.45 0.09 192);
@@ -163,11 +163,11 @@
   --sidebar-ring: oklch(0.82 0.15 75);
 
   /* الرسوم البيانية - داكن */
-  --chart-1: oklch(0.65 0.14 174);
-  --chart-2: oklch(0.78 0.15 75);
-  --chart-3: oklch(0.55 0.15 250);
-  --chart-4: oklch(0.68 0.18 70);
-  --chart-5: oklch(0.65 0.20 290);
+  --chart-1: oklch(0.72 0.15 174);
+  --chart-2: oklch(0.82 0.15 75);
+  --chart-3: oklch(0.62 0.15 250);
+  --chart-4: oklch(0.74 0.18 70);
+  --chart-5: oklch(0.72 0.20 290);
 }
 
 /* ═══════════════════════════════════════════════
@@ -497,5 +497,22 @@
   }
   .scrollbar-hide::-webkit-scrollbar {
     display: none; /* Chrome, Safari and Opera */
+  }
+
+  /* تحسين عرض ونقاط الحروف العربية السفلية ومنع اقتصاصها */
+  [dir="rtl"] [data-sidebar="menu-button"] span {
+    line-height: 1.45;
+    padding-bottom: 2px;
+  }
+}
+
+/* ═══════════════════════════════════════════════
+   قواعد الطباعة العامة - حماية من الوضع الليلي
+   ═══════════════════════════════════════════════ */
+@media print {
+  html, html.dark, body, body.dark, #root, main {
+    background: white !important;
+    background-color: white !important;
+    color: #0f172a !important;
   }
 }

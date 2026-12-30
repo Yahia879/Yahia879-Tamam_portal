@@ -342,7 +342,7 @@ export function FileUpload({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           className={cn(
-            "border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all",
+            "border-2 border-dashed rounded-lg p-3.5 sm:p-6 text-center cursor-pointer transition-all",
             isDragging
               ? "border-primary bg-primary/5"
               : "border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/50",
@@ -359,17 +359,17 @@ export function FileUpload({
             disabled={disabled}
           />
           
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-1.5 sm:gap-2">
             {isProcessing ? (
-              <Loader2 className="w-10 h-10 text-primary animate-spin" />
+              <Loader2 className="w-6 h-6 sm:w-10 sm:h-10 text-primary animate-spin" />
             ) : (
-              <Upload className="w-10 h-10 text-muted-foreground" />
+              <Upload className="w-6 h-6 sm:w-10 sm:h-10 text-muted-foreground" />
             )}
             <div>
-              <p className="font-medium text-foreground">{label}</p>
-              <p className="text-sm text-muted-foreground">{description}</p>
+              <p className="text-xs sm:text-base font-semibold text-foreground">{label}</p>
+              <p className="text-[11px] sm:text-sm text-muted-foreground mt-0.5">{description}</p>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[10px] sm:text-xs text-muted-foreground">
               {limitLabel || `الحد الأقصى: ${maxFiles} ملفات، ${maxSizeMB} ميجابايت لكل ملف`}
             </p>
           </div>
@@ -378,12 +378,12 @@ export function FileUpload({
 
       {/* قائمة الملفات */}
       {files.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-2 w-full min-w-0 overflow-hidden">
           {files.map((file, index) => (
             <Card
               key={`${file.fileName}-${index}`}
               className={cn(
-                "p-3 flex items-center gap-3",
+                "p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 w-full min-w-0 overflow-hidden",
                 file.status === "error" && "border-red-200 bg-red-50"
               )}
             >
@@ -393,19 +393,19 @@ export function FileUpload({
                   <img
                     src={file.preview}
                     alt={file.fileName}
-                    className="w-12 h-12 object-cover rounded"
+                    className="w-11 h-11 sm:w-12 sm:h-12 object-cover rounded-lg border border-slate-200/80"
                   />
                 ) : (
-                  <div className="w-12 h-12 bg-muted rounded flex items-center justify-center">
+                  <div className="w-11 h-11 sm:w-12 sm:h-12 bg-muted rounded-lg flex items-center justify-center">
                     {getFileIcon(file.mimeType)}
                   </div>
                 )}
               </div>
 
               {/* معلومات الملف */}
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">{file.fileName}</p>
-                <p className="text-xs text-muted-foreground">
+              <div className="flex-1 min-w-0 overflow-hidden">
+                <p className="text-xs sm:text-sm font-medium truncate w-full block" title={file.fileName}>{file.fileName}</p>
+                <p className="text-[11px] sm:text-xs text-muted-foreground truncate">
                   {formatFileSize(file.size)}
                   {file.errorMessage && (
                     <span className="text-red-500 mr-2">{file.errorMessage}</span>
@@ -423,11 +423,13 @@ export function FileUpload({
 
               {/* زر الحذف */}
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
-                className="flex-shrink-0 h-8 w-8"
+                className="flex-shrink-0 size-9 max-lg:size-11 pointer-coarse:size-11"
                 onClick={() => removeFile(index)}
                 disabled={disabled || file.status === "uploading"}
+                aria-label="إزالة الملف"
               >
                 <X className="w-4 h-4" />
               </Button>

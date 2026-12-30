@@ -1,5 +1,6 @@
 import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, decimal, boolean, json, mediumtext, longtext, date, unique, datetime, foreignKey } from "drizzle-orm/mysql-core";
 import { relations } from "drizzle-orm";
+export { mawasimExceptions, mawasimGrants, mawasimRequests, mawasimSeasons } from "./mawasim";
 
 // ==================== الأدوار والحالات ====================
 
@@ -7,6 +8,8 @@ import { relations } from "drizzle-orm";
 export const userRoles = [
   "super_admin",      // المدير العام
   "system_admin",     // مدير النظام
+  "board_chairman",   // رئيس مجلس الإدارة
+  "board_member",     // عضو مجلس الإدارة
   "general_manager",   // المدير التنفيذي
   "executive_director", // المدير التنفيذي
   "projects_office",  // مكتب المشاريع
@@ -15,7 +18,9 @@ export const userRoles = [
   "financial",        // الإدارة المالية
   "project_manager",  // مدير المشروع
   "corporate_comm",   // الاتصال المؤسسي
-  "service_requester" // طالب الخدمة
+  "service_requester", // طالب الخدمة
+  "procurement_officer", // مسؤول المشتريات
+  "dashboard_viewer", // مستخدم لوحة المعلومات
 ] as const;
 
 // المراحل الرئيسية للطلبات (11 مرحلة)
@@ -148,6 +153,9 @@ export const users = mysqlTable("users", {
   signatureDepartment: text("signatureDepartment"),
   signatureUrl: text("signatureUrl"),
   showSignatureInDocuments: boolean("showSignatureInDocuments").default(true),
+  bankName: varchar("bankName", { length: 255 }),
+  bankAccountName: varchar("bankAccountName", { length: 255 }),
+  bankIban: varchar("bankIban", { length: 50 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
@@ -195,8 +203,12 @@ export const mosques = mysqlTable("mosques", {
   governorate: varchar("governorate", { length: 100 }), // المحافظة
   center: varchar("center", { length: 100 }), // المركز
   area: decimal("area", { precision: 10, scale: 2 }), // المساحة بالمتر المربع
+  menLengthCm: int("menLengthCm"), // طول المسجد / مصلى الرجال بالسنتيمتر
+  menWidthCm: int("menWidthCm"), // عرض المسجد / مصلى الرجال بالسنتيمتر
   capacity: int("capacity"), // السعة (عدد المصلين)
   hasPrayerHall: boolean("hasPrayerHall").default(false), // هل يوجد مصلى
+  womenLengthCm: int("womenLengthCm"), // طول مصلى النساء بالسنتيمتر
+  womenWidthCm: int("womenWidthCm"), // عرض مصلى النساء بالسنتيمتر
   mosqueAge: int("mosqueAge"), // عمر المسجد بالسنوات
   imamName: varchar("imamName", { length: 255 }),
   imamPhone: varchar("imamPhone", { length: 20 }),
@@ -293,12 +305,25 @@ export const mosqueRequests = mysqlTable("mosque_requests", {
   submittedAt: timestamp("submittedAt").defaultNow().notNull(),
   reviewedAt: datetime("reviewedAt"),
   approvedAt: datetime("approvedAt"),
+  signatureName: varchar("signatureName", { length: 255 }),
+  signatureDepartment: varchar("signatureDepartment", { length: 255 }),
+  signatureUrl: text("signatureUrl"),
+  showSignatureInDocuments: boolean("showSignatureInDocuments").default(true),
   completedAt: datetime("completedAt"),
   
   // تقييم رضا المستفيد النهائي
   isEvaluated: boolean("isEvaluated").default(false),
   satisfactionRating: int("satisfactionRating"),
   evaluatedAt: timestamp("evaluatedAt"),
+
+  // إجراءات إغلاق الطلب (حصر الإغلاق بمدير النظام وتأكيد المدير التنفيذي)
+  closureStatus: varchar("closureStatus", { length: 50 }), // pending_confirmation, confirmed, rejected
+  closureRequestedBy: int("closureRequestedBy").references(() => users.id, { onDelete: "set null" }),
+  closureRequestedAt: datetime("closureRequestedAt"),
+  closureReason: text("closureReason"),
+  closureConfirmedBy: int("closureConfirmedBy").references(() => users.id, { onDelete: "set null" }),
+  closureConfirmedAt: datetime("closureConfirmedAt"),
+  closureRejectionReason: text("closureRejectionReason"),
 
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -343,7 +368,7 @@ export const requestHistory = mysqlTable("request_history", {
 
 export const requestEvaluations = mysqlTable("request_evaluations", {
   id: int("id").autoincrement().primaryKey(),
-  requestId: int("requestId").notNull().references(() => mosqueRequests.id),
+  requestId: int("requestId").references(() => mosqueRequests.id),
   userId: int("userId").references(() => users.id, { onDelete: "set null" }),
   rating: int("rating"),
   evaluationType: varchar("evaluationType", { length: 50 }).default("beneficiary_satisfaction"),
@@ -352,6 +377,23 @@ export const requestEvaluations = mysqlTable("request_evaluations", {
   notes: text("notes"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+// جدول روابط ورموز استبيانات رضا المستفيدين المخصصة للاستخدام لمرة واحدة
+export const evaluationTokens = mysqlTable("evaluation_tokens", {
+  id: int("id").autoincrement().primaryKey(),
+  token: varchar("token", { length: 255 }).notNull().unique(),
+  requestId: int("requestId").references(() => mosqueRequests.id, { onDelete: "cascade" }),
+  type: varchar("type", { length: 50 }).default("public_one_time"), // 'public_one_time' | 'request_closed' | 'direct_invite'
+  metadata: text("metadata"),
+  used: boolean("used").default(false).notNull(),
+  usedAt: datetime("usedAt"),
+  expiresAt: datetime("expiresAt"),
+  createdBy: int("createdBy").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type EvaluationToken = typeof evaluationTokens.$inferSelect;
+export type InsertEvaluationToken = typeof evaluationTokens.$inferInsert;
 
 // ==================== جداول التقارير ====================
 
@@ -460,6 +502,7 @@ export const projects = mysqlTable("projects", {
   description: text("description"),
   donorName: varchar("donorName", { length: 255 }),
   isMultiMosque: boolean("isMultiMosque").default(false),
+  programType: varchar("programType", { length: 50 }),
   managerId: int("managerId").references(() => users.id, { onDelete: "set null" }),
   status: mysqlEnum("status", ["planning", "in_progress", "on_hold", "completed", "cancelled"]).default("planning"),
   budget: decimal("budget", { precision: 15, scale: 2 }),
@@ -524,6 +567,7 @@ export const payments = mysqlTable("payments", {
   paymentNumber: varchar("paymentNumber", { length: 50 }).notNull().unique(),
   projectId: int("projectId").references(() => projects.id),
   contractId: int("contractId").references(() => contractsEnhanced.id),
+  changeOrderId: int("changeOrderId"),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   paymentType: mysqlEnum("paymentType", ["advance", "progress", "final", "retention"]).default("progress"),
   status: mysqlEnum("status", ["pending", "approved", "paid", "rejected"]).default("pending"),
@@ -568,6 +612,21 @@ export const donations = mysqlTable("donations", {
   status: mysqlEnum("status", ["pending", "confirmed", "cancelled"]).default("pending"),
   transactionId: varchar("transactionId", { length: 255 }),
   notes: text("notes"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+// سجل ترحيل أرصدة التبرعات بين طلبات وفرص نفس المسجد
+export const donationOpportunityTransfers = mysqlTable("donation_opportunity_transfers", {
+  id: int("id").autoincrement().primaryKey(),
+  fromOpportunityId: int("fromOpportunityId").notNull().references(() => donationOpportunities.id),
+  fromRequestId: int("fromRequestId").notNull().references(() => mosqueRequests.id),
+  toOpportunityId: int("toOpportunityId").notNull().references(() => donationOpportunities.id),
+  toRequestId: int("toRequestId").notNull().references(() => mosqueRequests.id),
+  mosqueId: int("mosqueId").references(() => mosques.id),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  closeSourceOpportunity: boolean("closeSourceOpportunity").default(false).notNull(),
+  transferredBy: int("transferredBy").references(() => users.id),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -659,6 +718,9 @@ export const suppliers = mysqlTable("suppliers", {
   rating: int("rating"), // 1-5
   notes: text("notes"),
   
+  // ==================== طريقة التسجيل ومصدر المورد ====================
+  registrationSource: mysqlEnum("registrationSource", ["portal", "manual"]).default("portal"),
+
   // ==================== المنشئ والتواريخ ====================
   createdBy: int("createdBy").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -721,6 +783,7 @@ export const quantitySchedules = mysqlTable("quantity_schedules", {
   id: int("id").autoincrement().primaryKey(),
   requestId: int("requestId").references(() => mosqueRequests.id, { onDelete: "cascade" }),
   projectId: int("projectId").references(() => projects.id, { onDelete: "cascade" }),
+  mosqueId: int("mosqueId").references(() => mosques.id, { onDelete: "cascade" }),
   boqCode: varchar("boqCode", { length: 50 }).unique(), // BOQ-2025-001
   boqName: varchar("boqName", { length: 255 }), // اسم وصفي للجدول
   itemName: text("itemName").notNull(),
@@ -730,6 +793,8 @@ export const quantitySchedules = mysqlTable("quantity_schedules", {
   unitPrice: decimal("unitPrice", { precision: 15, scale: 2 }),
   totalPrice: decimal("totalPrice", { precision: 15, scale: 2 }),
   category: varchar("category", { length: 100 }),
+  changeOrderId: int("changeOrderId"),
+  isChangeOrder: boolean("isChangeOrder").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -739,6 +804,7 @@ export const boqItems = mysqlTable("boq_items", {
   id: int("id").autoincrement().primaryKey(),
   requestId: int("requestId").references(() => mosqueRequests.id, { onDelete: "cascade" }),
   projectId: int("projectId").references(() => projects.id, { onDelete: "cascade" }),
+  mosqueId: int("mosqueId").references(() => mosques.id, { onDelete: "cascade" }),
   itemName: varchar("itemName", { length: 255 }).notNull(),
   itemDescription: text("itemDescription"),
   unit: varchar("unit", { length: 50 }).notNull(),
@@ -746,6 +812,8 @@ export const boqItems = mysqlTable("boq_items", {
   unitPrice: decimal("unitPrice", { precision: 15, scale: 2 }),
   totalPrice: decimal("totalPrice", { precision: 15, scale: 2 }),
   category: varchar("category", { length: 100 }),
+  changeOrderId: int("changeOrderId"),
+  isChangeOrder: boolean("isChangeOrder").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -757,10 +825,16 @@ export const notifications = mysqlTable("notifications", {
   userId: int("userId").references(() => users.id, { onDelete: "set null" }),
   title: varchar("title", { length: 255 }).notNull(),
   message: text("message").notNull(),
-  type: mysqlEnum("type", ["info", "success", "warning", "error", "request_update", "system", "mosque", "request"]).default("info"),  relatedType: varchar("relatedType", { length: 50 }), // request, project, user
+  type: mysqlEnum("type", ["info", "success", "warning", "error", "request_update", "system", "mosque", "request"]).default("info"),
+  relatedType: varchar("relatedType", { length: 50 }), // request, project, user
   relatedId: int("relatedId"),
   isRead: boolean("isRead").default(false),
   readAt: datetime("readAt"),
+  channel: varchar("channel", { length: 50 }).default("in_app"), // in_app, email, sms, whatsapp
+  senderId: int("senderId").references(() => users.id, { onDelete: "set null" }),
+  deliveryStatus: varchar("deliveryStatus", { length: 50 }).default("sent"), // sent, delivered, failed
+  recipientPhone: varchar("recipientPhone", { length: 50 }),
+  recipientEmail: varchar("recipientEmail", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -775,6 +849,7 @@ export const categories = mysqlTable("categories", {
   parentId: int("parentId"),
   sortOrder: int("sortOrder").default(0),
   isActive: boolean("isActive").default(true),
+  metadata: text("metadata"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -897,6 +972,7 @@ export const organizationSettings = mysqlTable("organization_settings", {
   colorSecondary4: varchar("colorSecondary4", { length: 7 }).default("#8b5cf6"), // اللون الثانوي 4
   colorSecondary5: varchar("colorSecondary5", { length: 7 }).default("#10b981"), // اللون الثانوي 5
   metaTitle: varchar("metaTitle", { length: 255 }), // عنوان الترويسة والـ Meta Title الخاص بالموقع
+  homeBanner: json("homeBanner").$type<import("../shared/homeBanner").StoredHomeBanner>(), // إعدادات بانر/بطاقة الصفحة الرئيسية
   // حقول قديمة (للتوافق العكسي)
   authorizedSignatory: varchar("authorizedSignatory", { length: 255 }),
   signatoryTitle: varchar("signatoryTitle", { length: 100 }),
@@ -963,10 +1039,12 @@ export const contractsEnhanced = mysqlTable("contracts_enhanced", {
   
   // ربط بالقالب
   templateId: int("templateId"), // سيتم ربطه بعد إنشاء جدول القوالب
+  customIntro: text("customIntro"), // تمهيد مخصص للعقد
   
   // نوع العقد
   contractType: mysqlEnum("contractType", contractTypes).notNull(),
   contractTitle: varchar("contractTitle", { length: 500 }).notNull(),
+  description: text("description"), // وصف العقد
   
   // الربط بالمشروع والطلب
   projectId: int("projectId").references(() => projects.id),
@@ -1028,6 +1106,9 @@ export const contractsEnhanced = mysqlTable("contracts_enhanced", {
   // الملفات
   documentUrl: varchar("documentUrl", { length: 500 }),
   signedDocumentUrl: varchar("signedDocumentUrl", { length: 500 }),
+  firstPartySignatoryName: varchar("firstPartySignatoryName", { length: 255 }),
+  firstPartySignatoryTitle: varchar("firstPartySignatoryTitle", { length: 255 }),
+  firstPartySignatureUrl: text("firstPartySignatureUrl"),
   
   // الاعتماد
   financialApprovedAt: datetime("financialApprovedAt"),
@@ -1053,6 +1134,7 @@ export const contractPayments = mysqlTable("contract_payments", {
   paidBy: int("paidBy").references(() => users.id, { onDelete: "set null" }),
   notes: text("notes"),
   completionPercentage: int("completionPercentage"),
+  boqAllocations: json("boqAllocations").$type<import("../shared/boqPayments").BoqAllocation[]>(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -1097,6 +1179,10 @@ export const disbursementRequests = mysqlTable("disbursement_requests", {
   completionPercentage: int("completionPercentage"), // نسبة الإنجاز المرتبطة بالدفعة
   
   fundingSourceName: varchar("fundingSourceName", { length: 255 }),
+  fundRestrictionType: mysqlEnum("fundRestrictionType", ["general", "purpose", "project"]),
+  fundPurposeId: int("fundPurposeId"),
+  fundPurposeName: varchar("fundPurposeName", { length: 255 }),
+  fundRestrictedProjectId: int("fundRestrictedProjectId"),
   
   // المرفقات
   attachmentsJson: text("attachmentsJson"), // JSON array of attachments
@@ -1123,6 +1209,9 @@ export const disbursementRequests = mysqlTable("disbursement_requests", {
   creatorSignatureName: text("creatorSignatureName"),
   creatorSignatureDepartment: text("creatorSignatureDepartment"),
   creatorSignatureUrl: text("creatorSignatureUrl"),
+  executiveDirectorSignatureName: text("executiveDirectorSignatureName"),
+  executiveDirectorSignatureDepartment: text("executiveDirectorSignatureDepartment"),
+  executiveDirectorSignatureUrl: text("executiveDirectorSignatureUrl"),
   showCreatorSignature: boolean("showCreatorSignature").default(true),
   showExecutiveDirectorSignature: boolean("showExecutiveDirectorSignature").default(true),
   
@@ -1133,6 +1222,32 @@ export const disbursementRequests = mysqlTable("disbursement_requests", {
   
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// بنود أوامر التغيير تحفظ مستقلة للحفاظ على قيمة المشروع الأصلية ونسبة التغيير.
+export const projectChangeOrders = mysqlTable("project_change_orders", {
+  id: int("id").autoincrement().primaryKey(),
+  orderNumber: varchar("orderNumber", { length: 50 }).notNull().unique(),
+  submissionKey: varchar("submissionKey", { length: 36 }).notNull().unique(),
+  projectId: int("projectId").notNull().references(() => projects.id),
+  disbursementRequestId: int("disbursementRequestId").references(() => disbursementRequests.id),
+  paymentId: int("paymentId").references(() => payments.id),
+  contractPaymentId: int("contractPaymentId").references(() => contractPayments.id),
+  fundingSource: varchar("fundingSource", { length: 50 }),
+  title: varchar("title", { length: 200 }).notNull(),
+  reason: text("reason").notNull(),
+  itemsJson: longtext("itemsJson").notNull(),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  originalProjectCost: decimal("originalProjectCost", { precision: 15, scale: 2 }).notNull(),
+  percentage: decimal("percentage", { precision: 18, scale: 6 }).notNull(),
+  status: varchar("status", { length: 50 }).notNull().default("pending_boq"),
+  boqApprovedAt: datetime("boqApprovedAt"),
+  boqApprovedBy: int("boqApprovedBy").references(() => users.id),
+  supplierName: varchar("supplierName", { length: 255 }),
+  supplierBank: varchar("supplierBank", { length: 255 }),
+  supplierIban: varchar("supplierIban", { length: 50 }),
+  createdById: int("createdById").notNull().references(() => users.id),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 // جدول أوامر الصرف (الإدارة المالية)
@@ -1151,7 +1266,16 @@ export const disbursementOrders = mysqlTable("disbursement_orders", {
   beneficiaryAccountName: varchar("beneficiaryAccountName", { length: 255 }),
   sadadNumber: varchar("sadadNumber", { length: 50 }),
   billerCode: varchar("billerCode", { length: 50 }),
-  
+
+  // ربط أمر الصرف بأمر الشراء أو خطاب المسؤولية المجتمعية والبنود والأجور الإدارية
+  purchaseOrderNumber: varchar("purchaseOrderNumber", { length: 100 }),
+  csrLetterNumber: varchar("csrLetterNumber", { length: 100 }),
+  sourceType: varchar("sourceType", { length: 50 }), // 'purchase_order' | 'csr_letter' | 'contract' | 'direct'
+  itemsJson: text("itemsJson"), // تفاصيل البنود والكميات والأسعار
+  itemsTotal: decimal("itemsTotal", { precision: 15, scale: 2 }), // مجموع بنود الشراء
+  adminFees: decimal("adminFees", { precision: 15, scale: 2 }).default("0.00"), // الأجور الإدارية
+  requestId: int("requestId"), // معرف طلب المسجد المرتبط
+
   // الحالة
   status: mysqlEnum("status", disbursementOrderStatuses).default("draft"),
   
@@ -1167,11 +1291,21 @@ export const disbursementOrders = mysqlTable("disbursement_orders", {
   executedBy: int("executedBy").references(() => users.id, { onDelete: "set null" }),
   executedAt: datetime("executedAt"),
   transactionReference: varchar("transactionReference", { length: 255 }),
+  boqSettlements: json("boqSettlements").$type<import("../shared/boqPayments").BoqAllocation[]>(),
   
   // الرفض
   rejectedBy: int("rejectedBy").references(() => users.id, { onDelete: "set null" }),
   rejectedAt: datetime("rejectedAt"),
   rejectionReason: text("rejectionReason"),
+  rejectedRole: varchar("rejectedRole", { length: 50 }), // 'financial' | 'executive_director' | 'board_chairman'
+
+  // ملاحظات وتوجيهات رئيس المجلس / صاحب الصلاحية (مستقلة عن ملاحظات الاعتماد والرفض)
+  executiveNotes: text("executiveNotes"),
+  executiveNotesReply: text("executiveNotesReply"),
+  executiveNotesRepliedBy: int("executiveNotesRepliedBy").references(() => users.id, { onDelete: "set null" }),
+  executiveNotesRepliedAt: datetime("executiveNotesRepliedAt"),
+  lastNoteSide: varchar("lastNoteSide", { length: 20 }), // 'board' | 'finance'
+  notesCount: int("notesCount").default(0),
 
   // الاستثناء والتوقيع
   isException: boolean("isException").default(false).notNull(),
@@ -1179,15 +1313,43 @@ export const disbursementOrders = mysqlTable("disbursement_orders", {
   creatorSignatureName: text("creatorSignatureName"),
   creatorSignatureDepartment: text("creatorSignatureDepartment"),
   creatorSignatureUrl: text("creatorSignatureUrl"),
+  executiveDirectorSignatureName: text("executiveDirectorSignatureName"),
+  executiveDirectorSignatureDepartment: text("executiveDirectorSignatureDepartment"),
+  executiveDirectorSignatureUrl: text("executiveDirectorSignatureUrl"),
   
   showCreatorSignature: boolean("showCreatorSignature").default(true).notNull(),
   showExecutiveDirectorSignature: boolean("showExecutiveDirectorSignature").default(true).notNull(),
+
+  // طلب وتأكيد إلغاء الاعتماد لأوامر الصرف المنفذة
+  cancellationRequested: boolean("cancellationRequested").default(false).notNull(),
+  cancellationType: varchar("cancellationType", { length: 50 }), // 'order_only' | 'both'
+  cancellationReason: text("cancellationReason"),
+  cancellationRequestedBy: int("cancellationRequestedBy").references(() => users.id, { onDelete: "set null" }),
+  cancellationRequestedAt: datetime("cancellationRequestedAt"),
+  cancellationConfirmedBy: int("cancellationConfirmedBy").references(() => users.id, { onDelete: "set null" }),
+  cancellationConfirmedAt: datetime("cancellationConfirmedAt"),
 
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
   reqFk: foreignKey({ columns: [table.disbursementRequestId], foreignColumns: [disbursementRequests.id], name: "do_req_fk" }),
 }));
+
+// سجل الملاحظات والردود التفاعلية غير المحدودة لأوامر الصرف
+export const disbursementOrderNotes = mysqlTable("disbursement_order_notes", {
+  id: int("id").autoincrement().primaryKey(),
+  orderId: int("orderId").notNull().references(() => disbursementOrders.id, { onDelete: "cascade" }),
+  userId: int("userId").references(() => users.id, { onDelete: "set null" }),
+  userName: varchar("userName", { length: 255 }),
+  userRole: varchar("userRole", { length: 100 }),
+  side: varchar("side", { length: 50 }).notNull().default("board"), // 'board' (رئيس المجلس / صاحب الصلاحية) | 'finance' (الإدارة المالية / مسؤولو الصرف)
+  content: text("content").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type DisbursementOrderNote = typeof disbursementOrderNotes.$inferSelect;
+export type InsertDisbursementOrderNote = typeof disbursementOrderNotes.$inferInsert;
+
 
 // تقارير الإنجاز
 export const progressReports = mysqlTable("progress_reports", {
@@ -1209,6 +1371,7 @@ export const progressReports = mysqlTable("progress_reports", {
   
   // ملخص الأعمال
   workSummary: text("workSummary"), // ملخص الأعمال المنجزة
+  followUpDetails: json("followUpDetails").$type<import("../shared/followUpReport").FollowUpReportDetails>(),
   challenges: text("challenges"), // التحديات والمعوقات
   nextSteps: text("nextSteps"), // الخطوات القادمة
   recommendations: text("recommendations"), // التوصيات
@@ -1223,14 +1386,41 @@ export const progressReports = mysqlTable("progress_reports", {
   photos: longtext("photos"), // صور الموقع
   
   // الحالة
-  status: mysqlEnum("status", ["draft", "submitted", "reviewed", "approved"]).default("draft"),
+  status: mysqlEnum("status", ["draft", "submitted", "pending", "pending_executive", "reviewed", "approved", "rejected", "revoked"]).default("draft"),
   
-  // المنشئ والمراجع
+  // المنشئ والمراجع والاعتمادات
   createdBy: int("createdBy").references(() => users.id, { onDelete: "set null" }),
   reviewedBy: int("reviewedBy").references(() => users.id, { onDelete: "set null" }),
   reviewedAt: datetime("reviewedAt"),
   reviewNotes: text("reviewNotes"),
-  
+
+  // اعتماد مدير المشروع (المرحلة الأولى)
+  managerApprovedBy: int("managerApprovedBy").references(() => users.id, { onDelete: "set null" }),
+  managerApprovedAt: datetime("managerApprovedAt"),
+
+  // الاعتماد النهائي (المرحلة الثانية)
+  approvedBy: int("approvedBy").references(() => users.id, { onDelete: "set null" }),
+  approvedAt: datetime("approvedAt"),
+  approvalNotes: text("approvalNotes"),
+
+  // الرفض
+  rejectedBy: int("rejectedBy").references(() => users.id, { onDelete: "set null" }),
+  rejectedAt: datetime("rejectedAt"),
+  rejectionReason: text("rejectionReason"),
+
+  // استثناء الاعتماد والتوقيعات
+  isException: boolean("isException").default(false),
+  exceptionApprovedBy: int("exceptionApprovedBy").references(() => users.id, { onDelete: "set null" }),
+  creatorSignatureName: text("creatorSignatureName"),
+  creatorSignatureDepartment: text("creatorSignatureDepartment"),
+  creatorSignatureUrl: text("creatorSignatureUrl"),
+  approvedBySignatureName: text("approvedBySignatureName"),
+  approvedBySignatureDepartment: text("approvedBySignatureDepartment"),
+  approvedBySignatureUrl: text("approvedBySignatureUrl"),
+
+  showCreatorSignature: boolean("showCreatorSignature").default(true),
+  showExecutiveDirectorSignature: boolean("showExecutiveDirectorSignature").default(true),
+
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -1409,6 +1599,8 @@ export type Contract = typeof contracts.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type DonationOpportunity = typeof donationOpportunities.$inferSelect;
 export type Donation = typeof donations.$inferSelect;
+export type DonationOpportunityTransfer = typeof donationOpportunityTransfers.$inferSelect;
+export type InsertDonationOpportunityTransfer = typeof donationOpportunityTransfers.$inferInsert;
 export type Supplier = typeof suppliers.$inferSelect;
 export type Quotation = typeof quotations.$inferSelect;
 export type QuantitySchedule = typeof quantitySchedules.$inferSelect;
@@ -1991,6 +2183,31 @@ export const requestExceptions = mysqlTable("request_exceptions", {
 export type RequestException = typeof requestExceptions.$inferSelect;
 export type InsertRequestException = typeof requestExceptions.$inferInsert;
 
+// ==================== استبيانات وتأهيل طلبات برنامج سدانة ====================
+export const sedanaInquiries = mysqlTable("sedana_inquiries", {
+  id: int("id").primaryKey().autoincrement(),
+  userId: int("userId").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  mosqueId: int("mosqueId").references(() => mosques.id, { onDelete: "cascade" }).notNull(),
+  specificNeeds: text("specificNeeds").notNull(),
+  hasCleaningWarehouse: varchar("hasCleaningWarehouse", { length: 20 }).default("yes").notNull(),
+  warehouseDetails: text("warehouseDetails"),
+  hasOperationalPlan: varchar("hasOperationalPlan", { length: 20 }).default("yes").notNull(),
+  operationalPlanDetails: text("operationalPlanDetails"),
+  additionalNotes: text("additionalNotes"),
+  status: mysqlEnum("status", ["pending", "approved", "rejected"]).default("pending").notNull(),
+  actionType: varchar("actionType", { length: 50 }),
+  actionNotes: text("actionNotes"),
+  redirectProgram: varchar("redirectProgram", { length: 50 }),
+  reviewedBy: int("reviewedBy").references(() => users.id),
+  reviewedAt: timestamp("reviewedAt"),
+  completedRequestId: int("completedRequestId").references(() => mosqueRequests.id),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type SedanaInquiry = typeof sedanaInquiries.$inferSelect;
+export type InsertSedanaInquiry = typeof sedanaInquiries.$inferInsert;
+
 // ==================== طلبات الدعم الفني ====================
 export const supportTickets = mysqlTable("support_tickets", {
   id: int("id").primaryKey().autoincrement(),
@@ -2043,7 +2260,10 @@ export type InsertProjectFinancialDetail = typeof projectFinancialDetails.$infer
 export const receiptVouchers = mysqlTable("receipt_vouchers", {
   id: int("id").primaryKey().autoincrement(),
   voucherNumber: varchar("voucherNumber", { length: 50 }).notNull().unique(),
-  projectId: int("projectId").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  projectId: int("projectId").references(() => projects.id, { onDelete: "cascade" }),
+  category: mysqlEnum("category", ["project_linked", "restricted", "unrestricted"]).notNull().default("project_linked"),
+  donationPurposeId: int("donationPurposeId"),
+  donationPurposeName: varchar("donationPurposeName", { length: 255 }),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   receiptDate: datetime("receiptDate").notNull(),
   payerName: varchar("payerName", { length: 255 }),
@@ -2054,6 +2274,16 @@ export const receiptVouchers = mysqlTable("receipt_vouchers", {
   notes: text("notes"),
   status: varchar("status", { length: 50 }).default("pending_approval"),
   rejectionReason: text("rejectionReason"),
+  isException: int("isException").default(0),
+  exceptionApprovedBy: int("exceptionApprovedBy").references(() => users.id, { onDelete: "set null" }),
+  exceptionApprovedAt: datetime("exceptionApprovedAt"),
+  exceptionReason: text("exceptionReason"),
+  approvedBy: int("approvedBy").references(() => users.id, { onDelete: "set null" }),
+  approvedAt: datetime("approvedAt"),
+  signatureName: varchar("signatureName", { length: 255 }),
+  signatureDepartment: varchar("signatureDepartment", { length: 255 }),
+  signatureUrl: text("signatureUrl"),
+  showSignatureInDocuments: boolean("showSignatureInDocuments").default(true),
   createdById: int("createdById").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -2062,7 +2292,173 @@ export const receiptVouchers = mysqlTable("receipt_vouchers", {
 export type ReceiptVoucher = typeof receiptVouchers.$inferSelect;
 export type InsertReceiptVoucher = typeof receiptVouchers.$inferInsert;
 
+// An append-only cash allocation ledger. Positive amounts enter the fund and
+// negative amounts leave it. A purpose ID remains stable if its display name changes.
+export const fundMovements = mysqlTable("fund_movements", {
+  id: int("id").primaryKey().autoincrement(),
+  eventKey: varchar("eventKey", { length: 120 }).notNull().unique(),
+  movementType: mysqlEnum("movementType", ["receipt", "receipt_reversal", "surplus", "administrative", "operational", "disbursement", "disbursement_reversal"]).notNull(),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  restrictionType: mysqlEnum("restrictionType", ["general", "purpose", "project"]).notNull().default("general"),
+  donationPurposeId: int("donationPurposeId"),
+  donationPurposeName: varchar("donationPurposeName", { length: 255 }),
+  restrictedProjectId: int("restrictedProjectId"),
+  projectId: int("projectId"),
+  voucherId: int("voucherId"),
+  requestId: int("requestId"),
+  disbursementOrderId: int("disbursementOrderId"),
+  sourceDetailsJson: text("sourceDetailsJson"),
+  notes: text("notes"),
+  createdById: int("createdById"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
 
+export type FundMovement = typeof fundMovements.$inferSelect;
 
+// ==================== طلبات التبرعات والاستفسارات العامة (بدون حساب مستخدم) ====================
+export const publicSubmissions = mysqlTable("public_submissions", {
+  id: int("id").primaryKey().autoincrement(),
+  submissionType: varchar("submissionType", { length: 50 }).notNull(), // 'donor_land' | 'donor_inkind' | 'donor_financial' | 'donor_other' | 'general_inquiry'
+  category: varchar("category", { length: 50 }).notNull(), // 'donor' | 'other'
+  name: text("name").notNull(),
+  phone: varchar("phone", { length: 20 }).notNull(),
+  email: varchar("email", { length: 320 }),
+  city: varchar("city", { length: 100 }),
+  customRoleTitle: varchar("customRoleTitle", { length: 255 }), // صفة محددة لمسار أخرى (جار المسجد، أحد جماعة المسجد، ممثل جهة...)
+  details: text("details"), // تفاصيل التبرع أو نص الطلب والاستفسار
+  landArea: varchar("landArea", { length: 100 }), // مساحة الأرض
+  landDimensions: varchar("landDimensions", { length: 100 }), // أبعادها وأطوالها
+  landLocation: varchar("landLocation", { length: 255 }), // موقعها
+  landOwner: varchar("landOwner", { length: 255 }), // مالكها الحالي
+  inKindType: varchar("inKindType", { length: 255 }), // نوع التبرع العيني
+  inKindQuantity: varchar("inKindQuantity", { length: 100 }), // الكميات المتاحة
+  inKindCondition: varchar("inKindCondition", { length: 100 }), // حالتها
+  inKindDeliveryAvailable: boolean("inKindDeliveryAvailable").default(false), // إمكانية النقل أو التسليم
+  financialAmount: decimal("financialAmount", { precision: 15, scale: 2 }), // المبلغ المحول (في حال إشعار التحويل)
+  financialBankName: varchar("financialBankName", { length: 100 }), // اسم البنك المحول منه
+  attachmentUrl: varchar("attachmentUrl", { length: 500 }), // مرفق إضافي اختياري (كروكي، صك، إيصال تحويل، صور)
+  status: varchar("status", { length: 50 }).default("new").notNull(), // 'new' | 'under_review' | 'contacted' | 'completed' | 'archived'
+  adminNotes: text("adminNotes"),
+  assignedTo: int("assignedTo").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
 
+export type PublicSubmission = typeof publicSubmissions.$inferSelect;
+export type InsertPublicSubmission = typeof publicSubmissions.$inferInsert;
+
+// ==================== الأحداث والمهام المخصصة في التقويم ====================
+export const customCalendarEvents = mysqlTable("custom_calendar_events", {
+  id: int("id").primaryKey().autoincrement(),
+  title: varchar("title", { length: 255 }).notNull(),
+  description: text("description"),
+  eventType: varchar("eventType", { length: 50 }).default("custom").notNull(), // 'meeting' | 'inspection' | 'follow_up' | 'task' | 'custom' | 'other'
+  eventDate: date("eventDate").notNull(),
+  startTime: varchar("startTime", { length: 10 }),
+  endTime: varchar("endTime", { length: 10 }),
+  assignedTo: int("assignedTo").references(() => users.id, { onDelete: "set null" }),
+  requestId: int("requestId").references(() => mosqueRequests.id, { onDelete: "set null" }),
+  mosqueId: int("mosqueId").references(() => mosques.id, { onDelete: "set null" }),
+  location: varchar("location", { length: 255 }),
+  priority: varchar("priority", { length: 20 }).default("medium").notNull(), // 'low' | 'medium' | 'high' | 'urgent'
+  status: varchar("status", { length: 20 }).default("scheduled").notNull(), // 'scheduled' | 'completed' | 'cancelled'
+  createdBy: int("createdBy").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type CustomCalendarEvent = typeof customCalendarEvents.$inferSelect;
+export type InsertCustomCalendarEvent = typeof customCalendarEvents.$inferInsert;
+
+// ==================== العهد المالية (طلبات صرف عهدة مالية) ====================
+export const custodyRequestStatuses = [
+  "pending_executive", // قيد اعتماد المدير التنفيذي
+  "approved",          // معتمد
+  "rejected",          // مرفوض
+  "converted_to_order" // تم التحويل لأمر صرف
+] as const;
+
+export const custodyRequests = mysqlTable("custody_requests", {
+  id: int("id").primaryKey().autoincrement(),
+  requestNumber: varchar("requestNumber", { length: 50 }).notNull().unique(), // e.g. CR-2026-0001
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  
+  // موضوع وبيانات الطلب
+  title: varchar("title", { length: 255 }).notNull(),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  description: text("description").notNull(), // البيان التفصيلي وأسباب الاحتياج
+  
+  // الحساب البنكي
+  isCustomBank: boolean("isCustomBank").default(false).notNull(),
+  bankName: varchar("bankName", { length: 255 }).notNull(),
+  bankAccountName: varchar("bankAccountName", { length: 255 }).notNull(),
+  bankIban: varchar("bankIban", { length: 50 }).notNull(),
+  
+  // توقيع الموظف مقدم الطلب
+  applicantSignatureName: varchar("applicantSignatureName", { length: 255 }),
+  applicantSignatureDepartment: varchar("applicantSignatureDepartment", { length: 255 }),
+  applicantSignatureUrl: text("applicantSignatureUrl"),
+  
+  // الحالة والاعتماد
+  status: mysqlEnum("status", custodyRequestStatuses).default("pending_executive").notNull(),
+  
+  // اعتماد المدير التنفيذي
+  executiveApprovedBy: int("executiveApprovedBy").references(() => users.id, { onDelete: "set null" }),
+  executiveApprovedAt: datetime("executiveApprovedAt"),
+  executiveSignatureName: varchar("executiveSignatureName", { length: 255 }),
+  executiveSignatureDepartment: varchar("executiveSignatureDepartment", { length: 255 }),
+  executiveSignatureUrl: text("executiveSignatureUrl"),
+  executiveNotes: text("executiveNotes"),
+  
+  // الرفض
+  rejectedBy: int("rejectedBy").references(() => users.id, { onDelete: "set null" }),
+  rejectedAt: datetime("rejectedAt"),
+  rejectionReason: text("rejectionReason"),
+  
+  // الربط بأمر الصرف
+  disbursementOrderId: int("disbursementOrderId").references(() => disbursementOrders.id, { onDelete: "set null" }),
+  disbursementOrderNumber: varchar("disbursementOrderNumber", { length: 50 }),
+  
+  // التصفية المالية للعهدة بواسطة المسؤول المالي
+  isSettled: boolean("isSettled").default(false).notNull(),
+  settledBy: int("settledBy").references(() => users.id, { onDelete: "set null" }),
+  settledAt: datetime("settledAt"),
+  settlementNotes: text("settlementNotes"),
+
+  // الاستثناء
+  hasException: boolean("hasException").default(false).notNull(),
+  exceptionId: int("exceptionId"),
+  attachmentsJson: text("attachmentsJson"),
+  
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type CustodyRequest = typeof custodyRequests.$inferSelect;
+export type InsertCustodyRequest = typeof custodyRequests.$inferInsert;
+
+// ==================== استثناءات العهد المالية ====================
+export const custodyExceptionStatuses = [
+  "pending",  // بانتظار قرار المدير التنفيذي
+  "approved", // معتمد
+  "rejected"  // مرفوض
+] as const;
+
+export const custodyExceptions = mysqlTable("custody_exceptions", {
+  id: int("id").primaryKey().autoincrement(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  activeCustodyId: int("activeCustodyId").notNull().references(() => custodyRequests.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  status: mysqlEnum("status", custodyExceptionStatuses).default("pending").notNull(),
+  reviewedBy: int("reviewedBy").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: datetime("reviewedAt"),
+  reviewNotes: text("reviewNotes"),
+  isUsed: boolean("isUsed").default(false).notNull(),
+  usedInRequestId: int("usedInRequestId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type CustodyException = typeof custodyExceptions.$inferSelect;
+export type InsertCustodyException = typeof custodyExceptions.$inferInsert;
 

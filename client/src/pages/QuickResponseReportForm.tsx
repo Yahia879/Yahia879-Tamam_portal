@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useLocation, useParams } from "wouter";
+import { useLocation, useParams, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -28,7 +28,8 @@ import {
   User,
   CheckCircle,
   XCircle,
-  X
+  X,
+  MessageSquare
 } from "lucide-react";
 
 // تقييمات الأعمال
@@ -88,6 +89,8 @@ const translations = {
     uploadWarning: "تم حفظ التقرير ولكن فشل رفع بعض الصور",
     uploadLimit: (maxFiles: number, maxSizeMB: number) => `الحد الأقصى: ${maxFiles} ملفات، ${maxSizeMB} ميجابايت لكل ملف`,
     uploadLimitReached: (maxFiles: number) => `تم الوصول للحد الأقصى من الملفات (${maxFiles})`,
+    technicalEvalNotesTitle: "ملاحظات وتوجيهات التحويل للاستجابة السريعة",
+    technicalEvalNotesDesc: "الملاحظات والتوجيهات المسجلة أثناء اتخاذ قرار التحويل للاستجابة السريعة",
   },
   en: {
     title: "Quick Response Report",
@@ -136,6 +139,8 @@ const translations = {
     uploadWarning: "Report saved, but some images failed to upload",
     uploadLimit: (maxFiles: number, maxSizeMB: number) => `Maximum: ${maxFiles} files, ${maxSizeMB} MB per file`,
     uploadLimitReached: (maxFiles: number) => `Maximum number of files reached (${maxFiles})`,
+    technicalEvalNotesTitle: "Quick Response Conversion Notes & Instructions",
+    technicalEvalNotesDesc: "Notes and instructions provided during conversion to quick response",
   }
 };
 
@@ -143,6 +148,9 @@ export default function QuickResponseReportForm() {
   const [, navigate] = useLocation();
   const params = useParams<{ requestId: string }>();
   const requestId = parseInt(params.requestId || "0");
+  const interventionType = new URLSearchParams(useSearch()).get("intervene");
+  const isIntervention = interventionType === "quick_response" || interventionType === "quick_request";
+  const scopedType = interventionType === "quick_request" ? "quick_request" as const : "quick_response" as const;
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const utils = trpc.useUtils();
   
@@ -177,7 +185,7 @@ export default function QuickResponseReportForm() {
 
   // جلب بيانات الطلب
   const { data: requestData, isLoading: requestLoading } = trpc.requests.getById.useQuery(
-    { id: requestId },
+    { id: requestId, ...(isIntervention ? { reportType: scopedType, reportAccess: "intervene" as const } : {}) },
     { enabled: requestId > 0 }
   );
 
@@ -218,6 +226,29 @@ export default function QuickResponseReportForm() {
       navigate("/login");
     }
   }, [authLoading, isAuthenticated, navigate, t.loginRequired]);
+
+  const [reportPrefilled, setReportPrefilled] = useState(false);
+
+  // ملء بيانات تقرير الاستجابة السريعة السابقة (إن وجد) تلقائياً للتعديل
+  useEffect(() => {
+    if (requestData?.quickReports && requestData.quickReports.length > 0 && !reportPrefilled) {
+      const report = requestData.quickReports[0];
+      setFormData({
+        technicalEvaluation: report.technicalEvaluation || report.issueDescription || "",
+        finalEvaluation: report.finalEvaluation || report.actionsTaken || "",
+        unexecutedWorks: report.unexecutedWorks || "",
+        technicianName: report.technicianName || "",
+        issueDescription: report.issueDescription || "",
+        actionsTaken: report.actionsTaken || "",
+        resolved: Boolean(report.resolved),
+        requiresProject: Boolean(report.requiresProject),
+        status: (report.status && report.status !== 'draft' && report.status !== 'reverted')
+          ? report.status
+          : (report.resolved ? "fully_solved" : (report.requiresProject ? "partially_solved" : "not_solved")),
+      });
+      setReportPrefilled(true);
+    }
+  }, [requestData, reportPrefilled]);
 
   // ملء اسم الفني المختص تلقائياً من بيانات الطلب
   useEffect(() => {
@@ -270,6 +301,7 @@ export default function QuickResponseReportForm() {
     try {
       await createReport.mutateAsync({
         requestId,
+        intervention: isIntervention,
         responseDate: new Date().toISOString(),
         technicalEvaluation: formData.technicalEvaluation,
         finalEvaluation: formData.finalEvaluation,
@@ -359,9 +391,35 @@ export default function QuickResponseReportForm() {
 
         {/* العنوان */}
         <div className="text-center mb-6 md:mb-8">
-          <h1 className="text-xl md:text-3xl font-bold text-gray-900 mb-2">{t.title}</h1>
-          <p className="text-sm md:text-base text-gray-600">{t.subtitle}</p>
+          <h1 className="text-xl md:text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">{t.title}</h1>
+          <p className="text-sm md:text-base text-gray-600 dark:text-gray-400">{t.subtitle}</p>
         </div>
+
+        {/* توجيهات وملاحظات التحويل للاستجابة السريعة - تظهر في بداية الصفحة بألوان متناسقة مع ثيم المنصة */}
+        {requestData.technicalEvalJustification && (
+          <Card className="mb-6 border border-primary/20 bg-gradient-to-br from-primary/10 via-primary/5 to-card shadow-xs overflow-hidden rounded-2xl">
+            <CardHeader className="p-4 md:p-6 pb-2">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-primary/15 text-primary shrink-0 shadow-xs">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-base md:text-lg font-bold text-foreground">
+                    {t.technicalEvalNotesTitle}
+                  </CardTitle>
+                  <CardDescription className="text-xs md:text-sm text-muted-foreground mt-0.5">
+                    {t.technicalEvalNotesDesc}
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-4 md:p-6 pt-2">
+              <div className="p-4 rounded-xl bg-card border border-border text-foreground text-sm md:text-base leading-relaxed whitespace-pre-wrap font-medium shadow-xs">
+                {requestData.technicalEvalJustification}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* البيانات الأساسية */}
         <Card className="mb-6 border-0 shadow-sm">

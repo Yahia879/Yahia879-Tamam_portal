@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLocation, useParams } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import DashboardLayout from "@/components/DashboardLayout";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ProjectSearchSelect } from "@/components/ProjectSearchSelect";
+import { ProgressReportSearchSelect } from "@/components/ProgressReportSearchSelect";
 import {
   ArrowRight,
   FileText,
@@ -50,12 +53,20 @@ export default function EditLinkedDisbursementRequest() {
   const [step, setStep] = useState(2);
 
   // بيانات النموذج
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    projectId: number;
+    contractId: number;
+    title: string;
+    description: string;
+    completionPercentage: number | "";
+    dateMiladi: string;
+    contractPaymentId: number;
+  }>({
     projectId: 0,
     contractId: 0,
     title: "",
     description: "",
-    completionPercentage: 0,
+    completionPercentage: "",
     dateMiladi: new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
     contractPaymentId: 0,
   });
@@ -89,10 +100,31 @@ export default function EditLinkedDisbursementRequest() {
   );
 
   // جلب تقارير الإنجاز المعتمدة للمشروع المحدد
-  const { data: approvedReports } = trpc.progressReports.list.useQuery(
+  const { data: rawApprovedReports } = trpc.progressReports.list.useQuery(
     { projectId: formData.projectId || undefined, status: "approved" },
     { enabled: formData.projectId > 0 }
   );
+
+  const approvedReports = useMemo(() => {
+    if (!rawApprovedReports || !formData.projectId) return [];
+    return rawApprovedReports.filter((report: any) => {
+      if (report.status !== "approved") return false;
+      if (Number(report.projectId) !== Number(formData.projectId)) return false;
+
+      const titleLower = (report.title || "").toLowerCase();
+      const numUpper = (report.reportNumber || "").toUpperCase();
+      const workSummary = (report.workSummary || "").toLowerCase();
+      
+      const isVisit = 
+        titleLower.includes("زيارة") || 
+        titleLower.includes("visit") || 
+        numUpper.includes("VISIT") ||
+        workSummary.includes("الزيارة الميدانية") ||
+        workSummary.includes("تقرير زيارة");
+        
+      return !isVisit;
+    });
+  }, [rawApprovedReports, formData.projectId]);
 
   // جلب طلبات الصرف الحالية للمشروع للتحقق من عدم تكرار الدفعة
   const { data: projectRequests } = trpc.disbursements.getRequestsByProject.useQuery(
@@ -132,7 +164,7 @@ export default function EditLinkedDisbursementRequest() {
         contractId: request.contractId || 0,
         title: request.title || "",
         description: request.description || "",
-        completionPercentage: request.completionPercentage || 0,
+        completionPercentage: (request.completionPercentage !== null && request.completionPercentage !== undefined) ? request.completionPercentage : "",
         dateMiladi: request.dateMiladi ? new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(request.dateMiladi)) : new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
         contractPaymentId: request.contractPaymentId || (request as any).paymentId || 0,
       });
@@ -211,16 +243,31 @@ export default function EditLinkedDisbursementRequest() {
       return paymentIdNumeric === request.contractPaymentId;
     })?.id) {
       const workSummaryText = selectedReport.workSummary || "";
-      const actualMatch = workSummaryText.match(/الأعمال المنفذة فعلياً:\r?\n([\s\S]*?)(?:\r?\n\r?\[معرف الدفعة:|$)/);
-      const actual = actualMatch ? actualMatch[1].trim() : workSummaryText.replace(/\[معرف الدفعة:\s*[^\]]+\]/g, "").trim();
+      const isInvoice = (selectedReport.title && selectedReport.title.includes("مستخلص")) || workSummaryText.includes("[نوع: مستخلص");
+      let actual = "";
+      if (isInvoice) {
+        let textWithoutTags = workSummaryText
+          .replace(/\[نوع:\s*[^\]]+\]/g, "")
+          .replace(/\[معرف العقد:\s*[^\]]+\]/g, "")
+          .replace(/\[رقم العقد:\s*[^\]]+\]/g, "")
+          .replace(/\[قيمة العقد:\s*[^\]]+\]/g, "")
+          .replace(/\[نسبة الإنجاز:\s*[^\]]+\]/g, "")
+          .replace(/\[المبلغ المستحق:\s*[^\]]+\]/g, "")
+          .replace(/\[(?:معرف المستخلص|معرف الدفعة):\s*[^\]]+\]/g, "");
+        const milestoneMatch = textWithoutTags.match(/وصف الأعمال المنجزة:\s*([\s\S]*?)$/);
+        actual = milestoneMatch ? milestoneMatch[1].trim() : textWithoutTags.replace(/وصف الأعمال المنجزة:\s*/g, "").trim();
+      } else {
+        const actualMatch = workSummaryText.match(/الأعمال المنفذة فعلياً:\r?\n([\s\S]*?)(?:\r?\n\r?\[معرف الدفعة:|$)/);
+        actual = actualMatch ? actualMatch[1].trim() : workSummaryText.replace(/\[معرف الدفعة:\s*[^\]]+\]/g, "").trim();
+      }
 
       const targetPaymentId = paymentInfo ? paymentIdNumeric : 0;
 
       setFormData(prev => ({
         ...prev,
         title: `تعديل طلب صرف لـ ${selectedReport.title}`,
-        description: `تقرير إنجاز ${selectedReport.reportNumber} - الأعمال المنفذة فعلياً:\n${actual}`,
-        completionPercentage: selectedReport.plannedProgress || 0,
+        description: isInvoice ? actual : `تقرير إنجاز ${selectedReport.reportNumber} - الأعمال المنفذة فعلياً:\n${actual}`,
+        completionPercentage: (selectedReport.plannedProgress !== null && selectedReport.plannedProgress !== undefined) ? selectedReport.plannedProgress : "",
         contractPaymentId: targetPaymentId,
       }));
     }
@@ -274,8 +321,11 @@ export default function EditLinkedDisbursementRequest() {
     setSuppliers(suppliers.map(s => {
       if (s.id === id) {
         const updated = { ...s, [field]: value };
-        if (isCustom && field === "amount") {
-          updated.agreedAmount = Number(value);
+        if (field === "amount") {
+          const numVal = Number(value) || 0;
+          if (numVal > (updated.agreedAmount || 0)) {
+            updated.agreedAmount = numVal;
+          }
         }
         return updated;
       }
@@ -308,8 +358,8 @@ export default function EditLinkedDisbursementRequest() {
       toast.error("يرجى إدخال وصف الأعمال");
       return;
     }
-    if (formData.completionPercentage <= 0) {
-      toast.error("يرجى إدخال نسبة الإنجاز");
+    if (formData.completionPercentage === "" || isNaN(Number(formData.completionPercentage)) || Number(formData.completionPercentage) < 0 || Number(formData.completionPercentage) > 100) {
+      toast.error("يرجى إدخال نسبة إنجاز صحيحة (من 0 إلى 100)");
       return;
     }
     if (totalAmount <= 0) {
@@ -317,8 +367,8 @@ export default function EditLinkedDisbursementRequest() {
       return;
     }
 
-    if (!isCustom && suppliers.some(s => s.amount > s.agreedAmount)) {
-      toast.error("المبلغ الفعلي لا يمكن أن يتجاوز المبلغ المتفق عليه للدفعة");
+    if (!isCustom && contractAmount > 0 && totalAmount > contractAmount) {
+      toast.error(`المبلغ لا يمكن أن يتجاوز قيمة العقد (${contractAmount.toLocaleString()} ريال)`);
       return;
     }
 
@@ -345,7 +395,7 @@ export default function EditLinkedDisbursementRequest() {
       adminFees: request?.adminFees ? parseFloat(request.adminFees.toString()) : (customSupplierInfo?.adminFees ? parseFloat(customSupplierInfo.adminFees) : undefined),
       paymentType: "progress",
       dateMiladi: formData.dateMiladi,
-      completionPercentage: formData.completionPercentage,
+      completionPercentage: Number(formData.completionPercentage),
       contractPaymentId: isCustom ? undefined : (isManual ? undefined : (formData.contractPaymentId || undefined)),
       paymentId: isCustom ? undefined : (isManual ? formData.contractPaymentId : undefined),
       attachments: isCustom ? customSupplierMetadata : undefined,
@@ -464,52 +514,29 @@ export default function EditLinkedDisbursementRequest() {
               <CardContent className="space-y-6 pt-6 text-right">
                 <div className="space-y-2 text-right">
                   <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">المشروع *</Label>
-                  <Select
-                    value={formData.projectId.toString()}
+                  <ProjectSearchSelect
+                    projects={projects}
+                    value={formData.projectId > 0 ? formData.projectId.toString() : ""}
                     onValueChange={(value) => {
-                      setFormData({ ...formData, projectId: parseInt(value), contractId: 0 });
+                      setFormData({ ...formData, projectId: parseInt(value) || 0, contractId: 0 });
                       setSelectedReportId(null);
                     }}
-                  >
-                    <SelectTrigger className="w-full text-right border-border focus:ring-primary rounded-xl h-11 bg-background" dir="rtl">
-                      <SelectValue placeholder="اختر المشروع لتحديد تقرير الإنجاز" />
-                    </SelectTrigger>
-                    <SelectContent dir="rtl">
-                      {projects?.map((project: { id: number; name: string; projectNumber: string }) => (
-                        <SelectItem key={project.id} value={project.id.toString()} className="text-right">
-                          {project.name} - {project.projectNumber}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    placeholder="ابحث واختر المشروع لتحديد تقرير الإنجاز..."
+                  />
                 </div>
 
                 {formData.projectId > 0 && (
                   <div className="space-y-4 text-right animate-slide-up">
                     <div className="space-y-2 text-right">
                       <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">تقرير الإنجاز المرتبط *</Label>
-                      <Select
+                      <ProgressReportSearchSelect
+                        reports={approvedReports || []}
                         value={selectedReportId?.toString() || ""}
-                        onValueChange={(value) => setSelectedReportId(parseInt(value))}
-                      >
-                        <SelectTrigger className="w-full text-right border-border focus:ring-primary rounded-xl h-11 bg-background" dir="rtl">
-                          <SelectValue placeholder="اختر تقرير إنجاز الدفعة لمراجعته" />
-                        </SelectTrigger>
-                        <SelectContent dir="rtl">
-                          {approvedReports?.length === 0 ? (
-                            <div className="p-2 text-center text-xs text-muted-foreground">لا توجد تقارير إنجاز معتمدة لهذا المشروع</div>
-                          ) : (
-                            approvedReports?.map((report: any) => {
-                              const linked = isReportLinked(report);
-                              return (
-                                <SelectItem key={report.id} value={report.id.toString()} className="text-right" disabled={linked}>
-                                  {report.reportNumber} - {report.title} ({report.actualProgress}%) {linked ? " (تم إنشاء طلب صرف له سابقاً)" : ""}
-                                </SelectItem>
-                              );
-                            })
-                          )}
-                        </SelectContent>
-                      </Select>
+                        onValueChange={(value) => setSelectedReportId(value ? parseInt(value) : null)}
+                        placeholder="ابحث واختر تقرير إنجاز الدفعة لمراجعته..."
+                        isReportDisabled={(report) => isReportLinked(report)}
+                        getReportDisabledReason={(report) => isReportLinked(report) ? "تم إنشاء طلب صرف له سابقاً" : null}
+                      />
                     </div>
 
                     {selectedReport && (
@@ -606,14 +633,25 @@ export default function EditLinkedDisbursementRequest() {
                     </div>
                     
                     <div className="space-y-2 text-right">
-                      <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">نسبة الإنجاز الفعلية (%) *</Label>
+                      <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300">نسبة الإنجاز (%) *</Label>
                       <Input
                         type="number"
-                        min="1"
+                        min="0"
                         max="100"
                         required
+                        placeholder="مثال: 0"
                         value={formData.completionPercentage}
-                        onChange={(e) => setFormData({ ...formData, completionPercentage: parseInt(e.target.value) || 0 })}
+                        onChange={(e) => {
+                          if (e.target.value === "") {
+                            setFormData({ ...formData, completionPercentage: "" });
+                          } else {
+                            const val = parseInt(e.target.value);
+                            setFormData({
+                              ...formData,
+                              completionPercentage: isNaN(val) ? "" : Math.min(100, Math.max(0, val))
+                            });
+                          }
+                        }}
                         className="text-right border-border focus:ring-primary rounded-xl h-10 font-black text-primary bg-background"
                       />
                     </div>
@@ -748,7 +786,7 @@ export default function EditLinkedDisbursementRequest() {
                         )}
 
                         <div className="space-y-2 text-right">
-                          <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300 block">المبلغ الفعلي (ريال) *</Label>
+                          <Label className="text-right text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">المبلغ الفعلي (<SaudiRiyal className="w-3.5 h-3.5" />) *</Label>
                           <Input
                             type="number"
                             value={supplier.amount || ""}
@@ -791,15 +829,15 @@ export default function EditLinkedDisbursementRequest() {
                 <div className="p-3 sm:p-4 rounded-xl bg-primary/[0.03] border border-primary/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
                   <div className="space-y-1">
                     <span className="text-[10px] text-primary block font-black">إجمالي الدفعة الفعلية التي سوف تصرف</span>
-                    <span className="text-xl sm:text-2xl font-black text-primary">
-                      {totalAmount.toLocaleString()} <span className="text-xs font-semibold">ريال سعودي</span>
+                    <span className="text-xl sm:text-2xl font-black text-primary inline-flex items-center gap-1">
+                      {totalAmount.toLocaleString()} <SaudiRiyal className="w-5 h-5 inline" />
                     </span>
                   </div>
                   
                   {contractDetails && (
                     <div className="text-xs text-left">
                       <span className="text-muted-foreground block text-[9px]">قيمة العقد الإجمالي</span>
-                      <span className="font-bold text-foreground">{contractAmount.toLocaleString()} ريال</span>
+                      <span className="font-bold text-foreground inline-flex items-center gap-1">{contractAmount.toLocaleString()} <SaudiRiyal className="w-3.5 h-3.5" /></span>
                     </div>
                   )}
                 </div>
@@ -807,7 +845,7 @@ export default function EditLinkedDisbursementRequest() {
               <CardFooter className="border-t border-border/40 pt-4 flex justify-end">
                 <Button
                   onClick={handleSubmit}
-                  disabled={updateMutation.isPending || suppliers.some(s => s.amount > s.agreedAmount)}
+                  disabled={updateMutation.isPending || totalAmount <= 0 || (!isCustom && contractAmount > 0 && totalAmount > contractAmount)}
                   className="gradient-primary text-white font-bold px-8 h-11 rounded-xl shadow-sm w-full sm:w-auto"
                 >
                   {updateMutation.isPending ? "جاري الحفظ..." : "حفظ التعديلات"}

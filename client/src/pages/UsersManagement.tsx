@@ -64,6 +64,8 @@ const ROLE_OPTIONS = [
   { value: "financial", label: "مالية" },
   { value: "project_manager", label: "مدير مشروع" },
   { value: "corporate_comm", label: "علاقات مؤسسية" },
+  { value: "procurement_officer", label: "مسؤول المشتريات" },
+  { value: "dashboard_viewer", label: "مستخدم لوحة المعلومات" },
 ];
 
 const DEPARTMENTS = [
@@ -216,6 +218,8 @@ export default function UsersManagement() {
 
   const getRoleBadge = (role: string) => {
     const roleMap: Record<string, { label: string; variant: "default" | "secondary" | "outline" }> = {
+      board_chairman: { label: "رئيس مجلس الإدارة", variant: "default" },
+      board_member: { label: "عضو مجلس الإدارة", variant: "default" },
       general_manager: { label: "المدير التنفيذي", variant: "default" },
       executive_director: { label: "المدير التنفيذي", variant: "default" },
       super_admin: { label: "مدير النظام", variant: "default" },
@@ -227,6 +231,8 @@ export default function UsersManagement() {
       project_manager: { label: "مدير مشروع", variant: "secondary" },
       corporate_comm: { label: "علاقات مؤسسية", variant: "secondary" },
       service_requester: { label: "طالب خدمة", variant: "outline" },
+      procurement_officer: { label: "مسؤول المشتريات", variant: "secondary" },
+      dashboard_viewer: { label: "مستخدم لوحة المعلومات", variant: "secondary" },
     };
     const config = roleMap[role] || { label: role, variant: "outline" as const };
     return <Badge variant={config.variant}>{config.label}</Badge>;

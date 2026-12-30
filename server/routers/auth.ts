@@ -29,6 +29,13 @@ function generateRequestNumber(): string {
   return `REQ-${timestamp}-${random}`.toUpperCase();
 }
 
+function isDuplicateEntryError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && (error as { code?: unknown }).code === "ER_DUP_ENTRY") return true;
+  if ("errno" in error && (error as { errno?: unknown }).errno === 1062) return true;
+  return "cause" in error && isDuplicateEntryError((error as { cause?: unknown }).cause);
+}
+
 // مخطط التحقق من بيانات التسجيل
 const registerSchema = z.object({
   email: z.string().email("البريد الإلكتروني غير صالح"),
@@ -83,17 +90,47 @@ export const authRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      const existingUserByEmail = await db.select().from(users).where(eq(users.email, input.email)).limit(1);
+      // فحص عدم تكرار البريد الإلكتروني (قيد UNIQUE على مستوى الجدول بالكامل)
+      const existingUserByEmail = await db
+        .select({
+          id: users.id,
+          role: users.role,
+          deletedAt: users.deletedAt,
+        })
+        .from(users)
+        .where(eq(users.email, input.email))
+        .limit(1);
       if (existingUserByEmail.length > 0) {
-        return { available: false, reason: "email" };
+        const isActiveRequester =
+          existingUserByEmail[0].role === "service_requester" &&
+          existingUserByEmail[0].deletedAt === null;
+        return {
+          available: false as const,
+          reason: "email" as const,
+          message: isActiveRequester
+            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
+            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+        };
       }
 
-      const existingUserByPhone = await db.select().from(users).where(eq(users.phone, input.phone)).limit(1);
+      const existingUserByPhone = await db
+        .select()
+        .from(users)
+        .where(and(
+          eq(users.phone, input.phone),
+          eq(users.role, "service_requester"),
+          isNull(users.deletedAt)
+        ))
+        .limit(1);
       if (existingUserByPhone.length > 0) {
-        return { available: false, reason: "phone" };
+        return {
+          available: false as const,
+          reason: "phone" as const,
+          message: "رقم الجوال مسجل مسبقاً كمستفيد",
+        };
       }
 
-      return { available: true };
+      return { available: true as const };
     }),
 
   // تسجيل طالب خدمة جديد
@@ -103,22 +140,54 @@ export const authRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // التحقق من عدم وجود المستخدم (بالبريد أو الجوال)
-      const existingUserByEmail = await db.select().from(users).where(eq(users.email, input.email)).limit(1);
+      // التحقق من عدم وجود حساب بنفس البريد الإلكتروني (قيد UNIQUE على مستوى الجدول)
+      const existingUserByEmail = await db
+        .select({
+          id: users.id,
+          role: users.role,
+          deletedAt: users.deletedAt,
+        })
+        .from(users)
+        .where(eq(users.email, input.email))
+        .limit(1);
       if (existingUserByEmail.length > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+        const isActiveRequester =
+          existingUserByEmail[0].role === "service_requester" &&
+          existingUserByEmail[0].deletedAt === null;
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: isActiveRequester
+            ? "البريد الإلكتروني مسجل مسبقاً كمستفيد"
+            : "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+        });
       }
       
-      const existingUserByPhone = await db.select().from(users).where(eq(users.phone, input.phone)).limit(1);
+      const existingUserByPhone = await db
+        .select()
+        .from(users)
+        .where(and(
+          eq(users.phone, input.phone),
+          eq(users.role, "service_requester"),
+          isNull(users.deletedAt)
+        ))
+        .limit(1);
       if (existingUserByPhone.length > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "رقم الجوال مسجل مسبقاً" });
+        throw new TRPCError({ code: "CONFLICT", message: "رقم الجوال مسجل مسبقاً كمستفيد" });
       }
 
-      // التحقق من عدم تكرار رقم الهوية الوطنية
+      // التحقق من عدم تكرار رقم الهوية الوطنية بين المستفيدين
       if (input.nationalId && input.nationalId.trim() !== "") {
-        const existingUserByNationalId = await db.select().from(users).where(eq(users.nationalId, input.nationalId.trim())).limit(1);
+        const existingUserByNationalId = await db
+          .select()
+          .from(users)
+          .where(and(
+            eq(users.nationalId, input.nationalId.trim()),
+            eq(users.role, "service_requester"),
+            isNull(users.deletedAt)
+          ))
+          .limit(1);
         if (existingUserByNationalId.length > 0) {
-          throw new TRPCError({ code: "CONFLICT", message: "رقم الهوية هذا مسجل مسبقاً" });
+          throw new TRPCError({ code: "CONFLICT", message: "رقم الهوية هذا مسجل مسبقاً كمستفيد" });
         }
       }
 
@@ -141,7 +210,21 @@ export const authRouter = router({
         loginMethod: "local",
       };
 
-      await db.insert(users).values(newUser);
+      try {
+        await db.insert(users).values(newUser);
+      } catch (err) {
+        if (isDuplicateEntryError(err)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "هذا البريد الإلكتروني مستخدم مسبقاً في النظام، يرجى استخدام بريد إلكتروني آخر",
+          });
+        }
+        console.error("[auth.register] Failed to insert user:", err);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "تعذر إنشاء الحساب حالياً، يرجى المحاولة مرة أخرى لاحقاً",
+        });
+      }
 
       // تسجيل في سجل التدقيق
       await db.insert(auditLogs).values({
@@ -161,15 +244,55 @@ export const authRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
       // البحث عن المستخدم (بالبريد أو الجوال) مع استبعاد المحذوفين
-      const userResult = input.email 
-        ? await db.select().from(users).where(and(eq(users.email, input.email), isNull(users.deletedAt))).limit(1)
-        : await db.select().from(users).where(and(eq(users.phone, input.phone!), isNull(users.deletedAt))).limit(1);
-      if (userResult.length === 0) {
+      let user: any = null;
+
+      if (input.email) {
+        const userResult = await db
+          .select()
+          .from(users)
+          .where(and(eq(users.email, input.email), isNull(users.deletedAt)))
+          .limit(1);
+        if (userResult.length === 0) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "البريد الإلكتروني أو كلمة المرور غير صحيحة" });
+        }
+        user = userResult[0];
+      } else if (input.phone) {
+        const candidates = await db
+          .select()
+          .from(users)
+          .where(and(eq(users.phone, input.phone), isNull(users.deletedAt)));
+
+        if (candidates.length === 0) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "رقم الجوال أو كلمة المرور غير صحيحة" });
+        } else if (candidates.length === 1) {
+          user = candidates[0];
+        } else {
+          // في حال وجود أكثر من حساب بنفس رقم الجوال (مثل موظف ومستفيد)، نبحث عن الحساب المطابق لكلمة المرور مع إعطاء الأولوية للمستفيد
+          const requesterCandidates = candidates.filter(c => c.role === "service_requester");
+          const otherCandidates = candidates.filter(c => c.role !== "service_requester");
+          const prioritized = [...requesterCandidates, ...otherCandidates];
+
+          for (const cand of prioritized) {
+            if (cand.passwordHash) {
+              const [salt, storedHash] = cand.passwordHash.split(":");
+              const inputHash = hashPassword(input.password, salt);
+              if (inputHash === storedHash) {
+                user = cand;
+                break;
+              }
+            }
+          }
+          if (!user) {
+            // في حال عدم التطابق، نعتمد الحساب الأول ليفشل فحص كلمة المرور المعتاد
+            user = requesterCandidates[0] || candidates[0];
+          }
+        }
+      }
+
+      if (!user) {
         const identifier = input.email ? "البريد الإلكتروني" : "رقم الجوال";
         throw new TRPCError({ code: "UNAUTHORIZED", message: `${identifier} أو كلمة المرور غير صحيحة` });
       }
-
-      const user = userResult[0];
 
       // التحقق من حالة الحساب
       const isRequesterAllowed = user.role === "service_requester" && 
@@ -477,7 +600,7 @@ export const authRouter = router({
     .input(z.object({ userId: z.number() }))
     .mutation(async ({ input, ctx }) => {
       // التحقق من الصلاحية
-      const hasApprovePerm = await checkPermission(ctx.user.id, "requesters.approve");
+      const hasApprovePerm = await checkPermission(ctx.user.id, "requester_accounts.approve");
       const isDefaultAllowedRole = ["super_admin", "system_admin"].includes(ctx.user.role);
       if (!isDefaultAllowedRole && !hasApprovePerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لاعتماد المستخدمين" });
@@ -510,7 +633,7 @@ export const authRouter = router({
   rejectUser: protectedProcedure
     .input(z.object({ userId: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const hasApprovePerm = await checkPermission(ctx.user.id, "requesters.approve");
+      const hasApprovePerm = await checkPermission(ctx.user.id, "requester_accounts.approve");
       const isDefaultAllowedRole = ["super_admin", "system_admin"].includes(ctx.user.role);
       if (!isDefaultAllowedRole && !hasApprovePerm) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لرفض المستخدمين" });
@@ -602,7 +725,15 @@ export const authRouter = router({
 
   // الحصول على قائمة المستخدمين قيد الانتظار
   getPendingUsers: protectedProcedure.query(async ({ ctx }) => {
-    if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role)) {
+    const isExecDirector =
+      ["general_manager", "executive_director"].includes(ctx.user.role) ||
+      (ctx.user as any)?.customRole?.nameAr === "المدير التنفيذي" ||
+      (ctx.user as any)?.customRole?.nameEn?.toLowerCase() === "executive director";
+
+    const hasDashboardView = ctx.user.role === "dashboard_viewer" || 
+                             await checkPermission(ctx.user.id, "information_dashboard.view") || 
+                             await checkPermission(ctx.user.id, "information_dashboard");
+    if (!["super_admin", "system_admin", "projects_office", "general_manager", "executive_director"].includes(ctx.user.role) && !isExecDirector && !hasDashboardView) {
       throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض المستخدمين" });
     }
 
@@ -619,7 +750,12 @@ export const authRouter = router({
       status: z.string().optional(),
     }).optional())
     .query(async ({ ctx, input }) => {
-      if (!["super_admin", "system_admin", "projects_office"].includes(ctx.user.role)) {
+      const isExecDirector =
+        ["general_manager", "executive_director"].includes(ctx.user.role) ||
+        (ctx.user as any)?.customRole?.nameAr === "المدير التنفيذي" ||
+        (ctx.user as any)?.customRole?.nameEn?.toLowerCase() === "executive director";
+
+      if (!["super_admin", "system_admin", "projects_office", "general_manager", "executive_director"].includes(ctx.user.role) && !isExecDirector) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية لعرض المستخدمين" });
       }
 
@@ -665,6 +801,9 @@ export const authRouter = router({
       signatureDepartment: z.string().optional(),
       signatureUrl: z.string().optional(),
       showSignatureInDocuments: z.boolean().optional(),
+      bankName: z.string().optional(),
+      bankAccountName: z.string().optional(),
+      bankIban: z.string().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -678,6 +817,9 @@ export const authRouter = router({
       if (input.signatureDepartment !== undefined) updateData.signatureDepartment = input.signatureDepartment;
       if (input.signatureUrl !== undefined) updateData.signatureUrl = input.signatureUrl;
       if (input.showSignatureInDocuments !== undefined) updateData.showSignatureInDocuments = input.showSignatureInDocuments;
+      if (input.bankName !== undefined) updateData.bankName = input.bankName;
+      if (input.bankAccountName !== undefined) updateData.bankAccountName = input.bankAccountName;
+      if (input.bankIban !== undefined) updateData.bankIban = input.bankIban;
 
       if (Object.keys(updateData).length > 0) {
         await db.update(users).set(updateData).where(eq(users.id, ctx.user.id));
@@ -1017,19 +1159,18 @@ export const authRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-      // البحث عن المستخدم بشرط ألا يكون service_requester
+      // البحث عن المستخدم
       const userResult = await db.select().from(users)
         .where(
           and(
             eq(users.email, input.email),
-            ne(users.role, "service_requester"),
             isNull(users.deletedAt)
           )
         )
         .limit(1);
 
       if (userResult.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "البريد الإلكتروني غير مسجل كحساب موظف" });
+        throw new TRPCError({ code: "NOT_FOUND", message: "البريد الإلكتروني غير مسجل" });
       }
 
       const userObj = userResult[0];
@@ -1078,7 +1219,6 @@ export const authRouter = router({
         .where(
           and(
             eq(users.email, input.email),
-            ne(users.role, "service_requester"),
             isNull(users.deletedAt)
           )
         )
@@ -1124,7 +1264,6 @@ export const authRouter = router({
         .where(
           and(
             eq(users.email, input.email),
-            ne(users.role, "service_requester"),
             isNull(users.deletedAt)
           )
         )

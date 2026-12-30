@@ -1,6 +1,7 @@
+import { canManageDonationBalance } from "@shared/mosqueRequests";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useLocation } from "wouter";
-import { ArrowRight, FileText, Clock, Users, Paperclip, MessageSquare, Building2, Calendar, User, XCircle, Zap, PauseCircle, CheckCircle, AlertCircle, Calculator, RotateCcw, Download, ChevronDown, ChevronUp, Eye, X, Star, Camera, FolderKanban, Play, Loader2, HeartHandshake, Printer, Phone, Mail, Tag, Pencil } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Lock, FileText, Clock, Users, Paperclip, MessageSquare, Building2, Calendar, User, XCircle, Zap, PauseCircle, CheckCircle, CheckCircle2, AlertCircle, Calculator, RotateCcw, Download, ChevronDown, ChevronUp, Eye, X, Star, Camera, FolderKanban, Play, Loader2, HeartHandshake, Printer, Phone, Mail, Tag, Pencil, Info, StickyNote, Plus, UserPlus, UserCheck, ShieldCheck, ShieldAlert, AlertTriangle, ShoppingCart, FileSignature, Layers, Edit, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { 
@@ -12,7 +13,9 @@ import {
 } from "@/components/ui/select";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { usePermission, useUserPermissions } from "@/hooks/usePermission";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
 import { ActiveActionCard } from "@/components/ActiveActionCard";
@@ -22,11 +25,17 @@ import { ProgressStepper } from "@/components/ProgressStepper";
 import { RequestDetailsModal } from "@/components/RequestDetailsModal";
 import { getActiveAction, getCompletedSteps, getProgressPercentage } from "@/lib/requestActions";
 import { BASE_ROLE_PERMISSIONS, hasRouteAccess } from "@/lib/routePermissions";
-import { WORKFLOW_STEPS, PROGRAM_LABELS, STATUS_LABELS, STAGE_LABELS, getStageLabel, AUDIT_ACTION_LABELS, TECHNICAL_EVAL_OPTIONS, TECHNICAL_EVAL_OPTION_LABELS, getWorkflowForRequest, canTransitionStage } from "../../../shared/constants";
+import { WORKFLOW_STEPS, SEDANA_WORKFLOW, PROGRAM_LABELS, STATUS_LABELS, STAGE_LABELS, ROLE_LABELS, getStageLabel, AUDIT_ACTION_LABELS, TECHNICAL_EVAL_OPTIONS, TECHNICAL_EVAL_OPTION_LABELS, getWorkflowForRequest, canTransitionStage, isStageRevertable } from "../../../shared/constants";
 import { ProgramIcon } from "@/components/ProgramIcon";
+import { MultiMosquesIcon } from "@/components/MultiMosquesIcon";
+import { SaudiRiyal } from "@/components/SaudiRiyal";
 import BoqTab from "@/components/BoqTab";
 import { toast } from "sonner";
+import { formatErrorMessage } from "@/lib/utils";
 import { getAllFieldsForProgram } from "@/lib/programFields";
+import { SedanaDetailsView } from "@/components/sedana/SedanaDetailsView";
+import { SedanaOfficeEvaluation } from "@/components/sedana/SedanaOfficeEvaluation";
+import RequestBeneficiaryTransfer from "@/components/RequestBeneficiaryTransfer";
 
 function ProgressiveImage({ src, alt, className }: { src: string; alt: string; className?: string }) {
   const [loading, setLoading] = useState(true);
@@ -66,6 +75,24 @@ export default function RequestDetailsNew() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
   const requestId = parseInt(id!);
+  const canAddReviewNote = usePermission("requests.add_review_note");
+  const canTransferToBeneficiary = usePermission("requests.transfer_to_beneficiary");
+
+  const userRole = user?.role ?? "";
+  const isBaseRole = Boolean(userRole && Object.prototype.hasOwnProperty.call(BASE_ROLE_PERMISSIONS, userRole));
+  const hasCustomRole = !!(user as any)?.customRole || (!!userRole && !isBaseRole);
+  const userPermissions = useUserPermissions();
+  const isAdmin = ["super_admin", "system_admin"].includes(user?.role || "");
+  const canManageSedana = userPermissions.includes("sedana_requests.manage");
+  const isExecutiveDirector = ["executive_director", "general_manager"].includes(user?.role || "");
+  const canAssignAdmin = Boolean(
+    user && (
+      isAdmin ||
+      ['projects_office', 'project_manager', 'executive_director', 'general_manager'].includes(user.role) ||
+      userPermissions.includes("requests.edit") ||
+      userPermissions.includes("requests.view_details")
+    ) && user.role !== 'service_requester'
+  );
 
   const [lang] = useState<"ar" | "en">(() => {
     return (localStorage.getItem("quick-response-lang") as "ar" | "en") || "ar";
@@ -95,24 +122,24 @@ export default function RequestDetailsNew() {
     return PROGRAM_LABELS[type as keyof typeof PROGRAM_LABELS] || type;
   };
 
-  const translateStage = (stage: string, track?: string) => {
+  const translateStage = (stage: string, track?: string, programType?: string) => {
     if (isEn) {
       const enStages: Record<string, string> = {
         submitted: "Submitted",
         initial_review: "Initial Review",
         field_visit: "Field Visit",
-        technical_eval: "Technical Evaluation",
+        technical_eval: programType === 'sedana' ? "Desk Evaluation" : "Technical Evaluation",
         boq_preparation: "BOQ Preparation",
         financial_eval_and_approval: "Financial Evaluation",
         quotation_approval: "Quotation Approval",
-        contracting: "Contracting",
-        execution: "Execution",
+        contracting: programType === 'sedana' ? "Procurement Type Approval" : "Contracting",
+        execution: programType === 'sedana' ? "Annual Operation" : "Execution",
         handover: "Handover",
         closed: "Closed",
       };
       return enStages[stage] || stage;
     }
-    return getStageLabel(stage, track);
+    return getStageLabel(stage, track, programType);
   };
 
   const translateStatus = (status: string) => {
@@ -211,14 +238,73 @@ export default function RequestDetailsNew() {
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [boqOpen, setBoqOpen] = useState(false);
-  const [showReviewInfo, setShowReviewInfo] = useState(false);
-  const [previewImage, setPreviewImage] = useState<{ url: string; name: string } | null>(null);
+  const [showReviewInfo, setShowReviewInfo] = useState(() => user?.role === "service_requester");
+  const [showReviewNotes, setShowReviewNotes] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ url: string; title: string; contentType?: string } | null>(null);
+
+  useEffect(() => {
+    if (user?.role === "service_requester") {
+      setShowReviewInfo(true);
+    }
+  }, [user?.role]);
+
+  const handleViewAttachment = (url: string, title: string) => {
+    const ext = title.split('.').pop()?.toLowerCase() || '';
+    let contentType = '';
+    if (ext === 'pdf') contentType = 'application/pdf';
+    else if (['jpg', 'jpeg'].includes(ext)) contentType = 'image/jpeg';
+    else if (ext === 'png') contentType = 'image/png';
+    else if (ext === 'webp') contentType = 'image/webp';
+    else if (ext === 'gif') contentType = 'image/gif';
+    else if (ext === 'docx') contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    else if (ext === 'doc') contentType = 'application/msword';
+    else contentType = 'application/octet-stream';
+
+    setPreviewDoc({ url, title, contentType });
+  };
+
+  const handleClosePreview = () => {
+    setPreviewDoc(null);
+  };
+
+  const handleDownloadPreview = () => {
+    if (!previewDoc) return;
+    const a = document.createElement('a');
+    a.href = previewDoc.url;
+    a.download = previewDoc.title;
+    a.target = '_blank';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
   
   // States for add dialogs
   const [addCommentOpen, setAddCommentOpen] = useState(false);
   const [addAttachmentOpen, setAddAttachmentOpen] = useState(false);
+  const [addReviewNoteOpen, setAddReviewNoteOpen] = useState(false);
   const [newComment, setNewComment] = useState("");
+  const [newCommentIsInternal, setNewCommentIsInternal] = useState<boolean>(() => user?.role !== "service_requester");
+  const [commentsFilter, setCommentsFilter] = useState<"all" | "internal" | "public">("all");
+  const [showSiblingRequestsModal, setShowSiblingRequestsModal] = useState(false);
+  const [showTransferDonationModal, setShowTransferDonationModal] = useState(false);
+  const [transferTargetRequestId, setTransferTargetRequestId] = useState("");
+  const [transferAmount, setTransferAmount] = useState("");
+  const [transferReason, setTransferReason] = useState("");
+  const [transferCloseSource, setTransferCloseSource] = useState(true);
+  const [newReviewNote, setNewReviewNote] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  const addReviewNoteMutation = trpc.requests.addReviewNote.useMutation({
+    onSuccess: (data) => {
+      toast.success(data?.message || "تمت إضافة ملاحظة المراجعة بنجاح");
+      setNewReviewNote("");
+      setAddReviewNoteOpen(false);
+      utils.requests.getById.invalidate({ id: requestId });
+    },
+    onError: (err) => {
+      toast.error(err.message || "حدث خطأ أثناء إضافة الملاحظة");
+    },
+  });
 
   // States for descriptive name (التسمية التوضيحية)
   const [showEditCaptionDialog, setShowEditCaptionDialog] = useState(false);
@@ -250,6 +336,8 @@ export default function RequestDetailsNew() {
   const [showTechnicalEvalDialog, setShowTechnicalEvalDialog] = useState(false);
   const [selectedDecision, setSelectedDecision] = useState<string | null>(null);
   const [justification, setJustification] = useState("");
+  const [closureType, setClosureType] = useState<'apology' | 'rejection' | 'other'>('apology');
+  const [customClosureReason, setCustomClosureReason] = useState<string>("");
   const [projectName, setProjectName] = useState("");
   const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null);
   const [startDate, setStartDate] = useState("");
@@ -260,10 +348,33 @@ export default function RequestDetailsNew() {
   const [selectedQuickResponseMemberId, setSelectedQuickResponseMemberId] = useState<string | null>(null);
   const [showRejectionReportDialog, setShowRejectionReportDialog] = useState(false);
 
+  // تصنيفات إغلاق الطلب (اعتذار / رفض / أسباب أخرى)
+  const CLOSURE_CATEGORIES = [
+    {
+      id: 'apology' as const,
+      label: 'اعتذار عن الطلب',
+      desc: 'الاعتذار لعدم توفر التمويل أو عدم استيفاء المعايير',
+    },
+    {
+      id: 'rejection' as const,
+      label: 'رفض الطلب',
+      desc: 'رفض الطلب لعدم الأهلية أو التكرار أو مخالفة الشروط',
+    },
+    {
+      id: 'other' as const,
+      label: 'أسباب أخرى',
+      desc: 'إغلاق الطلب لظروف خاصة أو بناءً على رغبة المستفيد',
+    },
+  ];
+
   // States for donation opportunity
   const [donationTitle, setDonationTitle] = useState("");
   const [donationTargetAmount, setDonationTargetAmount] = useState("");
   const [donationDescription, setDonationDescription] = useState("");
+
+  // States for Assign Admin modal
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>("");
 
 
 
@@ -273,10 +384,16 @@ export default function RequestDetailsNew() {
     enabled: selectedDecision === 'quick_response' && showTechnicalEvalDialog
   });
 
-  const { data: busyHours } = trpc.requests.getTechnicianBusyHours.useQuery(
+  const QUICK_RESPONSE_HOURS = [
+    "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00",
+    "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"
+  ];
+
+  const { data: busyHours = [], isLoading: isLoadingBusyHours } = trpc.requests.getTechnicianBusyHours.useQuery(
     {
       userId: selectedQuickResponseMemberId ? parseInt(selectedQuickResponseMemberId) : 0,
       date: scheduledDate,
+      excludeRequestId: requestId,
     },
     {
       enabled: selectedDecision === 'quick_response' && !!selectedQuickResponseMemberId && !!scheduledDate,
@@ -296,8 +413,36 @@ export default function RequestDetailsNew() {
   );
   const managers = managersResult?.items || [];
   // Fetch request data
-  const { data: request, isLoading } = trpc.requests.getById.useQuery({ id: requestId });
+  const { data: request, isLoading, refetch } = trpc.requests.getById.useQuery({ id: requestId });
   const history = request?.history || [];
+  const isPendingClosure = request?.closureStatus === 'pending_confirmation';
+
+  // جلب تخصيص النموذج الخاص بالبرنامج لعرض الحقول المخصصة والمحدثة
+  const { data: serviceFormConfig } = trpc.forms.getServiceFormConfig.useQuery(
+    { serviceId: request?.programType || "" },
+    { enabled: !!request?.programType }
+  );
+
+  // جلب بيانات استبيان تقييم رضا المستفيد للطلب وتخصيص استمارة التقييم
+  const { data: beneficiaryEvalData } = trpc.requests.getBeneficiaryEvaluation.useQuery(
+    { requestId },
+    { enabled: !!requestId && !isNaN(requestId) }
+  );
+  const { data: evalFormConfig } = trpc.forms.getEvaluationFormConfig.useQuery();
+
+  // تحليل وتجهيز بيانات استبيان رضا المستفيد
+  const parsedBeneficiarySurvey = useMemo(() => {
+    const rawNotes = (request as any)?.evaluationNotes || beneficiaryEvalData?.existingEvaluation?.notes;
+    if (!rawNotes) return null;
+    try {
+      if (typeof rawNotes === 'string') {
+        return JSON.parse(rawNotes);
+      }
+      return rawNotes;
+    } catch {
+      return { comments: rawNotes };
+    }
+  }, [request, beneficiaryEvalData]);
 
   useEffect(() => {
     if (selectedDecision === 'convert_to_project' && request) {
@@ -320,6 +465,23 @@ export default function RequestDetailsNew() {
   }, [selectedDecision, request]);
   const utils = trpc.useUtils();
 
+  const { data: staffUsers = [] } = trpc.users.getStaffUsers.useQuery(undefined, {
+    enabled: !!canAssignAdmin,
+  });
+
+  const assignToMutation = trpc.requests.assignTo.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message || "تم تعيين المسؤول عن الطلب بنجاح");
+      setAssignModalOpen(false);
+      setSelectedAssigneeId("");
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "فشل تعيين المسؤول");
+    },
+  });
+
   // Fetch unread comments count
   const { data: unreadData } = trpc.requests.getUnreadCommentsCount.useQuery({ requestId });
   const unreadCount = unreadData?.count || 0;
@@ -327,7 +489,7 @@ export default function RequestDetailsNew() {
   // Fetch field visit data for field_visit stage
   const { data: fieldVisit } = trpc.fieldVisits.getVisit.useQuery(
     { requestId },
-    { enabled: request?.currentStage === 'field_visit' }
+    { enabled: request?.currentStage === 'field_visit' && request?.programType !== 'sedana' }
   );
 
   // Fetch project data if request is converted to project
@@ -342,6 +504,93 @@ export default function RequestDetailsNew() {
     { enabled: request?.currentStage === 'contracting' }
   );
   const hasApprovedContract = (linkedContract as any)?.status === 'approved' || (linkedContract as any)?.status === 'active';
+
+  // التحقق من اكتمال تحديد نوع التأمين لجميع الموردين لبرنامج سدانة
+  const isSedanaProcurementComplete = useMemo(() => {
+    if (request?.programType !== 'sedana') return false;
+    let pData: any = request?.programData;
+    if (typeof pData === 'string') {
+      try { pData = JSON.parse(pData); } catch { pData = {}; }
+    }
+    const proc = pData?.sedanaProcurement;
+    const suppliersAlloc = proc?.suppliersAllocation || {};
+    
+    // جمع كل الموردين المسند إليهم بنود
+    const supplierKeys = new Set<string>();
+    if (proc?.itemSupplierMap && Object.keys(proc.itemSupplierMap).length > 0) {
+      Object.values(proc.itemSupplierMap).forEach((sup: any) => {
+        if (sup?.supplierName && sup.supplierName !== 'لم يحدد بعد' && sup.supplierName !== 'غير محدد') {
+          supplierKeys.add(sup.supplierId ? `sup_${sup.supplierId}` : `name_${sup.supplierName}`);
+        }
+      });
+    } else if (Array.isArray(pData?.awardedItemVendors)) {
+      pData.awardedItemVendors.forEach((a: any) => {
+        if (a?.supplierName && a.supplierName !== 'لم يحدد بعد') {
+          supplierKeys.add(a.supplierId ? `sup_${a.supplierId}` : `name_${a.supplierName}`);
+        }
+      });
+    }
+
+    if (supplierKeys.size === 0) return false;
+
+    return Array.from(supplierKeys).every((key) => {
+      const method = suppliersAlloc[key];
+      return Boolean(method && ['contract', 'purchase_order', 'csr_letter'].includes(method));
+    });
+  }, [request]);
+
+  // Fetch all contracts linked to this request (for multi-contract/Sedana requests)
+  const { data: requestContractsList = [] } = trpc.contracts.getAllByRequestId.useQuery(
+    { requestId },
+    { enabled: !!requestId && request?.currentStage === 'contracting' }
+  );
+
+  // قائمة الموردين الذين تم تحديد نوع التأمين لهم كـ "عقد" لبرنامج سدانة
+  const contractSuppliers = useMemo(() => {
+    if (request?.programType !== 'sedana') return [];
+    let pData: any = request?.programData;
+    if (typeof pData === 'string') {
+      try { pData = JSON.parse(pData); } catch { pData = {}; }
+    }
+    const proc = pData?.sedanaProcurement;
+    const suppliersAlloc = proc?.suppliersAllocation || {};
+    const itemsAlloc = proc?.itemsAllocation || {};
+
+    const list: Array<{ supplierId?: number; supplierName: string; key: string }> = [];
+    const seen = new Set<string>();
+
+    if (proc?.itemSupplierMap && Object.keys(proc.itemSupplierMap).length > 0) {
+      Object.entries(proc.itemSupplierMap).forEach(([itemId, sup]: [string, any]) => {
+        if (sup?.supplierName && sup.supplierName !== 'لم يحدد بعد' && sup.supplierName !== 'غير محدد') {
+          const key = sup.supplierId ? `sup_${sup.supplierId}` : `name_${sup.supplierName}`;
+          if ((suppliersAlloc[key] === 'contract' || itemsAlloc[itemId] === 'contract') && !seen.has(key)) {
+            seen.add(key);
+            list.push({
+              supplierId: sup.supplierId,
+              supplierName: sup.supplierName,
+              key,
+            });
+          }
+        }
+      });
+    } else if (Array.isArray(pData?.awardedItemVendors)) {
+      pData.awardedItemVendors.forEach((a: any) => {
+        if (a?.supplierName && a.supplierName !== 'لم يحدد بعد') {
+          const key = a.supplierId ? `sup_${a.supplierId}` : `name_${a.supplierName}`;
+          if ((suppliersAlloc[key] === 'contract' || itemsAlloc[String(a.boqItemId)] === 'contract') && !seen.has(key)) {
+            seen.add(key);
+            list.push({
+              supplierId: a.supplierId,
+              supplierName: a.supplierName,
+              key,
+            });
+          }
+        }
+      });
+    }
+
+    return list;
+  }, [request]);
 
   // Fetch final report for this request
   const { data: finalReports } = trpc.finalReports.getByRequestId.useQuery(
@@ -427,6 +676,10 @@ export default function RequestDetailsNew() {
     { enabled: !!request }
   );
   const hasBoqItems = boqResult?.items && boqResult.items.length > 0;
+  const unpricedBoqItems = useMemo(() => {
+    return (boqResult?.items || []).filter((it: any) => !it.unitPrice || parseFloat(it.unitPrice) <= 0);
+  }, [boqResult]);
+  const isSedanaBoqPricingComplete = request?.programType !== 'sedana' || (hasBoqItems && unpricedBoqItems.length === 0);
 
   // إجمالي جدول الكميات المحسوب
   const boqTotal = useMemo(() => {
@@ -438,6 +691,54 @@ export default function RequestDetailsNew() {
     }, 0);
   }, [boqResult]);
 
+  // تحليل وفرز ملاحظات مراجعة المعلومات والمرفقات لتظهر الأحدث أولاً
+  const parsedReviewNotes = useMemo(() => {
+    if (!request?.reviewNotes || !request.reviewNotes.trim()) return [];
+    
+    const rawText = request.reviewNotes;
+    const rawEntries = rawText.split(/(?:^|\n)(?=•\s)/g).map((s: string) => s.trim()).filter(Boolean);
+    
+    const parseArabicDateToTimestamp = (dateStr: string): number => {
+      if (!dateStr) return 0;
+      try {
+        const parts = dateStr.trim().match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\s+(\d{1,2}):(\d{1,2})\s*(م|ص|AM|PM)?/i);
+        if (parts) {
+          let [_, y, m, d, h, min, ampm] = parts;
+          let hour = parseInt(h, 10);
+          if ((ampm === 'م' || ampm?.toUpperCase() === 'PM') && hour < 12) hour += 12;
+          if ((ampm === 'ص' || ampm?.toUpperCase() === 'AM') && hour === 12) hour = 0;
+          return new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10), hour, parseInt(min, 10)).getTime();
+        }
+      } catch (e) {}
+      return 0;
+    };
+
+    const parsed = rawEntries.map((entry: string, idx: number) => {
+      const match = entry.match(/^•\s*([^(]+?)\s*\(([^)]+)\):\s*([\s\S]*)$/);
+      if (match) {
+        const author = match[1].trim();
+        const date = match[2].trim();
+        const content = match[3].trim();
+        const timestamp = parseArabicDateToTimestamp(date);
+        return { id: idx, author, date, content, timestamp };
+      }
+      return {
+        id: idx,
+        author: null,
+        date: null,
+        content: entry.replace(/^•\s*/, '').trim(),
+        timestamp: 0,
+      };
+    });
+
+    // فرز الملاحظات بحيث تظهر الأحدث في الأعلى دائماً
+    const hasTimestamps = parsed.some((p: any) => p.timestamp > 0);
+    if (hasTimestamps) {
+      return parsed.sort((a: any, b: any) => b.timestamp - a.timestamp);
+    }
+    return parsed.reverse();
+  }, [request?.reviewNotes]);
+
   // حالات نموذج التزام طالب الخدمة
   const [commitmentFormOpen, setCommitmentFormOpen] = useState(false);
   const [commitmentFormMode, setCommitmentFormMode] = useState<'edit' | 'print_preview'>('edit');
@@ -448,46 +749,105 @@ export default function RequestDetailsNew() {
     additionalTerms: ""
   });
 
+  const saveCommitmentMutation = trpc.requests.saveCommitmentFormData.useMutation({
+    onSuccess: () => {
+      utils.requests.getById.invalidate({ id: requestId });
+    },
+    onError: (err) => {
+      console.error("Failed to save commitment form data:", err);
+    }
+  });
+
+  const handleSaveCommitmentData = (dataToSave?: typeof commitmentFormData) => {
+    const data = dataToSave || commitmentFormData;
+    try {
+      localStorage.setItem(`commitment_form_${requestId}`, JSON.stringify(data));
+    } catch (e) {}
+
+    if (requestId) {
+      saveCommitmentMutation.mutate({
+        requestId,
+        commitmentFormData: {
+          title: data.title,
+          expectedCost: data.expectedCost,
+          terms: data.terms,
+          additionalTerms: data.additionalTerms,
+        },
+      });
+    }
+  };
+
+  const updateCommitmentField = (field: keyof typeof commitmentFormData, val: string) => {
+    setCommitmentFormData(prev => {
+      const next = { ...prev, [field]: val };
+      try {
+        localStorage.setItem(`commitment_form_${requestId}`, JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
+  };
+
   useEffect(() => {
-    if (commitmentFormOpen && request) {
-      let formattedConditions = "";
-      const rawConditions = (request as any).programConditions;
-      if (rawConditions) {
-        try {
-          let parsed: any = null;
-          if (typeof rawConditions === 'string') {
-            parsed = JSON.parse(rawConditions);
-          } else {
-            parsed = rawConditions;
-          }
-          if (Array.isArray(parsed)) {
-            formattedConditions = parsed.map((c: any, index: number) => `${index + 1}. ${c}`).join("\n");
-          } else if (typeof parsed === 'object' && parsed !== null) {
-            formattedConditions = JSON.stringify(parsed, null, 2);
-          } else {
-            formattedConditions = String(parsed);
-          }
-        } catch (e) {
+    if (!request) return;
+
+    let pData: any = (request as any).programData;
+    while (typeof pData === 'string') {
+      try {
+        pData = JSON.parse(pData);
+      } catch {
+        break;
+      }
+    }
+    const dbCommitment = pData?.commitmentFormData;
+
+    let localDraft: any = null;
+    try {
+      const stored = localStorage.getItem(`commitment_form_${requestId}`);
+      if (stored) localDraft = JSON.parse(stored);
+    } catch (e) {}
+
+    let formattedConditions = "";
+    const rawConditions = (request as any).programConditions;
+    if (rawConditions) {
+      try {
+        let parsed: any = null;
+        if (typeof rawConditions === 'string') {
+          parsed = JSON.parse(rawConditions);
+        } else {
+          parsed = rawConditions;
+        }
+        if (Array.isArray(parsed)) {
+          formattedConditions = parsed.map((c: any, index: number) => `${index + 1}. ${c}`).join("\n");
+        } else if (typeof parsed === 'object' && parsed !== null) {
+          formattedConditions = JSON.stringify(parsed, null, 2);
+        } else {
           formattedConditions = String(rawConditions);
         }
+      } catch (e) {
+        formattedConditions = String(rawConditions);
       }
-
-      setCommitmentFormData(prev => ({
-        ...prev,
-        title: request.mosque?.name ? `مشروع مسجد ${request.mosque.name}` : `طلب رقم ${request.requestNumber}`,
-        expectedCost: "",
-        terms: formattedConditions || "لا يوجد شروط محددة للبرنامج.",
-      }));
-      setRequesterData({
-        name: request.requester?.name || "",
-        phone: request.requester?.phone || "",
-        email: request.requester?.email || "",
-        city: request.requester?.city || "",
-        nationalId: request.requester?.nationalId || ""
-      });
-      setCommitmentFormMode('edit');
     }
-  }, [commitmentFormOpen, request]);
+
+    const defaultTitle = request.mosque?.name ? `مشروع مسجد ${request.mosque.name}` : `طلب رقم ${request.requestNumber}`;
+    const defaultTerms = formattedConditions || "لا يوجد شروط محددة للبرنامج.";
+
+    const sourceData = dbCommitment || localDraft;
+
+    setCommitmentFormData({
+      title: sourceData?.title !== undefined && sourceData?.title !== "" ? sourceData.title : defaultTitle,
+      expectedCost: sourceData?.expectedCost !== undefined ? String(sourceData.expectedCost) : "",
+      terms: sourceData?.terms !== undefined && sourceData?.terms !== "" ? sourceData.terms : defaultTerms,
+      additionalTerms: sourceData?.additionalTerms ?? "",
+    });
+
+    setRequesterData({
+      name: request.requester?.name || "",
+      phone: request.requester?.phone || "",
+      email: request.requester?.email || "",
+      city: request.requester?.city || "",
+      nationalId: request.requester?.nationalId || ""
+    });
+  }, [request?.id, (request as any)?.programData]);
 
   const handlePrintCommitment = () => {
     window.print();
@@ -500,17 +860,40 @@ export default function RequestDetailsNew() {
   );
   const hasApprovedQuotation = quotationsResult?.quotations?.some((q: any) => q.status === 'accepted' || q.status === 'approved');
 
+  // التحقق من اكتمال الترسية لجميع بنود سدانة
+  const isSedanaFullyAwarded = useMemo(() => {
+    if (request?.programType !== 'sedana') return !!hasApprovedQuotation;
+    let pData: any = {};
+    try {
+      pData = typeof request.programData === 'string' ? JSON.parse(request.programData) : (request.programData || {});
+    } catch (_) {
+      pData = {};
+    }
+    const awarded = pData?.awardedItemVendors;
+    const items = boqResult?.items || [];
+    if (items.length > 0) {
+      if (Array.isArray(awarded) && awarded.length >= items.length) {
+        return true;
+      }
+      const allPriced = items.every((it: any) => parseFloat(String(it.unitPrice || 0)) > 0);
+      if (allPriced && (hasApprovedQuotation || (Array.isArray(awarded) && awarded.length > 0))) return true;
+    }
+    return !!hasApprovedQuotation && isSedanaBoqPricingComplete;
+  }, [request?.programType, request?.programData, boqResult?.items, hasApprovedQuotation, isSedanaBoqPricingComplete]);
+
   // Check disbursement request status for donation opportunity
   const { data: disbursementStatus } = trpc.disbursements.checkRequestDisbursementStatus.useQuery(
     { requestId },
     { enabled: !!requestId && request?.currentStage === 'execution' && request?.technicalEvalDecision === 'convert_to_donation' }
   );
-  const isDonationDisbursementApproved = !!disbursementStatus?.hasApprovedDisbursement;
+  const isDonationDisbursementExecuted = !!disbursementStatus?.hasExecutedDisbursement;
+  const isDonationDisbursementApproved = isDonationDisbursementExecuted;
 
   // Mutations
   const updateStageMutation = trpc.requests.updateStage.useMutation({
     onSuccess: () => {
       utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
       toast.success("تم الانتقال إلى المرحلة التالية بنجاح");
     },
     onError: (error) => {
@@ -518,10 +901,86 @@ export default function RequestDetailsNew() {
     },
   });
 
+  // حالات ونماذج سير عمل إغلاق الطلب (بموافقة المدير التنفيذي)
+  const [showCloseRequestModal, setShowCloseRequestModal] = useState(false);
+  const [adminClosureType, setAdminClosureType] = useState<'apology' | 'rejection' | 'other' | 'external_payment'>('apology');
+  const [externalPaymentProof, setExternalPaymentProof] = useState("");
+  const adminClosureCategories = [...CLOSURE_CATEGORIES, {
+    id: 'external_payment' as const,
+    label: isEn ? "Direct payment outside the portal" : "سداد مباشر خارج البوابة",
+    desc: isEn ? "Document payment to the supplier for executive review" : "توثيق السداد للمورد للمراجعة عند الاعتماد",
+  }];
+  const [adminClosureReason, setAdminClosureReason] = useState("");
+  const [showConfirmCloseModal, setShowConfirmCloseModal] = useState(false);
+  const [showRejectCloseModal, setShowRejectCloseModal] = useState(false);
+  const [closureRejectionReason, setCloseRejectionReason] = useState("");
+
+  const transferDonationMutation = trpc.requests.transferDonationBalance.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message);
+      setShowTransferDonationModal(false);
+      setTransferTargetRequestId("");
+      setTransferAmount("");
+      setTransferReason("");
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.disbursements.getActiveDonations.invalidate();
+    },
+    onError: (err) => {
+      toast.error(formatErrorMessage(err, "فشل ترحيل مبلغ التبرع"));
+    },
+  });
+
+  const requestCloseMutation = trpc.requests.requestClose.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message);
+      setShowCloseRequestModal(false);
+      setAdminClosureType('apology');
+      setAdminClosureReason("");
+      setExternalPaymentProof("");
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
+      utils.requests.getPendingClosureCount.invalidate();
+    },
+    onError: (error) => {
+      toast.error(formatErrorMessage(error, "فشل طلب إغلاق الطلب"));
+    },
+  });
+
+  const confirmCloseMutation = trpc.requests.confirmClose.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message);
+      setShowConfirmCloseModal(false);
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
+      utils.requests.getPendingClosureCount.invalidate();
+      utils.projects.getAll.invalidate();
+      utils.disbursements.getActiveDonations.invalidate();
+    },
+    onError: (error) => {
+      toast.error(formatErrorMessage(error, "فشل تأكيد إغلاق الطلب"));
+    },
+  });
+
+  const rejectCloseMutation = trpc.requests.rejectClose.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message);
+      setShowRejectCloseModal(false);
+      setCloseRejectionReason("");
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
+      utils.requests.getPendingClosureCount.invalidate();
+      utils.projects.getAll.invalidate();
+      utils.disbursements.getActiveDonations.invalidate();
+    },
+    onError: (error) => {
+      toast.error(formatErrorMessage(error, "يرجى كتابة سبب وتوجيه واضح لرفض الإغلاق (3 أحرف على الأقل)"));
+    },
+  });
 
   const addCommentMutation = trpc.requests.addComment.useMutation({
     onSuccess: () => {
       utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.getUnreadCommentsCount.invalidate({ requestId });
       toast.success("تم إضافة التعليق بنجاح");
     },
     onError: (error) => {
@@ -584,20 +1043,140 @@ export default function RequestDetailsNew() {
     },
   });
 
-  // تحديث تلقائي للمرحلة عند وجود عقد معتمد
+  // ====== الرجوع للمرحلة السابقة (قبل بلوغ التعاقد) ======
+  const [showRevertStageModal, setShowRevertStageModal] = useState(false);
+
+  const revertStageMutation = trpc.requests.revertStage.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message);
+      setShowRevertStageModal(false);
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.requests.search.invalidate();
+      utils.fieldVisits.getVisit.invalidate({ requestId });
+      utils.fieldVisits.getBusySlots.invalidate();
+      utils.disbursements.checkRequestDisbursementStatus.invalidate({ requestId });
+      utils.disbursements.getActiveDonations.invalidate();
+    },
+    onError: (error) => {
+      toast.error(error.message || "حدث خطأ أثناء الرجوع للمرحلة السابقة");
+    },
+  });
+
+  // المراحل التي يُسمح فيها بالرجوع (قبل التعاقد، وفي سدانة قبل التشغيل والتنفيذ) — محصورة بالمدير العام فقط (super_admin)
+  const canRevertStage = useMemo(() => {
+    if (!request || user?.role !== 'super_admin') return false;
+    return isStageRevertable({
+      currentStage: request.currentStage,
+      programType: request.programType,
+      requestTrack: request.requestTrack,
+      technicalEvalDecision: request.technicalEvalDecision,
+      hasDonationDisbursementRequest: Boolean(disbursementStatus?.hasDisbursementRequest),
+    });
+  }, [request, user?.role, disbursementStatus?.hasDisbursementRequest]);
+
+  // ====== إدارة الزيارة الميدانية وتعديل الجدولة وحذف التقرير ======
+  const [showDeleteReportConfirm, setShowDeleteReportConfirm] = useState(false);
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+  const [rescheduleData, setRescheduleData] = useState({
+    assignedUserId: "",
+    visitDate: "",
+    visitTime: "",
+    notes: "",
+  });
+
+  const deleteReportMutation = trpc.fieldVisits.deleteReport.useMutation({
+    onSuccess: (data) => {
+      toast.success(data.message || "تم حذف تقرير الزيارة الميدانية بنجاح");
+      setShowDeleteReportConfirm(false);
+      setFieldVisitReportOpen(false);
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.fieldVisits.getVisit.invalidate({ requestId });
+    },
+    onError: (error) => {
+      toast.error(error.message || "حدث خطأ أثناء حذف تقرير الزيارة");
+    },
+  });
+
+  const rescheduleVisitMutation = trpc.fieldVisits.scheduleVisit.useMutation({
+    onSuccess: () => {
+      toast.success("تم تحديث موعد الزيارة وتعيين المسؤول بنجاح");
+      setShowRescheduleModal(false);
+      utils.requests.getById.invalidate({ id: requestId });
+      utils.fieldVisits.getVisit.invalidate({ requestId });
+      utils.fieldVisits.getBusySlots.invalidate();
+    },
+    onError: (error) => {
+      toast.error(error.message || "حدث خطأ أثناء تحديث موعد الزيارة");
+    },
+  });
+
+  const { data: allStaffUsers } = trpc.users.getStaffUsers.useQuery(undefined, {
+    enabled: showRescheduleModal || request?.currentStage === 'field_visit',
+  });
+  const fieldStaffUsers = useMemo(() => {
+    return allStaffUsers?.filter((u: any) => 
+      u.role === "field_team" || (u.permissions && u.permissions.includes("requests.manage_as_field_team")) || ["super_admin", "system_admin", "projects_office"].includes(u.role)
+    ) || [];
+  }, [allStaffUsers]);
+
+  const { data: rescheduleBusySlots = [] } = trpc.fieldVisits.getBusySlots.useQuery(
+    {
+      userId: Number(rescheduleData.assignedUserId),
+      date: rescheduleData.visitDate,
+      excludeRequestId: requestId,
+    },
+    {
+      enabled: !!rescheduleData.assignedUserId && !!rescheduleData.visitDate && showRescheduleModal,
+    }
+  );
+
+  const FIELD_VISIT_TIME_SLOTS = [
+    "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00"
+  ];
+
+  const handleOpenRescheduleModal = () => {
+    const currentAssigned = fieldVisit?.assignedTo || request?.fieldVisitAssignedTo || "";
+    let formattedDate = "";
+    if (fieldVisit?.scheduledDate) {
+      formattedDate = new Date(fieldVisit.scheduledDate).toISOString().split('T')[0];
+    } else if (request?.fieldVisitScheduledDate) {
+      formattedDate = new Date(request.fieldVisitScheduledDate).toISOString().split('T')[0];
+    }
+    const currentTime = fieldVisit?.scheduledTime || request?.fieldVisitScheduledTime || "";
+    setRescheduleData({
+      assignedUserId: currentAssigned ? String(currentAssigned) : "",
+      visitDate: formattedDate,
+      visitTime: currentTime,
+      notes: fieldVisit?.scheduleNotes || "",
+    });
+    setShowRescheduleModal(true);
+  };
+
+  // تحديث تلقائي للمرحلة عند وجود عقد معتمد (للمشاريع العادية فقط)
   useEffect(() => {
-    if (request?.currentStage === 'contracting' && linkedContract && !updateStageMutation.isPending) {
+    if (request?.currentStage === 'contracting' && request?.programType !== 'sedana' && linkedContract && !updateStageMutation.isPending) {
       const contract = linkedContract as any;
       if (contract.status === 'approved' || contract.status === 'active') {
+        if (request?.closureStatus === 'pending_confirmation') return;
         console.log('[Request Workflow] Approved contract detected, transitioning to execution stage');
         updateStageMutation.mutate({ requestId, newStage: 'execution' as any });
       }
     }
-  }, [request?.currentStage, linkedContract, updateStageMutation.isPending, requestId]);
+  }, [request?.currentStage, request?.programType, linkedContract, updateStageMutation.isPending, requestId]);
 
   // Handler for stage transition
   const handleStageTransition = () => {
     if (!request || !activeAction) return;
+    
+    if (request.closureStatus === 'pending_confirmation') {
+      toast.error(isEn ? "Cannot progress request stages while awaiting closure confirmation" : "لا يمكن الانتقال بين المراحل أو متابعة الطلب أثناء انتظار قرار إغلاق الطلب من المدير التنفيذي");
+      return;
+    }
+
+    if (request.programType === 'sedana' && !canManageSedana) {
+      toast.error("ليس لديك صلاحية إدارة طلب سدانة للتنقل بين المراحل");
+      return;
+    }
     
     // إذا كان هناك openModal أو كان المسار يحتوي على /boq، افتح نافذة منبثقة
     if ((activeAction.actionButton as any)?.openModal === 'boq' || activeAction.actionButton?.redirectUrl?.includes('/boq')) {
@@ -620,9 +1199,16 @@ export default function RequestDetailsNew() {
     // إذا كان الطلب في مرحلة التقييم المالي، تحقق من اعتماد عرض سعر قبل الانتقال للتعاقد
     if (request.currentStage === 'financial_eval_and_approval') {
       const nextStage = getNextStage(request.currentStage);
-      if (nextStage === 'contracting' && !hasApprovedQuotation) {
-        toast.error("لا يمكن الانتقال إلى مرحلة التعاقد قبل اعتماد عرض سعر");
-        return;
+      if (nextStage === 'contracting') {
+        if (request.programType === 'sedana') {
+          if (!isSedanaFullyAwarded) {
+            toast.error("لا يمكن الانتقال لمرحلة اعتماد نوع التوريد إلا بعد اعتماد وترسية عروض الأسعار لجميع البنود");
+            return;
+          }
+        } else if (!hasApprovedQuotation) {
+          toast.error("لا يمكن الانتقال إلى مرحلة التعاقد قبل اعتماد عرض سعر");
+          return;
+        }
       }
     }
 
@@ -637,12 +1223,31 @@ export default function RequestDetailsNew() {
     }
     
     // إذا لم يكن هناك redirectUrl، انتقل إلى المرحلة التالية
-    const nextStage = getNextStage(request.currentStage);
+    const nextStage = activeAction?.actionButton?.nextStage || getNextStage(request.currentStage, request.requestTrack || undefined, request.programType || undefined);
     if (!nextStage) {
       toast.error("لا توجد مرحلة تالية");
       return;
     }
+
+    // حصر إغلاق الطلب بمدير النظام وتوجيهه لطلب الاعتماد من المدير التنفيذي
+    if (nextStage === 'closed') {
+      if (!isAdmin) {
+        toast.error("إغلاق الطلب محصور بمدير النظام/المدير العام فقط");
+        return;
+      }
+      setShowCloseRequestModal(true);
+      return;
+    }
     
+    // التحقق من اكتمال تحديد نوع التأمين لبرنامج سدانة
+    if (request.programType === 'sedana' && request.currentStage === 'contracting') {
+      if (!isSedanaProcurementComplete) {
+        toast.error("لا يمكن الانتقال للمرحلة التالية إلا بعد تحديد نوع التوريد لجميع الموردين في صفحة اعتماد التوريد");
+        setLocation(`/requests/${requestId}/procurement`);
+        return;
+      }
+    }
+
     // السماح بتجاوز شروط التعاقد عند وجود مسودة عقد لجميع الطلبات
     const skipPrerequisites = request.currentStage === 'contracting';
     
@@ -653,21 +1258,31 @@ export default function RequestDetailsNew() {
     });
   };
 
-  // Get workflow based on request track
-  const rawWorkflow = request ? getWorkflowForRequest(request.requestTrack || 'standard') : WORKFLOW_STEPS;
+  // Get workflow based on request track & program type
+  const rawWorkflow = request
+    ? getWorkflowForRequest(request.requestTrack || 'standard', request.programType || undefined)
+    : WORKFLOW_STEPS;
   const workflow = request?.technicalEvalDecision === 'convert_to_donation'
-    ? [
-        { id: "submitted", label: "تقديم الطلب", order: 1 },
-        { id: "initial_review", label: "المراجعة الأولية", order: 2 },
-        { id: "field_visit", label: "الزيارة الميدانية", order: 3 },
-        { id: "technical_eval", label: "التقييم الفني", order: 4 },
-        { id: "execution", label: "التنفيذ", order: 5 },
-        { id: "closed", label: "الإغلاق", order: 6 },
-      ]
+    ? (request?.programType === 'sedana'
+        ? [
+            { id: "submitted", label: "تقديم الطلب", order: 1 },
+            { id: "initial_review", label: "دراسة وتدقيق الاحتياج", order: 2 },
+            { id: "execution", label: "التشغيل والتنفيذ", order: 3 },
+            { id: "closed", label: "الإغلاق", order: 4 },
+          ]
+        : [
+            { id: "submitted", label: "تقديم الطلب", order: 1 },
+            { id: "initial_review", label: "المراجعة الأولية", order: 2 },
+            { id: "field_visit", label: "الزيارة الميدانية", order: 3 },
+            { id: "technical_eval", label: "التقييم الفني", order: 4 },
+            { id: "execution", label: "التنفيذ", order: 5 },
+            { id: "closed", label: "الإغلاق", order: 6 },
+          ]
+      )
     : rawWorkflow;
 
   // Get next stage
-  const getNextStage = (currentStage: string) => {
+  const getNextStage = (currentStage: string, _track?: string, _programType?: string) => {
     const currentIndex = workflow.findIndex((s) => s.id === currentStage);
     if (currentIndex === -1 || currentIndex === workflow.length - 1) return null;
     return workflow[currentIndex + 1].id;
@@ -698,14 +1313,26 @@ export default function RequestDetailsNew() {
     );
   }
 
+  const donationOpportunity = request.donationOpportunity;
+  const donationBalance = Number(donationOpportunity?.collectedAmount || 0);
+  const transferTargets = request.siblingMosqueRequests.filter((sibling) =>
+    sibling.isActive && sibling.closureStatus !== "pending_confirmation" &&
+    (!sibling.donationOpportunity || sibling.donationOpportunity.status === "active")
+  );
+  const canTransferDonation = canManageDonationBalance(user?.role) &&
+    donationOpportunity?.status !== "completed" && donationBalance > 0 && transferTargets.length > 0;
+
+  function openDonationTransfer() {
+    setTransferTargetRequestId("");
+    setTransferAmount(String(donationBalance));
+    setTransferReason("");
+    setTransferCloseSource(false);
+    setShowTransferDonationModal(true);
+  }
+
   // تحديد ما إذا كان المستخدم مستفيداً
   const isRequester = user?.role === 'service_requester';
-
-  const userRole = user?.role ?? "";
-  const isBaseRole = Boolean(userRole && Object.prototype.hasOwnProperty.call(BASE_ROLE_PERMISSIONS, userRole));
-  const hasCustomRole = !!(user as any)?.customRole || (!!userRole && !isBaseRole);
-  const userPermissions: string[] = (user as any)?.permissions ?? [];
-  const hasViewDetailsPermission = user?.role === 'super_admin' || user?.role === 'system_admin' || userPermissions.includes("requests.view_details");
+  const hasViewDetailsPermission = userPermissions.includes("requests.view_details");
   const isDirectQuickRequest = request?.requestTrack === 'quick_response' && request?.currentStage === 'closed';
   const showQuickRequestLayout = !!isDirectQuickRequest;
   const isFieldTeam = ((user?.role as string) === 'field_team' || userPermissions.includes("requests.manage_as_field_team")) && !userPermissions.includes("requests.view_details");
@@ -722,8 +1349,8 @@ export default function RequestDetailsNew() {
     (userPermissions.includes("requests.view_details") && !['financial', 'financial_manager', 'corporate_comm'].includes(user.role))
   );
 
-  // Get active action - لا تُظهر الإجراءات الإدارية للمستفيد إلا إذا كان الطلب مغلقاً أو في مرحلة الاستلام
-  let activeAction = (isRequester && !['handover', 'closed'].includes(request.currentStage))
+  // Get active action - لا تُظهر الإجراءات الإدارية للمستفيد
+  let activeAction = isRequester
     ? null
     : getActiveAction(request.currentStage, user?.role, {
         assignedTo: request.assignedTo,
@@ -731,6 +1358,7 @@ export default function RequestDetailsNew() {
         requestTrack: request.requestTrack,
         quickReports: request.quickReports,
         userPermissions,
+        programType: request.programType,
       });
 
   // تخصيص الإجراء النشط للمشروع المغلق أو المرفوض
@@ -747,7 +1375,7 @@ export default function RequestDetailsNew() {
       } as any,
       canPerformAction: true,
     };
-  } else if (activeAction && request.currentStage === 'closed') {
+  } else if (activeAction && request.currentStage === 'closed' && !isRequester) {
     activeAction = {
       ...activeAction,
       title: "المشروع مكتمل",
@@ -763,9 +1391,16 @@ export default function RequestDetailsNew() {
   } else if (activeAction && request.currentStage === 'execution' && request.technicalEvalDecision === 'convert_to_donation') {
     activeAction = {
       ...activeAction,
-      title: "بانتظار صرف المبلغ للمستفيد",
-      description: "يرجى متابعة صرف المبلغ المستهدف للمستفيد من خلال طلبات الصرف المرتبطة بفرصة التبرع. بعد إتمام كامل الصرف، يمكنك الانتقال إلى مرحلة الاستلام والإغلاق.",
-      actionButton: undefined,
+      title: isDonationDisbursementExecuted ? "أمر الصرف منفذ - جاهز للإغلاق" : "بانتظار تنفيذ أمر الصرف",
+      description: isDonationDisbursementExecuted
+        ? "تم تنفيذ أمر الصرف المرتبط بفرصة التبرع بنجاح. يمكنك الآن الانتقال إلى مرحلة إغلاق الطلب."
+        : "يرجى متابعة صرف المبلغ للمستفيد من خلال أوامر الصرف. لا يمكن إغلاق الطلب إلا بعد أن تصبح حالة أمر الصرف 'منفذ'.",
+      actionButton: (isDonationDisbursementExecuted && isAdmin) ? {
+        label: "إغلاق الطلب",
+        onClick: () => updateStageMutation.mutate({ requestId, newStage: 'closed' as any }),
+        disabled: updateStageMutation.isPending,
+      } as any : undefined,
+      canPerformAction: isDonationDisbursementExecuted && isAdmin,
     };
   } else if (activeAction && ['technical_eval', 'execution'].includes(request.currentStage) && request.status === 'suspended' && isManagementUser) {
     activeAction = null;
@@ -847,7 +1482,7 @@ export default function RequestDetailsNew() {
   }
 
   // Override active action for contracting stage based on contract status
-  if (request.currentStage === 'contracting' && activeAction && linkedContract) {
+  if (request.currentStage === 'contracting' && activeAction && linkedContract && request.programType !== 'sedana') {
     const contract = linkedContract as any;
     if (contract.status === 'approved' || contract.status === 'active') {
       activeAction = {
@@ -894,31 +1529,53 @@ export default function RequestDetailsNew() {
     }
   }
 
+  // تخصيص الإجراء النشط لمرحلة اعتماد نوع التوريد لبرنامج سدانة
+  if (request.currentStage === 'contracting' && request.programType === 'sedana' && activeAction) {
+    activeAction = {
+      ...activeAction,
+      title: 'اعتماد نوع التوريد',
+      description: isSedanaProcurementComplete
+        ? 'تم تحديد نوع التوريد لجميع الموردين بنجاح. يمكنك الآن الانتقال للمرحلة التالية بالضغط على زر "الانتقال للمرحلة التالية".'
+        : 'يرجى تحديد نوع التوريد لكل مورد في صفحة التوريد، لا يمكن الانتقال للمرحلة التالية إلا بعد تحديد نوع التوريد لجميع الموردين.',
+      icon: 'FileSignature' as any,
+      iconColor: 'text-cyan-600',
+      actionButton: {
+        label: 'تحديد نوع التوريد',
+        onClick: () => setLocation(`/requests/${requestId}/procurement`),
+      } as any,
+      canPerformAction: true,
+    };
+  }
+
   // Override active action for field_visit stage based on field visit status
+  const isVisitScheduled = !!fieldVisit?.scheduledAt;
+  const isReportSubmitted = !!fieldVisit?.reportSubmitted;
+  const hasFieldReport = (request?.fieldReports && request.fieldReports.length > 0) || isReportSubmitted;
+
   if (request.currentStage === 'field_visit' && activeAction) {
-    if (!fieldVisit?.scheduledDate && !request?.fieldVisitScheduledDate) {
-      // لم يتم الجدولة بعد
+    if (!isVisitScheduled) {
+      // لم يتم تعيين المسؤول / جدولة الزيارة بعد (أو تم الرجوع لهذه الخطوة)
       activeAction = {
         ...activeAction,
-        title: 'جدولة الزيارة الميدانية',
-        description: 'تحديد موعد الزيارة الميدانية',
+        title: 'تعيين مسؤول الزيارة الميدانية',
+        description: 'تحديد موعد الزيارة الميدانية وتعيين المسؤول',
         actionButton: {
-          label: 'جدولة الزيارة الميدانية',
+          label: 'تعيين مسؤول الزيارة الميدانية',
           redirectUrl: '/field-visits/schedule/:requestId',
         },
         canPerformAction: !isFieldTeam,
       };
-    } else if (!fieldVisit?.reportSubmitted) {
-      // تم الجدولة، الآن يجب رفع التقرير
+    } else if (!isReportSubmitted) {
+      // تم الجدولة وتعيين المسؤول، الآن يجب رفع التقرير
       activeAction = {
         ...activeAction,
         title: 'رفع تقرير الزيارة الميدانية',
-        description: 'رفع تقرير المعاينة الميدانية',
+        description: 'رفع تقرير المعاينة الميدانية من قبل الفريق الميداني أو المسؤول',
         actionButton: {
-          label: 'رفع التقرير',
+          label: (request?.fieldReports && request.fieldReports.length > 0) ? 'تعديل / رفع تقرير الزيارة الميدانية' : 'رفع تقرير الزيارة الميدانية',
           redirectUrl: '/field-visits/report/:requestId',
         },
-        canPerformAction: isFieldTeam || userPermissions.includes("requests.manage_as_field_team") || user?.role === 'field_team',
+        canPerformAction: Boolean(isFieldTeam || userPermissions.includes("requests.manage_as_field_team") || user?.role === 'field_team' || isAdmin || isManagementUser),
       };
     } else {
       if (isFieldTeam) {
@@ -937,7 +1594,7 @@ export default function RequestDetailsNew() {
         activeAction = {
           ...activeAction,
           title: 'الانتقال للمرحلة التالية',
-          description: 'تم إكمال جميع إجراءات الزيارة الميدانية',
+          description: 'تم إكمال جميع إجراءات الزيارة الميدانية ورفع التقرير بنجاح',
           actionButton: {
             label: 'الانتقال للتقييم الفني',
             redirectUrl: undefined, // سيستخدم handleStageTransition الافتراضي
@@ -948,9 +1605,8 @@ export default function RequestDetailsNew() {
     }
   }
 
-  // Override active action for field_team if they have submitted the report (regardless of currentStage)
-  const hasFieldReport = request?.fieldReports && request.fieldReports.length > 0;
-  if (isFieldTeam && (hasFieldReport || fieldVisit?.reportSubmitted)) {
+  // Override active action for field_team if they have submitted the report (regardless of currentStage, except submitted and initial_review)
+  if (isFieldTeam && isReportSubmitted && !['submitted', 'initial_review'].includes(request.currentStage)) {
     activeAction = {
       stage: request.currentStage,
       title: 'تم تقديم تقرير الزيارة الميدانية',
@@ -971,11 +1627,12 @@ export default function RequestDetailsNew() {
   const latestQuickReport = request.quickReports && request.quickReports.length > 0
     ? request.quickReports[request.quickReports.length - 1]
     : null;
+  const isQuickReportSubmitted = !!latestQuickReport && latestQuickReport.status !== 'draft' && latestQuickReport.status !== 'reverted';
 
   const canPerformQuickResponse = (user?.role as string) === 'quick_response' || userPermissions.includes("requests.manage_as_quick_response");
 
   // Override active action for quick_response user if they have submitted the report (regardless of currentStage)
-  if (canPerformQuickResponse && latestQuickReport) {
+  if (canPerformQuickResponse && isQuickReportSubmitted) {
     if (!hasViewDetailsPermission) {
       activeAction = {
         stage: request.currentStage,
@@ -991,9 +1648,9 @@ export default function RequestDetailsNew() {
         canPerformAction: true,
       };
     }
-  } else if (canPerformQuickResponse) {
-    // If they haven't submitted the report yet, they can only do it if the request is in execution stage and has quick_response track
-    if (request.currentStage === 'execution' && request.requestTrack === 'quick_response') {
+  } else if (canPerformQuickResponse || isManagementUser) {
+    // If they haven't submitted the report yet (or reverted), they can only do it if the request is in execution stage and has quick_response track
+    if (request.currentStage === 'execution' && request.requestTrack === 'quick_response' && !isQuickReportSubmitted) {
       activeAction = {
         stage: 'execution',
         title: 'تقديم تقرير الاستجابة السريعة',
@@ -1001,13 +1658,13 @@ export default function RequestDetailsNew() {
         icon: 'Zap',
         iconColor: 'text-purple-600',
         actionButton: {
-          label: 'رفع تقرير الاستجابة السريعة',
+          label: (request.quickReports && request.quickReports.length > 0) ? 'رفع تقرير الاستجابة السريعة' : 'رفع تقرير الاستجابة السريعة',
           redirectUrl: `/requests/:requestId/quick-response`,
         },
-        allowedRoles: ['quick_response', 'requests.manage_as_quick_response'],
+        allowedRoles: ['quick_response', 'requests.manage_as_quick_response', 'super_admin', 'system_admin', 'projects_office', 'project_manager'],
         canPerformAction: true,
       };
-    } else if (!hasViewDetailsPermission) {
+    } else if (canPerformQuickResponse && !hasViewDetailsPermission) {
       // In any other stage/track, they cannot perform any action (only if not admin/PM)
       activeAction = {
         stage: request.currentStage,
@@ -1043,13 +1700,40 @@ export default function RequestDetailsNew() {
   const totalPaymentsSum = projectPayments.reduce((sum: number, p: any) => sum + parseFloat(p.amount || "0"), 0);
   const totalContractsSum = projectContracts.reduce((sum: number, c: any) => sum + parseFloat(c.amount || "0"), 0);
 
+  const totalPaidPaymentsSum = projectPayments
+    .filter((p: any) => p.status === 'paid' || !!p.paidAt)
+    .reduce((sum: number, p: any) => sum + parseFloat(p.amount || "0"), 0);
+
+  const effectiveContractsSum = totalContractsSum > 0 ? totalContractsSum : (parseFloat((linkedProject as any)?.budget || "0") || 0);
+
+  const isMilestonesProject = projectContracts.some((c: any) => {
+    let sched: any = null;
+    try {
+      sched = typeof c.paymentScheduleJson === "string" ? JSON.parse(c.paymentScheduleJson) : c.paymentScheduleJson;
+    } catch (e) {}
+    return (c as any)?.paymentSystem === "milestones" || sched?.paymentSystem === "milestones";
+  }) || (linkedProject as any)?.paymentsSystem === "milestones";
+
+  const isMilestonePaidFullOrMore = isMilestonesProject && effectiveContractsSum > 0 && totalPaidPaymentsSum >= (effectiveContractsSum - 0.05);
+
   const hasPayments = projectPayments.length > 0;
   const allPaymentsPaid = hasPayments && projectPayments.every((p: any) => p.status === 'paid');
-  const paymentsMatchContracts = hasPayments && Math.abs(totalPaymentsSum - totalContractsSum) < 0.01;
-  const cannotTransitionToHandover = !allPaymentsPaid || !paymentsMatchContracts;
+  const paymentsMatchContracts = hasPayments && (Math.abs(totalPaymentsSum - totalContractsSum) < 0.01 || totalPaidPaymentsSum >= (effectiveContractsSum - 0.05));
+
+  const cannotTransitionToHandover = isMilestonesProject
+    ? !isMilestonePaidFullOrMore
+    : (!allPaymentsPaid || !paymentsMatchContracts);
 
   const completedSteps = getCompletedSteps(request.currentStage, workflow);
   const progress = getProgressPercentage(request.currentStage, workflow);
+
+  const isMultiMosque = Boolean(
+    (request as any)?.isMultiMosque ||
+    (request as any)?.project?.isMultiMosque ||
+    (linkedProject as any)?.isMultiMosque ||
+    (typeof request?.programData === 'object' && (request?.programData as any)?.isMultiMosque)
+  );
+  const multiProjectName = (request as any)?.projectName || (request as any)?.project?.name || (linkedProject as any)?.name || (typeof request?.programData === 'object' && (request?.programData as any)?.projectName);
 
   return (
     <div className="min-h-screen bg-background" dir={isEn ? "ltr" : "rtl"}>
@@ -1059,13 +1743,23 @@ export default function RequestDetailsNew() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3 sm:gap-4">
               <Link href={user?.role === "service_requester" ? "/my-requests" : "/requests"}>
-                <Button variant="ghost" size="sm" className="h-8 w-8 sm:h-9 sm:w-auto p-0 sm:px-3">
-                  <ArrowRight className={`w-4 h-4 ${isEn ? "rotate-180 mr-2" : "ml-2"}`} />
-                  <span className="hidden sm:inline">{isEn ? "Back" : "رجوع"}</span>
+                <Button 
+                  variant="ghost" 
+                  size="icon" 
+                  className="h-9 w-9 rounded-xl hover:bg-muted text-foreground transition-colors shrink-0 cursor-pointer"
+                  title={user?.role === "service_requester" ? "العودة لطلباتي" : (isEn ? "Back" : "رجوع")}
+                >
+                  <ArrowRight className={`w-5 h-5 ${isEn ? "rotate-180" : ""}`} />
                 </Button>
               </Link>
               <div className="flex items-start sm:items-center gap-3.5 sm:gap-5 min-w-0">
-                <ProgramIcon program={request.programType} className="w-10 h-10 sm:w-12 sm:h-12 flex-shrink-0 mt-0.5 sm:mt-0" />
+                {isMultiMosque ? (
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-200/60 dark:border-indigo-800/60 shadow-xs flex-shrink-0 mt-0.5 sm:mt-0" title="مشروع مباشر لعدة مساجد">
+                    <MultiMosquesIcon className="w-6 h-6 sm:w-7 sm:h-7" />
+                  </div>
+                ) : (
+                  <ProgramIcon program={request.programType} className="w-10 h-10 sm:w-12 sm:h-12 flex-shrink-0 mt-0.5 sm:mt-0" />
+                )}
                 <div className="min-w-0 space-y-1.5">
                   {/* Top Metadata Line */}
                   <div className="flex items-center gap-2 flex-wrap text-xs">
@@ -1073,14 +1767,28 @@ export default function RequestDetailsNew() {
                       {request.requestNumber}
                     </span>
 
-                    <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-md">
-                      {translateProgram(request.programType)}
-                    </span>
+                    {isMultiMosque ? (
+                      <span className="text-xs font-semibold text-indigo-800 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/60 dark:border-indigo-800/60 px-2.5 py-0.5 rounded-md">
+                        مشروع مباشر لعدة مساجد
+                      </span>
+                    ) : request.programType === 'sedana' ? (
+                      <span className="text-xs font-semibold text-cyan-800 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200/60 dark:border-cyan-800/60 px-2.5 py-0.5 rounded-md">
+                        {translateProgram(request.programType)}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-md">
+                        {translateProgram(request.programType)}
+                      </span>
+                    )}
 
                     {linkedProject && (
                       <Link href={`/projects/${linkedProject.id}`}>
                         <Button variant="outline" size="sm" className="bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 h-6 text-[11px] px-2.5 rounded-md font-medium">
-                          <Building2 className={`w-3.5 h-3.5 flex-shrink-0 ${isEn ? "mr-1" : "ml-1"}`} />
+                          {isMultiMosque ? (
+                            <MultiMosquesIcon className={`w-3.5 h-3.5 flex-shrink-0 ${isEn ? "mr-1" : "ml-1"}`} />
+                          ) : (
+                            <Building2 className={`w-3.5 h-3.5 flex-shrink-0 ${isEn ? "mr-1" : "ml-1"}`} />
+                          )}
                           <span>{isEn ? `Converted to Project (${linkedProject.projectNumber})` : `محول إلى مشروع (${linkedProject.projectNumber})`}</span>
                         </Button>
                       </Link>
@@ -1089,32 +1797,36 @@ export default function RequestDetailsNew() {
 
                   {/* Main Title */}
                   <h1 className="text-lg sm:text-2xl font-black text-foreground tracking-tight leading-tight">
-                    {request.programType === "bunyan" 
-                      ? (isEn ? `Request ${request.requester?.name || ""}` : `طلب ${request.requester?.name || ""}`)
-                      : (isEn 
-                          ? (request.mosque?.name?.trim().toLowerCase().startsWith("mosque") ? `Request for ${request.mosque?.name}` : `Request for Mosque ${request.mosque?.name || ""}`)
-                          : (request.mosque?.name?.trim().startsWith("مسجد") ? `طلب ${request.mosque?.name}` : `طلب مسجد ${request.mosque?.name || ""}`))}
+                    {isMultiMosque
+                      ? (multiProjectName || "مشروع لعدة مساجد")
+                      : request.programType === "bunyan" 
+                        ? (isEn ? `Request ${request.requester?.name || ""}` : `طلب ${request.requester?.name || ""}`)
+                        : (isEn 
+                            ? (request.mosque?.name?.trim().toLowerCase().startsWith("mosque") ? `Request for ${request.mosque?.name}` : `Request for Mosque ${request.mosque?.name || ""}`)
+                            : (request.mosque?.name?.trim().startsWith("مسجد") ? `طلب ${request.mosque?.name}` : `طلب مسجد ${request.mosque?.name || ""}`))}
                   </h1>
 
-                  {/* Descriptive Name Subtitle Line */}
-                  <div className="pt-0.5">
+                  {/* Descriptive Name & Assigned Officer Subtitle Line */}
+                  <div className="flex items-center gap-2 flex-wrap pt-0.5">
                     {request.descriptiveName ? (
                       <div className="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1 rounded-lg bg-purple-50/90 text-purple-700 border border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/80 shadow-2xs">
                         <Tag className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                         <span>{request.descriptiveName}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDescriptiveNameInput(request.descriptiveName || "");
-                            setShowEditCaptionDialog(true);
-                          }}
-                          className="hover:text-purple-950 dark:hover:text-purple-100 transition-colors mr-1 p-0.5 rounded hover:bg-purple-100 dark:hover:bg-purple-900/50"
-                          title="تعديل التسمية التوضيحية"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
+                        {user?.role !== "service_requester" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDescriptiveNameInput(request.descriptiveName || "");
+                              setShowEditCaptionDialog(true);
+                            }}
+                            className="hover:text-purple-950 dark:hover:text-purple-100 transition-colors mr-1 p-0.5 rounded hover:bg-purple-100 dark:hover:bg-purple-900/50 cursor-pointer"
+                            title="تعديل التسمية التوضيحية"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
-                    ) : (
+                    ) : user?.role !== "service_requester" ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -1128,10 +1840,86 @@ export default function RequestDetailsNew() {
                         <span>إضافة تسمية توضيحية للطلب</span>
                         <Pencil className="w-3 h-3 text-purple-500 opacity-80" />
                       </button>
-                    )}
+                    ) : null}
+
+                    {/* المسؤول عن الطلب أو زر تعيين مسؤول */}
+                    {request.adminName ? (
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-lg bg-blue-50/90 text-blue-800 border border-blue-200/80 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/80 shadow-2xs">
+                        <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>{isEn ? `Officer: ${request.adminName}` : `المسؤول: ${request.adminName}`}</span>
+                        {canAssignAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssigneeId(request.assignedTo ? String(request.assignedTo) : "");
+                              setAssignModalOpen(true);
+                            }}
+                            className="hover:text-blue-950 dark:hover:text-blue-100 transition-colors mr-0.5 p-0.5 rounded hover:bg-blue-100 dark:hover:bg-blue-900/50 cursor-pointer"
+                            title={isEn ? "Change assigned officer" : "تغيير المسؤول"}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    ) : canAssignAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAssigneeId("");
+                          setAssignModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer"
+                        title={isEn ? "Assign an officer to this request" : "إسناد الطلب لموظف مسؤول"}
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>{isEn ? "Assign Officer" : "تعيين مسؤول"}</span>
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Header Actions Toolbar */}
+            <div className="flex items-center gap-2 flex-wrap sm:self-center">
+              {canTransferToBeneficiary && request.canTransferToBeneficiary && (
+                <RequestBeneficiaryTransfer requestId={request.id} requestNumber={request.requestNumber} />
+              )}
+              {request.closureStatus === 'pending_confirmation' && isExecutiveDirector && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
+                    onClick={() => setShowConfirmCloseModal(true)}
+                    disabled={confirmCloseMutation.isPending}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{isEn ? "Confirm Closure" : "تأكيد الإغلاق النهائي"}</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-400 font-bold"
+                    onClick={() => setShowRejectCloseModal(true)}
+                    disabled={rejectCloseMutation.isPending}
+                  >
+                    <XCircle className="w-4 h-4" />
+                    <span>{isEn ? "Reject Closure" : "رفض الإغلاق"}</span>
+                  </Button>
+                </div>
+              )}
+
+              {isAdmin && request.currentStage !== 'closed' && request.status !== 'completed' && request.status !== 'rejected' && request.closureStatus !== 'pending_confirmation' && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/40 font-bold cursor-pointer"
+                  onClick={() => setShowCloseRequestModal(true)}
+                >
+                  <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                  <span>{isEn ? "Administrative Closure" : "الإغلاق الإداري"}</span>
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -1139,6 +1927,180 @@ export default function RequestDetailsNew() {
 
       {/* Main Content */}
       <div className="container mx-auto px-4 py-4 sm:py-8">
+        {/* بنر بانتظار تأكيد إغلاق الطلب من المدير التنفيذي */}
+        {isPendingClosure && (
+          <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-amber-500/10 border-2 border-amber-400 dark:border-amber-700/60 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in duration-300">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-bold text-sm sm:text-base text-foreground">
+                    {isEn ? "Request Closure Awaiting Executive Director Confirmation" : "الطلب بانتظار تأكيد الإغلاق من المدير التنفيذي"}
+                  </h4>
+                  <Badge variant="outline" className="border-amber-400 text-amber-800 dark:text-amber-300 bg-amber-100/60 dark:bg-amber-950/60 text-[10px] font-bold">
+                    {isEn ? "Pending Confirmation" : "⚠️ معلّق بانتظار التأكيد"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {isEn
+                    ? "A closure request has been submitted and is awaiting the Executive Director's decision. Further stage progression is paused."
+                    : "تم طلب إغلاق هذا الطلب وهو بانتظار قرار المدير التنفيذي (تأكيد أو رفض). مراحل وسير عمل الطلب معلقة مؤقتاً."}
+                </p>
+                {(request.closureRequestedByUser?.name || request.closureReason) && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-0.5 text-muted-foreground">
+                    {request.closureRequestedByUser?.name && (
+                      <span>
+                        <strong className="text-foreground">{isEn ? "Requested by: " : "طالب الإغلاق: "}</strong>
+                        {request.closureRequestedByUser.name}
+                      </span>
+                    )}
+                    {request.closureReason && (
+                      <span>
+                        <strong className="text-foreground">{isEn ? "Reason: " : "السبب: "}</strong>
+                        {request.closureReason}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {isExecutiveDirector && (
+              <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                <Button
+                  size="sm"
+                  className="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5 shadow-xs cursor-pointer"
+                  onClick={() => setShowConfirmCloseModal(true)}
+                  disabled={confirmCloseMutation.isPending}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isEn ? "Confirm Closure" : "تأكيد الإغلاق"}</span>
+                </Button>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 px-4 border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-950/40 font-bold gap-1.5 cursor-pointer"
+                  onClick={() => setShowRejectCloseModal(true)}
+                  disabled={rejectCloseMutation.isPending}
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>{isEn ? "Reject Closure" : "رفض الإغلاق"}</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* إشعار برفض إغلاق الطلب سابقاً من المدير التنفيذي */}
+        {request.closureStatus === 'rejected' && request.currentStage !== 'closed' && (
+          <div className="mb-6 p-4 rounded-2xl bg-slate-500/10 border border-slate-300 dark:border-slate-800 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-slate-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <h5 className="font-bold text-sm text-foreground">
+                    {isEn ? "Previous Closure Request Rejected" : "تم رفض طلب إغلاق الطلب من قِبل المدير التنفيذي"}
+                  </h5>
+                  <Badge variant="outline" className="text-[10px]">
+                    {isEn ? "Active Request" : "الطلب مستمر"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {isEn
+                    ? "The Executive Director rejected the previous closure request. The request continues in its normal operational workflow."
+                    : "قام المدير التنفيذي برفض طلب الإغلاق السابق مع التوجيه باستمرار الطلب في مساره التشغيلي المعتاد."}
+                </p>
+                {request.closureRejectionReason && (
+                  <p className="text-xs bg-muted/60 p-2 rounded-lg mt-1.5 text-foreground font-medium">
+                    <span className="font-bold ml-1">{isEn ? "Rejection Reason:" : "سبب الرفض:"}</span>
+                    {request.closureRejectionReason}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* تنبيه مختصر ومرتب بوجود طلبات أخرى لنفس المسجد (للموظفين) */}
+        {user?.role !== "service_requester" && (() => {
+          const siblingRequests = ((request as any).siblingMosqueRequests || []) as any[];
+          if (siblingRequests.length === 0) return null;
+          const activeCount = siblingRequests.filter((s) => s.isActive).length;
+          const previousCount = siblingRequests.length - activeCount;
+          return (
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Layers className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>
+                    {isEn
+                      ? `${siblingRequests.length} other request(s) for this mosque`
+                      : siblingRequests.length === 1
+                      ? "يوجد طلب آخر لهذا المسجد:"
+                      : `يوجد (${siblingRequests.length}) طلبات أخرى لهذا المسجد:`}
+                  </span>
+                </span>
+                {siblingRequests.length > 1 && (
+                  <span className="text-[11px] text-muted-foreground">
+                    ({activeCount > 0 ? `${activeCount} نشط` : ""}{activeCount > 0 && previousCount > 0 ? "، " : ""}{previousCount > 0 ? `${previousCount} سابق` : ""})
+                  </span>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {siblingRequests.slice(0, 3).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setLocation(`/requests/${s.id}`)}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-background border border-border hover:border-slate-400 text-foreground transition-colors cursor-pointer"
+                    >
+                      <span className="font-mono font-semibold">{s.requestNumber}</span>
+                      <span className="text-muted-foreground">• {translateProgram(s.programType)}</span>
+                      <span className={`px-1.5 py-0.2 rounded text-[10px] font-semibold ${
+                        s.isActive
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : s.lifecycleCategory === "rejected"
+                          ? "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      }`}>
+                        {s.isActive ? "نشط" : s.lifecycleCategory === "rejected" ? "مرفوض" : "مغلق"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 gap-1 shrink-0 cursor-pointer"
+                onClick={() => setShowSiblingRequestsModal(true)}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{siblingRequests.length > 1 ? `عرض الكل (${siblingRequests.length})` : "التفاصيل"}</span>
+              </Button>
+            </div>
+          );
+        })()}
+        {donationOpportunity && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3" dir={isEn ? "ltr" : "rtl"}>
+            <div className="text-sm">
+              <div className="font-semibold">{donationOpportunity.title}</div>
+              <div className="text-muted-foreground">
+                {isEn ? "Collected balance" : "الرصيد المجمّع"} {donationBalance.toLocaleString()} {isEn ? "SAR" : "ر.س"}
+              </div>
+            </div>
+            {canTransferDonation && (
+              <Button variant="outline" size="sm" onClick={openDonationTransfer}>
+                <ArrowRightLeft className="h-4 w-4" />
+                {isEn ? "Transfer donation balance" : "ترحيل رصيد التبرع"}
+              </Button>
+            )}
+          </div>
+        )}
         {showQuickRequestLayout ? (
           <div className="space-y-6 max-w-4xl mx-auto" dir={isEn ? "ltr" : "rtl"}>
             <ActiveActionCard
@@ -1161,11 +2123,88 @@ export default function RequestDetailsNew() {
           </div>
         ) : (
           <>
+            {/* بنر الاعتذار والرفض مع مبررات الرفض لطالب الخدمة وكافة المستخدمين */}
+            {(request.status === "rejected" || request.technicalEvalDecision === "apologize" || request.requestTrack === "rejected") && (
+              <div className="mb-6 p-5 sm:p-6 rounded-3xl bg-gradient-to-l from-rose-500/15 via-rose-500/10 to-red-500/5 border-2 border-rose-300 dark:border-rose-900/50 shadow-sm animate-in fade-in duration-300">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-md shrink-0 mt-0.5">
+                    <XCircle className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-black text-base sm:text-lg text-rose-900 dark:text-rose-200">
+                        تم الاعتذار عن تنفيذ الطلب (الطلب مرفوض)
+                      </h4>
+                      <Badge variant="destructive" className="rounded-lg text-xs font-bold px-2.5 py-0.5 bg-rose-600">
+                        مرفوض
+                      </Badge>
+                      {(() => {
+                        const raw = request.technicalEvalJustification || (request as any).rejectionReason || (request as any).reviewNotes || "";
+                        const match = raw.match(/\[نوع الإغلاق:\s*([^\]]+)\]/);
+                        if (match && match[1]) {
+                          return (
+                            <Badge variant="outline" className="rounded-lg text-xs font-bold px-2.5 py-0.5 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 bg-white/80 dark:bg-rose-950/40">
+                              {match[1]}
+                            </Badge>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </div>
+                    <p className="text-xs sm:text-sm text-foreground/80 leading-relaxed">
+                      نعتذر لكم عن عدم إمكانية استكمال تنفيذ هذا الطلب وفقاً لمعايير وإجراءات الفرز والمراجعة المعتمدة لدى الجمعية.
+                    </p>
+                    {(request.technicalEvalJustification || (request as any).rejectionReason || (request as any).reviewNotes) && (
+                      <div className="mt-3 p-4 rounded-2xl bg-background/90 dark:bg-background/50 border border-rose-200/80 dark:border-rose-900/40">
+                        <p className="text-xs font-bold text-rose-900 dark:text-rose-200 mb-1.5 flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-rose-600" />
+                          <span>مبررات الاعتذار والرفض:</span>
+                        </p>
+                        <p className="text-xs sm:text-sm text-foreground font-medium whitespace-pre-wrap leading-relaxed">
+                          {(() => {
+                            const raw = request.technicalEvalJustification || (request as any).rejectionReason || (request as any).reviewNotes || "";
+                            const cleaned = raw.replace(/\[نوع الإغلاق:\s*[^\]]+\]\s*(?:سبب ومبررات الإغلاق:\s*)?/, '').trim();
+                            return cleaned || raw;
+                          })()}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* بنر تقييم رضا المستفيد لطالب الخدمة (فقط للطلبات الناجحة المكتملة) */}
+            {request.status !== "rejected" && request.technicalEvalDecision !== "apologize" && request.requestTrack !== "rejected" && user?.role === "service_requester" && (request.currentStage === "closed" || request.status === "completed") && !(request as any).isEvaluated && !request.satisfactionRating && (
+              <div className="mb-6 p-5 sm:p-6 rounded-2xl bg-gradient-to-l from-amber-500/15 via-amber-500/10 to-emerald-500/10 border-2 border-amber-400/50 dark:border-amber-600/40 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in duration-300">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shrink-0">
+                    <Star className="w-6 h-6 fill-white" />
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-base sm:text-lg text-foreground">
+                      رأيك يهمنا! شاركنا تقييمك لجودة الخدمة المقدمة
+                    </h4>
+                    <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                      تم إنجاز طلبك بنجاح. يسعدنا تقييمك للخدمة لمساعدتنا في التطوير المستمر لبيوت الله.
+                    </p>
+                  </div>
+                </div>
+                <Link href={`/requests/${requestId}/evaluation`}>
+                  <Button className="rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-bold gap-2 shadow-md hover:scale-105 transition-all h-11 px-6 shrink-0 cursor-pointer">
+                    <Star className="w-4 h-4 fill-white" />
+                    <span>تقييم الخدمة الآن</span>
+                  </Button>
+                </Link>
+              </div>
+            )}
+
             {/* Progress Stepper */}
             <ProgressStepper
-              steps={workflow.map((s) => ({ ...s, label: translateStage(s.id, request.requestTrack || undefined) }))}
+              steps={workflow.map((s) => ({ ...s, label: translateStage(s.id, request.requestTrack || undefined, request.programType || undefined) }))}
               currentStep={request.currentStage}
               completedSteps={completedSteps}
+              programType={request.programType}
             />
 
         {/* Active Action Card */}
@@ -1196,7 +2235,7 @@ export default function RequestDetailsNew() {
               </Button>
             </div>
           </div>
-        ) : request.requestTrack === 'quick_response' && request.currentStage === 'execution' && latestQuickReport && isManagementUser ? (
+        ) : request.requestTrack === 'quick_response' && request.currentStage === 'execution' && isQuickReportSubmitted && isManagementUser ? (
           <div className="mb-6 space-y-6">
             <ActiveActionCard
               title={isEn ? "Quick Response Report Submitted" : "تم تقديم تقرير الاستجابة السريعة"}
@@ -1212,11 +2251,21 @@ export default function RequestDetailsNew() {
                 label: isEn ? "View Quick Response Report" : "عرض تقرير الاستجابة السريعة",
                 onClick: () => setQuickResponseReportOpen(true),
               }}
-              secondaryButton={{
+              secondaryButton={isAdmin ? {
                 label: isEn ? "Close Request" : "إغلاق الطلب",
-                onClick: () => updateStageMutation.mutate({ requestId, newStage: 'closed' as any }),
+                onClick: () => setShowCloseRequestModal(true),
                 variant: 'outline' as const,
-              }}
+              } : undefined}
+              revertButton={
+                canRevertStage && user?.role === 'super_admin' && !isPendingClosure
+                  ? {
+                      label: "الرجوع للمرحلة السابقة",
+                      onClick: () => setShowRevertStageModal(true),
+                      disabled: revertStageMutation.isPending,
+                      title: isEn ? "Revert to Technical Evaluation" : "الرجوع لمرحلة التقييم الفني",
+                    }
+                  : undefined
+              }
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4" dir={isEn ? "ltr" : "rtl"}>
@@ -1226,7 +2275,7 @@ export default function RequestDetailsNew() {
                   setSelectedDecision('convert_to_project');
                   setShowTechnicalEvalDialog(true);
                 }}
-                disabled={technicalEvalMutation.isPending}
+                disabled={technicalEvalMutation.isPending || isPendingClosure}
               >
                 <div className="flex items-start gap-4">
                   <div className="w-10 h-10 rounded-lg bg-green-100 dark:bg-green-900 flex items-center justify-center shrink-0">
@@ -1246,7 +2295,7 @@ export default function RequestDetailsNew() {
                   setSelectedDecision('suspend');
                   setShowTechnicalEvalDialog(true);
                 }}
-                disabled={technicalEvalMutation.isPending}
+                disabled={technicalEvalMutation.isPending || isPendingClosure}
               >
                 <div className="flex items-start gap-4">
                   <div className="w-10 h-10 rounded-lg bg-amber-100 dark:bg-amber-900 flex items-center justify-center shrink-0">
@@ -1327,7 +2376,7 @@ export default function RequestDetailsNew() {
                   onClick={() => {
                     updateStatusMutation.mutate({ requestId, newStatus: 'suspended' });
                   }}
-                  disabled={updateStatusMutation.isPending}
+                  disabled={updateStatusMutation.isPending || isPendingClosure}
                 >
                   <div className="flex items-start gap-4">
                     <div className="w-10 h-10 rounded-lg bg-amber-100 dark:bg-amber-900 flex items-center justify-center shrink-0">
@@ -1372,16 +2421,19 @@ export default function RequestDetailsNew() {
                   </Button>
                 </div>
               </div>
-            ) : activeAction && (
+            ) : (
               <div className="space-y-6">
-                {(() => {
-                  const translatedAction = translateActiveAction(activeAction);
+                {activeAction && (
+                  <>
+                    {(() => {
+                      const translatedAction = translateActiveAction(activeAction);
                   return (
                     <ActiveActionCard
                       title={translatedAction.title}
                       description={translatedAction.description}
                       icon={translatedAction.icon as any}
                       iconColor={translatedAction.iconColor}
+                      programType={request.programType}
                       progress={{
                         current: workflow.findIndex((s) => s.id === request.currentStage) + 1,
                         total: workflow.length,
@@ -1391,13 +2443,27 @@ export default function RequestDetailsNew() {
                         request.currentStage === 'technical_eval' && !isFieldTeam && !isQuickResponseUser && request.requester?.role === 'service_requester'
                           ? {
                               label: 'نموذج التزام طالب الخدمة',
-                              onClick: () => setCommitmentFormOpen(true),
+                              onClick: () => {
+                                setCommitmentFormMode('edit');
+                                setCommitmentFormOpen(true);
+                              },
+                            }
+                          : undefined
+                      }
+                      detailsButton={
+                        request.programType === 'sedana' &&
+                        ['submitted', 'initial_review', 'technical_eval'].includes(request.currentStage) &&
+                        userPermissions.includes("sedana_requests.desk_review")
+                          ? {
+                              label: 'عرض التفاصيل',
+                              onClick: () => setLocation(`/requests/${requestId}/sedana-evaluation`),
                             }
                           : undefined
                       }
                       fieldReportButton={
+                        request.programType !== 'sedana' &&
+                        request.currentStage === 'technical_eval' &&
                         !isFieldTeam && !isQuickResponseUser && hasFieldReport &&
-                        !['boq_preparation', 'financial_eval_and_approval', 'contracting', 'execution', 'handover', 'closed'].includes(request.currentStage) &&
                         !(isQuickResponse && (
                           (user?.role as string) !== 'quick_response' ||
                           (request.quickReports && request.quickReports.length > 0)
@@ -1409,34 +2475,80 @@ export default function RequestDetailsNew() {
                           : undefined
                       }
                       actionButton={
-                        translatedAction.canPerformAction &&
+                        (translatedAction.canPerformAction || isPendingClosure) &&
                         translatedAction.actionButton &&
                         !(showQuickResponseReportShortcut && translatedAction.actionButton.openModal === 'quick_response_report') &&
                         (
                           request.currentStage !== 'technical_eval' ||
                           translatedAction.actionButton.openModal === 'field_visit_report' ||
-                          translatedAction.actionButton.openModal === 'quick_response_report'
+                          translatedAction.actionButton.openModal === 'quick_response_report' ||
+                          request.programType === 'sedana'
                         )
                           ? {
-                              label: translatedAction.actionButton.label,
-                              onClick: (translatedAction.actionButton as any).onClick || handleStageTransition,
-                              disabled: !translatedAction.canPerformAction || updateStageMutation.isPending,
+                              label: isPendingClosure
+                                ? (isEn ? "Stage Progression Paused (Awaiting Closure Decision)" : "مراحل الطلب متوقفة (بانتظار تأكيد الإغلاق)")
+                                : (request.programType === 'sedana' && ['submitted', 'initial_review', 'technical_eval'].includes(request.currentStage)
+                                  ? "الانتقال للتقييم المالي واعتماد العرض"
+                                  : (request.programType === 'sedana' && request.currentStage === 'financial_eval_and_approval'
+                                    ? "الانتقال للمرحلة التالية"
+                                    : (request.programType === 'sedana' && (request.currentStage === 'execution' || request.currentStage === 'handover')
+                                      ? "المستودع الافتراضي والتنفيذ المجدول"
+                                      : (request.programType === 'sedana' && request.currentStage === 'contracting'
+                                        ? "تحديد نوع التوريد"
+                                        : translatedAction.actionButton.label)))),
+                              onClick: isPendingClosure
+                                ? () => toast.warning(isEn ? "Request workflow is paused awaiting executive closure confirmation" : "مراحل وسير عمل الطلب متوقفة بانتظار قرار إغلاق الطلب من المدير التنفيذي")
+                                : (request.programType === 'sedana' && ['submitted', 'initial_review', 'technical_eval'].includes(request.currentStage)
+                                  ? () => {
+                                      if (!canManageSedana) {
+                                        toast.error("ليس لديك صلاحية إدارة طلب سدانة للتنقل بين المراحل");
+                                        return;
+                                      }
+                                      updateStageMutation.mutate({ requestId, newStage: 'financial_eval_and_approval' as any });
+                                    }
+                                  : (request.programType === 'sedana' && request.currentStage === 'financial_eval_and_approval'
+                                    ? () => {
+                                        if (!canManageSedana) {
+                                          toast.error("ليس لديك صلاحية إدارة طلب سدانة للتنقل بين المراحل");
+                                          return;
+                                        }
+                                        if (!isSedanaFullyAwarded) {
+                                          toast.error("يرجى ترسية واعتماد عروض أسعار لجميع بنود جدول الكميات أولاً من صفحة عروض الأسعار");
+                                          setLocation(`/quotations?requestId=${requestId}`);
+                                          return;
+                                        }
+                                        updateStageMutation.mutate({ requestId, newStage: 'contracting' as any });
+                                      }
+                                    : (request.programType === 'sedana' && (request.currentStage === 'execution' || request.currentStage === 'handover')
+                                      ? () => setLocation(`/requests/${requestId}/sedana-execution`)
+                                      : (request.programType === 'sedana' && request.currentStage === 'contracting'
+                                        ? () => setLocation(`/requests/${requestId}/procurement`)
+                                        : (translatedAction.actionButton as any).onClick || handleStageTransition)))),
+                              disabled: isPendingClosure || 
+                                        !translatedAction.canPerformAction || 
+                                        (request.programType === 'sedana' && !canManageSedana) ||
+                                        updateStageMutation.isPending || 
+                                        (request.currentStage === 'initial_review' && request.programType !== 'sedana' && !request.reviewCompleted) ||
+                                        (request.programType === 'sedana' && request.currentStage === 'financial_eval_and_approval' && !isSedanaFullyAwarded),
+                              variant: isPendingClosure ? ('secondary' as const) : ((request.programType === 'sedana' && request.currentStage === 'financial_eval_and_approval' && !isSedanaFullyAwarded) ? ('secondary' as const) : ('default' as const)),
                             }
                           : undefined
                       }
                       secondaryButton={
                         request.currentStage === 'boq_preparation' && translatedAction.canPerformAction && !isFieldTeam && !isQuickResponseUser
                           ? {
-                              label: "الانتقال إلى التقييم المالي",
+                              label: "الانتقال إلى التقييم المالي واعتماد العرض",
                               onClick: () => {
-                                if (!hasBoqItems) {
-                                  toast.error("لا يمكن الانتقال إلى التقييم المالي قبل تعبئة جدول الكميات");
+                                if (request.programType !== 'sedana' && !hasBoqItems) {
+                                  toast.error("لا يمكن الانتقال إلى التقييم المالي واعتماد العرض قبل إعداد جدول الكميات وتسعير البنود");
                                   return;
                                 }
+
                                 updateStageMutation.mutate({ requestId, newStage: 'financial_eval_and_approval' as any });
                               },
                               variant: 'default' as const,
-                              disabled: !hasBoqItems || updateStageMutation.isPending,
+                              disabled: isPendingClosure || (request.programType !== 'sedana' && !hasBoqItems) || updateStageMutation.isPending,
+                              title: isPendingClosure ? "مراحل الطلب معلقة بانتظار قرار إغلاق من المدير التنفيذي" : undefined,
                             }
                         : request.currentStage === 'financial_eval_and_approval' && translatedAction.canPerformAction && !isFieldTeam && !isQuickResponseUser
                           ? {
@@ -1444,72 +2556,124 @@ export default function RequestDetailsNew() {
                               onClick: () => setLocation(`/quotations?requestId=${requestId}`),
                               variant: 'outline' as const,
                             }
-                          : request.currentStage === 'contracting' && hasApprovedContract && (canTransitionStage(user?.role || '', 'contracting') || userPermissions.includes("requests.view_details")) && !isQuickResponseUser
+                          : request.currentStage === 'contracting' && request.programType === 'sedana' && (canManageSedana || canTransitionStage(user?.role || '', 'contracting') || userPermissions.includes("requests.view_details")) && !isQuickResponseUser
+                          ? {
+                              label: "الانتقال للمرحلة التالية",
+                              onClick: () => {
+                                if (!canManageSedana) {
+                                  toast.error("ليس لديك صلاحية إدارة طلب سدانة للتنقل بين المراحل");
+                                  return;
+                                }
+                                if (!isSedanaProcurementComplete) {
+                                  toast.error("لا يمكن الانتقال للمرحلة التالية إلا بعد تحديد نوع التوريد لجميع الموردين في صفحة اعتماد التوريد");
+                                  setLocation(`/requests/${requestId}/procurement`);
+                                  return;
+                                }
+                                updateStageMutation.mutate({ requestId, newStage: 'execution' as any });
+                              },
+                              variant: isSedanaProcurementComplete ? ('default' as const) : ('secondary' as const),
+                              disabled: isPendingClosure || !canManageSedana || !isSedanaProcurementComplete || updateStageMutation.isPending,
+                              title: isPendingClosure ? "مراحل الطلب معلقة بانتظار قرار إغلاق من المدير التنفيذي" : (!canManageSedana ? "ليس لديك صلاحية إدارة طلب سدانة للتنقل بين المراحل" : (!isSedanaProcurementComplete ? "يرجى تحديد نوع التوريد لجميع الموردين أولاً" : undefined)),
+                            }
+                          : request.currentStage === 'contracting' && request.programType !== 'sedana' && hasApprovedContract && (canTransitionStage(user?.role || '', 'contracting') || userPermissions.includes("requests.view_details")) && !isQuickResponseUser
                           ? {
                               label: "الانتقال إلى مرحلة التنفيذ",
                               onClick: () => updateStageMutation.mutate({ requestId, newStage: 'execution' as any }),
                               variant: 'default' as const,
+                              disabled: isPendingClosure || updateStageMutation.isPending,
+                              title: isPendingClosure ? "مراحل الطلب معلقة بانتظار قرار إغلاق من المدير التنفيذي" : undefined,
                             }
-                          : request.currentStage === 'execution' && (canTransitionStage(user?.role || '', 'execution') || userPermissions.includes("requests.view_details")) && !isQuickResponseUser
+                          : request.currentStage === 'execution' && (canTransitionStage(user?.role || '', 'execution') || userPermissions.includes("requests.view_details") || (request.programType === 'sedana' && canManageSedana)) && !isQuickResponseUser
                             ? request.requestTrack === 'quick_response'
-                              ? (request.quickReports && request.quickReports.length > 0 && user?.role !== 'quick_response')
+                              ? (request.quickReports && request.quickReports.length > 0 && user?.role !== 'quick_response' && isAdmin)
                                 ? {
                                     label: isEn ? "Close Request" : "إغلاق الطلب",
-                                    onClick: () => updateStageMutation.mutate({ requestId, newStage: 'closed' as any }),
+                                    onClick: () => setShowCloseRequestModal(true),
                                     variant: 'default' as const,
                                   }
                                 : undefined
                               : request.technicalEvalDecision === 'convert_to_donation'
-                                ? {
-                                    label: "إغلاق الطلب",
-                                    onClick: () => updateStageMutation.mutate({ requestId, newStage: 'closed' as any }),
-                                    variant: 'default' as const,
-                                    disabled: !isDonationDisbursementApproved,
-                                    title: !isDonationDisbursementApproved
-                                      ? "لا يمكن إغلاق الطلب: يجب إنشاء طلب صرف مرتبط واعتماده في صفحة أوامر الصرف أولاً"
-                                      : undefined,
-                                  }
+                                ? undefined
                                 : {
                                     label: "الانتقال إلى مرحلة الاستلام",
-                                    onClick: () => updateStageMutation.mutate({ requestId, newStage: 'handover' as any }),
+                                    onClick: () => {
+                                      if (request.programType === 'sedana') return;
+                                      updateStageMutation.mutate({ requestId, newStage: 'handover' as any });
+                                    },
                                     variant: 'default' as const,
-                                    disabled: cannotTransitionToHandover,
-                                    title: cannotTransitionToHandover
-                                      ? !hasPayments
-                                        ? "لا يمكن الانتقال لمرحلة الاستلام: لا توجد دفعات مسجلة للمشروع"
-                                        : !allPaymentsPaid
-                                          ? "لا يمكن الانتقال لمرحلة الاستلام: يجب سداد جميع الدفعات أولاً"
-                                          : "لا يمكن الانتقال لمرحلة الاستلام: إجمالي قيم المدفوعات لا يساوي إجمالي قيمة العقد"
-                                      : undefined,
+                                    disabled: isPendingClosure || (request.programType === 'sedana' ? true : cannotTransitionToHandover) || updateStageMutation.isPending,
+                                    title: request.programType === 'sedana'
+                                      ? "الانتقال إلى مرحلة الاستلام غير متاح حالياً لطلبات سدانة"
+                                      : (cannotTransitionToHandover
+                                        ? (isMilestonesProject
+                                          ? `لا يمكن الانتقال لمرحلة الاستلام: إجمالي المبالغ المسددة (${totalPaidPaymentsSum.toLocaleString()} ر.س) أقل من قيمة العقد (${effectiveContractsSum.toLocaleString()} ر.س)`
+                                          : (!hasPayments
+                                            ? "لا يمكن الانتقال لمرحلة الاستلام: لا توجد دفعات مسجلة للمشروع"
+                                            : !allPaymentsPaid
+                                              ? "لا يمكن الانتقال لمرحلة الاستلام: يجب سداد جميع الدفعات أولاً"
+                                              : "لا يمكن الانتقال لمرحلة الاستلام: إجمالي قيم المدفوعات لا يساوي إجمالي قيمة العقد"))
+                                        : undefined),
                                   }
                           : request.currentStage === 'handover' &&
                             user?.role !== 'corporate_comm' &&
-                            (canTransitionStage(user?.role || '', 'handover') || userPermissions.includes("requests.view_details")) &&
+                            (isAdmin || (request.programType === 'sedana' && canManageSedana)) &&
                             !isQuickResponseUser
                           ? {
                               label: "إغلاق الطلب رسمياً",
-                              onClick: () => updateStageMutation.mutate({ requestId, newStage: 'closed' as any }),
+                              onClick: () => setShowCloseRequestModal(true),
                               variant: 'default' as const,
                             }
                           : undefined
                       }
-                      additionalActions={[]}
+                      additionalActions={[
+                        ...(request.programType === 'sedana' && request.currentStage === 'contracting' && contractSuppliers.length > 0
+                          ? [
+                              {
+                                label: "إنشاء عقد جديد",
+                                onClick: () => setLocation(`/contracts/new?requestId=${requestId}`),
+                              }
+                            ]
+                          : [])
+                      ]}
+                      revertButton={
+                        canRevertStage && user?.role === 'super_admin' && !isPendingClosure
+                          ? {
+                              label: "الرجوع للمرحلة السابقة",
+                              onClick: () => setShowRevertStageModal(true),
+                              disabled: revertStageMutation.isPending,
+                              title: request.technicalEvalDecision === 'convert_to_donation' && request.currentStage === 'execution'
+                                ? "الرجوع لمرحلة التقييم الفني"
+                                : "الرجوع للمرحلة السابقة لتعديل البيانات",
+                            }
+                          : undefined
+                      }
                     />
                   );
                 })()}
-              
-              {/* قسم المراجعة الأولية */}
-              {request.currentStage === 'initial_review' && (
+
+
+
+
+
+
+
+              {/* قسم المراجعة الأولية لباقي البرامج */}
+              {request.currentStage === 'initial_review' && request.programType !== 'sedana' && (isManagementUser || (activeAction && activeAction.canPerformAction)) && user?.role !== 'service_requester' && (
                 <div className="bg-blue-50 dark:bg-blue-950/20 p-4 sm:p-6 rounded-xl border-2 border-blue-200 dark:border-blue-800">
                   <div className="flex items-center gap-3 mb-4">
                     <FileText className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />
-                    <h4 className="font-bold text-blue-800 dark:text-blue-200 text-base sm:text-lg">المراجعة الأولية</h4>
+                    <h4 className="font-bold text-blue-800 dark:text-blue-200 text-base sm:text-lg">
+                      المراجعة الأولية
+                    </h4>
                   </div>
-                  <p className="text-xs sm:text-sm text-blue-600 dark:text-blue-400 mb-4">يجب إتمام المراجعة الأولية قبل الانتقال للزيارة الميدانية</p>
+                  <p className="text-xs sm:text-sm text-blue-600 dark:text-blue-400 mb-4">
+                    يجب إتمام المراجعة الأولية قبل الانتقال للزيارة الميدانية
+                  </p>
                   <div className="flex items-center gap-3 p-3 sm:p-4 bg-white dark:bg-gray-800 rounded-lg border shadow-sm">
                     <input
                       type="checkbox"
                       id="review-completed"
+                      disabled={isPendingClosure || updateReviewCompletedMutation.isPending}
                       checked={request.reviewCompleted || false}
                       onChange={(e) => {
                         updateReviewCompletedMutation.mutate({
@@ -1526,17 +2690,17 @@ export default function RequestDetailsNew() {
                 </div>
               )}
 
-              {/* خيارات التقييم الفني */}
-              {request.currentStage === 'technical_eval' && activeAction.canPerformAction && !isFieldTeam && !isQuickResponseUser && (
+              {/* خيارات التقييم الفني لباقي البرامج */}
+              {request.currentStage === 'technical_eval' && request.programType !== 'sedana' && activeAction && activeAction.canPerformAction && !isFieldTeam && !isQuickResponseUser && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                   {/* الاستجابة السريعة */}
                   <button 
-                    className="group p-3 rounded-xl border-2 border-purple-200 bg-purple-50 hover:bg-purple-100 hover:border-purple-400 transition-all text-right disabled:opacity-50 dark:bg-purple-950/20 dark:border-purple-900 dark:hover:bg-purple-950/40 shadow-sm"
+                    className={`group p-3 rounded-xl border-2 border-purple-200 bg-purple-50 hover:bg-purple-100 hover:border-purple-400 transition-all text-right disabled:opacity-50 dark:bg-purple-950/20 dark:border-purple-900 dark:hover:bg-purple-950/40 shadow-sm ${isPendingClosure ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                     onClick={() => {
                       setSelectedDecision('quick_response');
                       setShowTechnicalEvalDialog(true);
                     }}
-                    disabled={technicalEvalMutation.isPending}
+                    disabled={technicalEvalMutation.isPending || isPendingClosure}
                   >
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-lg bg-purple-100 dark:bg-purple-900 flex items-center justify-center shrink-0">
@@ -1551,12 +2715,12 @@ export default function RequestDetailsNew() {
 
                   {/* التحويل إلى مشروع */}
                   <button 
-                    className="group p-3 rounded-xl border-2 border-green-200 bg-green-50 hover:bg-green-100 hover:border-green-400 transition-all text-right disabled:opacity-50 dark:bg-green-950/20 dark:border-green-900 dark:hover:bg-green-950/40 shadow-sm"
+                    className={`group p-3 rounded-xl border-2 border-green-200 bg-green-50 hover:bg-green-100 hover:border-green-400 transition-all text-right disabled:opacity-50 dark:bg-green-950/20 dark:border-green-900 dark:hover:bg-green-950/40 shadow-sm ${isPendingClosure ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                     onClick={() => {
                       setSelectedDecision('convert_to_project');
                       setShowTechnicalEvalDialog(true);
                     }}
-                    disabled={technicalEvalMutation.isPending}
+                    disabled={technicalEvalMutation.isPending || isPendingClosure}
                   >
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-lg bg-green-100 dark:bg-green-900 flex items-center justify-center shrink-0">
@@ -1571,12 +2735,12 @@ export default function RequestDetailsNew() {
 
                   {/* تحويل إلى فرصة تبرع */}
                   <button 
-                    className="group p-3 rounded-xl border-2 border-pink-200 bg-pink-50 hover:bg-pink-100 hover:border-pink-400 transition-all text-right disabled:opacity-50 dark:bg-pink-950/20 dark:border-pink-900/50 shadow-sm"
+                    className={`group p-3 rounded-xl border-2 border-pink-200 bg-pink-50 hover:bg-pink-100 hover:border-pink-400 transition-all text-right disabled:opacity-50 dark:bg-pink-950/20 dark:border-pink-900/50 shadow-sm ${isPendingClosure ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                     onClick={() => {
                       setSelectedDecision('convert_to_donation');
                       setShowTechnicalEvalDialog(true);
                     }}
-                    disabled={technicalEvalMutation.isPending}
+                    disabled={technicalEvalMutation.isPending || isPendingClosure}
                   >
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-lg bg-pink-100 dark:bg-pink-900 flex items-center justify-center shrink-0">
@@ -1591,12 +2755,12 @@ export default function RequestDetailsNew() {
 
                   {/* التعليق المؤقت */}
                   <button 
-                    className="group p-3 rounded-xl border-2 border-amber-200 bg-amber-50 hover:bg-amber-100 hover:border-amber-400 transition-all text-right disabled:opacity-50 dark:bg-amber-950/20 dark:border-amber-900 dark:hover:bg-amber-950/40 shadow-sm"
+                    className={`group p-3 rounded-xl border-2 border-amber-200 bg-amber-50 hover:bg-amber-100 hover:border-amber-400 transition-all text-right disabled:opacity-50 dark:bg-amber-950/20 dark:border-amber-900 dark:hover:bg-amber-950/40 shadow-sm ${isPendingClosure ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                     onClick={() => {
                       setSelectedDecision('suspend');
                       setShowTechnicalEvalDialog(true);
                     }}
-                    disabled={technicalEvalMutation.isPending}
+                    disabled={technicalEvalMutation.isPending || isPendingClosure}
                   >
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900 flex items-center justify-center shrink-0">
@@ -1609,32 +2773,116 @@ export default function RequestDetailsNew() {
                     </div>
                   </button>
 
-                  {/* الاعتذار */}
+                  {/* إغلاق الطلب */}
                   <button 
-                    className="group p-3 rounded-xl border-2 border-red-200 bg-red-50/70 hover:bg-red-50 hover:border-red-300 transition-all text-right disabled:opacity-50 dark:bg-red-950/20 dark:border-red-900/50 shadow-sm"
+                    className={`group p-3 rounded-xl border-2 border-red-200 bg-red-50/70 hover:bg-red-100/70 hover:border-red-400 transition-all text-right disabled:opacity-50 dark:bg-red-950/20 dark:border-red-900/50 shadow-sm ${isPendingClosure ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                     onClick={() => {
                       setSelectedDecision('apologize');
+                      setClosureType('apology');
+                      setCustomClosureReason('');
+                      setJustification('');
                       setShowTechnicalEvalDialog(true);
                     }}
-                    disabled={technicalEvalMutation.isPending}
+                    disabled={technicalEvalMutation.isPending || isPendingClosure}
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-red-100 dark:bg-red-900 flex items-center justify-center shrink-0">
-                        <XCircle className="w-5 h-5 text-red-500 dark:text-red-400" />
+                      <div className="w-9 h-9 rounded-lg bg-red-100 dark:bg-red-900/60 flex items-center justify-center shrink-0">
+                        <XCircle className="w-5 h-5 text-red-600 dark:text-red-400" />
                       </div>
                       <div className="min-w-0">
-                        <h5 className="font-bold text-red-700 dark:text-red-200 text-xs sm:text-sm mb-0.5">الاعتذار (الرفض)</h5>
-                        <p className="text-[10px] sm:text-[11px] text-red-500 dark:text-red-400 leading-snug">رفض الطلب نهائياً مع توضيح أسباب الاعتذار</p>
+                        <h5 className="font-bold text-red-700 dark:text-red-200 text-xs sm:text-sm mb-0.5">إغلاق الطلب</h5>
+                        <p className="text-[10px] sm:text-[11px] text-red-500 dark:text-red-400 leading-snug">إغلاق الطلب نهائياً مع تحديد نوع وسبب الإغلاق</p>
                       </div>
                     </div>
                   </button>
                 </div>
               )}
+                  </>
+                )}
             </div>
           )}
       </div>
     )
   }
+        {/* بطاقة تقييم الفريق الميداني (تظهر لطالب الخدمة فقط في مرحلة التقييم الفني في حال وجود تقييم) */}
+        {user?.role === "service_requester" && request.currentStage === "technical_eval" && (() => {
+          const ratedReports = ((request as any)?.fieldReports || []).filter(
+            (r: any) => (typeof r.beneficiaryInfoAccuracyRating === "number" && r.beneficiaryInfoAccuracyRating > 0) || r.beneficiaryInfoAccuracyNotes
+          );
+          if (ratedReports.length === 0) return null;
+          const shortRatingLabels: Record<number, string> = {
+            1: "ضعيف جداً",
+            2: "ضعيف",
+            3: "متوسط",
+            4: "جيد جداً",
+            5: "ممتاز",
+          };
+          return (
+            <div className="mt-6 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 bg-gradient-to-l from-amber-50/70 via-card to-amber-50/30 dark:from-amber-950/20 dark:via-card dark:to-amber-950/10 shadow-xs overflow-hidden" dir="rtl">
+              <div className="px-5 py-4 border-b border-amber-200/60 dark:border-amber-800/40 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Star className="w-5 h-5 fill-amber-500 text-amber-500" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm sm:text-base text-foreground">تقييم الفريق الميداني</h4>
+                    <p className="text-[11px] sm:text-xs text-muted-foreground">
+                      نتيجة تقييم الفريق الميداني لصحة البيانات والتعاون أثناء الزيارة الميدانية لهذا الطلب
+                    </p>
+                  </div>
+                </div>
+                {typeof ratedReports[0]?.beneficiaryInfoAccuracyRating === "number" && ratedReports[0].beneficiaryInfoAccuracyRating > 0 && (
+                  <div className="inline-flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800 shadow-2xs">
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className={`w-4 h-4 ${
+                            star <= ratedReports[0].beneficiaryInfoAccuracyRating
+                              ? "fill-amber-400 text-amber-500"
+                              : "text-slate-300 dark:text-slate-700"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs sm:text-sm font-black text-amber-700 dark:text-amber-300">
+                      {ratedReports[0].beneficiaryInfoAccuracyRating} / 5
+                    </span>
+                    <span className="text-[11px] font-semibold text-muted-foreground">
+                      ({shortRatingLabels[ratedReports[0].beneficiaryInfoAccuracyRating] || `${ratedReports[0].beneficiaryInfoAccuracyRating} من 5`})
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="p-4 sm:p-5 space-y-3">
+                {ratedReports.map((report: any) => (
+                  <div key={report.id} className="rounded-xl bg-white/80 dark:bg-slate-900/50 border border-amber-100 dark:border-amber-900/40 p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      {typeof report.beneficiaryInfoAccuracyRating === "number" && report.beneficiaryInfoAccuracyRating > 0 && (
+                        <span className="inline-flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300">
+                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                          <span>التقييم: {report.beneficiaryInfoAccuracyRating} / 5 ({shortRatingLabels[report.beneficiaryInfoAccuracyRating] || ""})</span>
+                        </span>
+                      )}
+                      {report.visitDate && (
+                        <span className="text-muted-foreground flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>تاريخ الزيارة: {new Date(report.visitDate).toLocaleDateString("ar-SA")}</span>
+                        </span>
+                      )}
+                    </div>
+                    {report.beneficiaryInfoAccuracyNotes && (
+                      <p className="text-xs sm:text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap bg-amber-50/50 dark:bg-amber-950/20 p-2.5 rounded-lg border border-amber-100/80 dark:border-amber-900/30">
+                        {report.beneficiaryInfoAccuracyNotes}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* زر مراجعة المعلومات والمرفقات الجديد - يظهر للجميع */}
         <div className="mt-6">
           <Button 
@@ -1666,12 +2914,16 @@ export default function RequestDetailsNew() {
                   {/* معلومات أساسية ثابته */}
                   <div className="space-y-1 bg-white dark:bg-slate-800/50 p-3 rounded-lg border shadow-xs">
                     <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">{isEn ? "Program" : "البرنامج"}</p>
-                    <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">{translateProgram(request.programType)}</p>
+                    <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">
+                      {isMultiMosque ? "مشروع مباشر لعدة مساجد" : translateProgram(request.programType)}
+                    </p>
                   </div>
                   <div className="space-y-1 bg-white dark:bg-slate-800/50 p-3 rounded-lg border shadow-xs">
                     <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">{isEn ? "Submission Date" : "تاريخ التقديم"}</p>
                     <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">{new Date(request.createdAt).toLocaleDateString(isEn ? "en-US" : "ar-SA")}</p>
                   </div>
+
+
                   {request.requestTrack === 'quick_response' && (
                     <>
                       {request.assignedToUser && (
@@ -1698,7 +2950,17 @@ export default function RequestDetailsNew() {
                       )}
                     </>
                   )}
-                  {request.mosque && (
+                  {isMultiMosque ? (
+                    <div className="col-span-1 md:col-span-2 lg:col-span-3 space-y-1 bg-indigo-50/50 dark:bg-indigo-950/20 p-3 rounded-lg border border-indigo-200/50 dark:border-indigo-800/50 shadow-xs">
+                      <p className="text-[10px] sm:text-xs text-indigo-700 dark:text-indigo-400 font-medium flex items-center gap-1.5">
+                        <MultiMosquesIcon className="w-3.5 h-3.5" />
+                        المساجد المشمولة بالمشروع
+                      </p>
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                        {(request as any)?.multiMosques?.map((m: any) => m.name).join("، ") || "عدة مساجد مخصصة"}
+                      </p>
+                    </div>
+                  ) : request.mosque ? (
                     <>
                       <div className="space-y-1 bg-white dark:bg-slate-800/50 p-3 rounded-lg border shadow-xs">
                         <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">{isEn ? "Mosque" : "المسجد"}</p>
@@ -1709,11 +2971,14 @@ export default function RequestDetailsNew() {
                         <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">{request.mosque.city || (isEn ? "Not specified" : "غير محدد")}</p>
                       </div>
                     </>
-                  )}
+                  ) : null}
 
-                  {/* معلومات الحقول الديناميكية */}
-                  {(() => {
-                    const allFields = getAllFieldsForProgram(request.programType);
+                  {/* معلومات الحقول الديناميكية والمخصصة للبرنامج */}
+                  {request.programType === 'sedana' ? (
+                    <div className="col-span-1 md:col-span-2 lg:col-span-3">
+                      <SedanaDetailsView programData={request.programData} mosque={request.mosque} requestId={request.id} />
+                    </div>
+                  ) : (() => {
                     let programData: Record<string, any> = {};
                     
                     try {
@@ -1726,72 +2991,172 @@ export default function RequestDetailsNew() {
                       console.error("Error parsing programData:", e);
                       programData = {};
                     }
-                    
-                    return allFields
-                      .filter(field => field.name !== 'mosqueId' && programData[field.name] !== undefined)
-                      .map(field => {
-                        let displayLabel = field.label;
-                        if (isEn) {
-                          const enFieldLabels: Record<string, string> = {
-                            "حالة البناء": "Building Status",
-                            "سعة المصلين": "Worshipers Capacity",
-                            "نوع المبنى": "Building Type",
-                            "ملاحظات وتفاصيل إضافية": "Additional Notes & Details",
-                            "المنطقة": "Region",
-                            "المدينة/القرية": "City/Village",
-                            "هل توجد إحداثيات": "Are coordinates available?",
-                            "الحاجة": "Need / Urgency",
-                            "نوع التوريد": "Supply Type",
-                            "الكمية المطلوبة": "Required Quantity",
-                            "التفاصيل": "Details",
-                            "الوصف": "Description",
-                            "المستفيد": "Beneficiary",
-                            "ملاحظات": "Notes",
-                            "وصف الأعمال المطلوبة": "Description of required works",
-                            "مساحة المسجد بالمتر المربع": "Mosque area in square meters",
-                            "عدد المصلين الفعلي": "Actual number of worshipers",
-                            "هل لديكم استعداد لتأسيس فريق تطوعي بقيادتكم لتسويق الفرصة؟": "Are you willing to establish a volunteer team under your leadership to market the opportunity?",
-                          };
-                          displayLabel = enFieldLabels[field.label] || field.label;
-                        }
 
-                        let displayValue = programData[field.name];
-                        
-                        // معالجة القيم الخاصة (مثل نعم/لا)
-                        if (field.type === 'radio' || field.type === 'select') {
-                          const option = field.options?.find(opt => opt.value === displayValue);
-                          if (option) {
-                            displayValue = option.label;
-                            if (isEn) {
-                              const enOptions: Record<string, string> = {
-                                "نعم": "Yes",
-                                "لا": "No",
-                                "ممتاز": "Excellent",
-                                "جيد جداً": "Very Good",
-                                "جيد": "Good",
-                                "مقبول": "Fair",
-                                "ضعيف": "Poor",
-                                "خرساني": "Concrete",
-                                "مسبق الصنع": "Prefabricated",
-                                "شعبي": "Traditional",
-                                "أخرى": "Other",
-                              };
-                              displayValue = enOptions[option.label] || option.label;
-                            }
-                          } else if (displayValue === 'yes') {
-                            displayValue = isEn ? 'Yes' : 'نعم';
-                          } else if (displayValue === 'no') {
-                            displayValue = isEn ? 'No' : 'لا';
+                    // قائمة الحقول المخصصة المحفوظة للخدمة (من Forms Customization)
+                    const customFields = serviceFormConfig?.fields || [];
+                    const staticFields = getAllFieldsForProgram(request.programType);
+
+                    // بناء خريطة لجميع الحقول المعرفة لسهولة الوصول للتسميات والخيارات
+                    const fieldMap = new Map<string, { label: string; type?: string; options?: Array<{ label: string; value: string }>; order?: number }>();
+
+                    // 1. إضافة الحقول الافتراضية
+                    staticFields.forEach((f, idx) => {
+                      fieldMap.set(f.name, {
+                        label: f.label,
+                        type: f.type,
+                        options: f.options,
+                        order: idx + 1,
+                      });
+                    });
+
+                    // 2. دمج وتطبيق الحقول المخصصة المحدثة (التي قد تحتوي على حقول مضافة جديدة أو تسميات معدلة)
+                    customFields.forEach((f) => {
+                      fieldMap.set(f.id, {
+                        label: f.label,
+                        type: f.type,
+                        options: f.options,
+                        order: f.order,
+                      });
+                    });
+
+                    // تسميات افتراضية لبعض المفاتيح الشائعة التي قد لا تكون في القائمة
+                    const KNOWN_LABELS: Record<string, string> = {
+                      hasPrayerHall: "هل يتضمن المشروع مصلى للنساء؟",
+                      womenPrayerCapacity: "سعة مصلى النساء (مصلي)",
+                      womenPrayerArea: "مساحة مصلى النساء (م²)",
+                      neighborhoodName: "اسم الحي",
+                      hasLand: "هل لديكم أرض مخصصة للبناء؟",
+                      landOwnership: "ملكية الأرض",
+                      landArea: "مساحة الأرض بالمتر المربع",
+                      landProposal: "مقترحات بخصوص الأرض",
+                      hasDonor: "هل لديكم متبرع للقيام بتكاليف البناء؟",
+                      donationAmount: "مبلغ التبرع (بالريال السعودي)",
+                      fundingProposal: "مقترحات التمويل",
+                      fundingProposals: "مقترحات التمويل",
+                      nearestMosque: "أقرب مسجد موجود",
+                      distanceToMosque: "المسافة من أقرب مسجد (بالكيلومتر)",
+                      distanceToNearestMosque: "المسافة من أقرب مسجد (بالكيلومتر)",
+                      willingToVolunteer: "هل لديكم استعداد لتأسيس فريق تطوعي بقيادتكم لتسويق الفرصة؟",
+                      hasDonorForMaintenance: "هل يوجد متبرع للقيام بتكاليف الصيانة المطلوبة؟",
+                      workDescription: "وصف الأعمال المطلوبة",
+                      mosqueArea: "مساحة المسجد بالمتر المربع",
+                      actualWorshippers: "عدد المصلين الفعلي",
+                      acCount: "عدد المكيفات المطلوبة",
+                      cartonsNeeded: "عدد الكراتين المطلوبة",
+                      monthlyCartonNeed: "احتياج المسجد الشهري بالكرتون",
+                      hasWaterFridge: "هل لديكم ثلاجة مخصصة للماء بالمسجد؟",
+                      urgencyLevel: "درجة الاستعجال",
+                      attachment: "المرفقات والوثائق الداعمة",
+                    };
+
+                    // المفاتيح المستبعدة من الحقول لأنها معروضة مسبقاً في بطاقات منفصلة
+                    const ignoredKeys = new Set([
+                      'mosqueId',
+                      'customMosqueName',
+                      'customMosqueCity',
+                      'multiMosques',
+                      'isMultiMosque',
+                      'descriptiveName',
+                      'attachment'
+                    ]);
+
+                    const keysToRender = Object.keys(programData).filter(
+                      (key) => !ignoredKeys.has(key) && programData[key] !== undefined && programData[key] !== null && programData[key] !== ''
+                    );
+
+                    // ترتيب الحقول حسب ترتيب التخصيص
+                    keysToRender.sort((a, b) => {
+                      const orderA = fieldMap.get(a)?.order ?? 999;
+                      const orderB = fieldMap.get(b)?.order ?? 999;
+                      return orderA - orderB;
+                    });
+
+                    return keysToRender.map((key) => {
+                      const fieldDef = fieldMap.get(key);
+                      let displayLabel = fieldDef?.label || KNOWN_LABELS[key] || key;
+                      const rawValue = programData[key];
+                      let displayValue = rawValue;
+
+                      // ترجمة التسمية للإنجليزية إن كانت اللغة إنجليزية
+                      if (isEn) {
+                        const enFieldLabels: Record<string, string> = {
+                          "حالة البناء": "Building Status",
+                          "سعة المصلين": "Worshipers Capacity",
+                          "نوع المبنى": "Building Type",
+                          "ملاحظات وتفاصيل إضافية": "Additional Notes & Details",
+                          "المنطقة": "Region",
+                          "المدينة/القرية": "City/Village",
+                          "هل توجد إحداثيات": "Are coordinates available?",
+                          "الحاجة": "Need / Urgency",
+                          "نوع التوريد": "Supply Type",
+                          "الكمية المطلوبة": "Required Quantity",
+                          "التفاصيل": "Details",
+                          "الوصف": "Description",
+                          "المستفيد": "Beneficiary",
+                          "ملاحظات": "Notes",
+                          "وصف الأعمال المطلوبة": "Description of required works",
+                          "مساحة المسجد بالمتر المربع": "Mosque area in square meters",
+                          "عدد المصلين الفعلي": "Actual number of worshipers",
+                          "هل لديكم استعداد لتأسيس فريق تطوعي بقيادتكم لتسويق الفرصة؟": "Are you willing to establish a volunteer team under your leadership to market the opportunity?",
+                          "هل يتضمن المشروع مصلى للنساء؟": "Does the project include a women prayer hall?",
+                          "سعة مصلى النساء (مصلي)": "Women prayer hall capacity",
+                          "مساحة مصلى النساء (م²)": "Women prayer hall area (m²)",
+                        };
+                        displayLabel = enFieldLabels[displayLabel] || displayLabel;
+                      }
+
+                      // معالجة القيم الخاصة (خيارات، قوائم، نعم/لا، قيم منطقية)
+                      if (typeof rawValue === 'boolean') {
+                        displayValue = rawValue ? (isEn ? 'Yes' : 'نعم') : (isEn ? 'No' : 'لا');
+                      } else if (rawValue === 'yes') {
+                        displayValue = isEn ? 'Yes' : 'نعم';
+                      } else if (rawValue === 'no') {
+                        displayValue = isEn ? 'No' : 'لا';
+                      } else if (fieldDef?.options && fieldDef.options.length > 0) {
+                        const option = fieldDef.options.find(opt => opt.value === rawValue);
+                        if (option) {
+                          displayValue = option.label;
+                          if (isEn) {
+                            const enOptions: Record<string, string> = {
+                              "نعم": "Yes",
+                              "لا": "No",
+                              "ممتاز": "Excellent",
+                              "جيد جداً": "Very Good",
+                              "جيد": "Good",
+                              "مقبول": "Fair",
+                              "ضعيف": "Poor",
+                              "خرساني": "Concrete",
+                              "مسبق الصنع": "Prefabricated",
+                              "شعبي": "Traditional",
+                              "أخرى": "Other",
+                            };
+                            displayValue = enOptions[option.label] || option.label;
                           }
                         }
+                      } else if (key === 'landOwnership') {
+                        const ownershipMap: Record<string, string> = {
+                          owned: isEn ? 'Privately Owned' : 'ملك خاص',
+                          waqf: isEn ? 'Waqf (Endowment)' : 'وقف',
+                          government: isEn ? 'Governmental' : 'حكومية',
+                          other: isEn ? 'Other' : 'أخرى',
+                        };
+                        displayValue = ownershipMap[rawValue] || rawValue;
+                      } else if (key === 'urgencyLevel') {
+                        const urgencyMap: Record<string, string> = {
+                          urgent: isEn ? 'Very Urgent' : 'طارئ جداً',
+                          medium: isEn ? 'Medium' : 'متوسط',
+                          normal: isEn ? 'Normal' : 'عادي',
+                        };
+                        displayValue = urgencyMap[rawValue] || rawValue;
+                      }
 
-                        return (
-                          <div key={field.name} className="space-y-1 col-span-full bg-white dark:bg-slate-800/50 p-3 rounded-lg border shadow-xs" dir={isEn ? "ltr" : "rtl"}>
-                            <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">{displayLabel}</p>
-                            <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">{String(displayValue)}</p>
-                          </div>
-                        );
-                      });
+                      return (
+                        <div key={key} className="space-y-1 col-span-full bg-white dark:bg-slate-800/50 p-3 rounded-lg border shadow-xs" dir={isEn ? "ltr" : "rtl"}>
+                          <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">{displayLabel}</p>
+                          <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">{String(displayValue)}</p>
+                        </div>
+                      );
+                    });
                   })()}
                 </div>
               </div>
@@ -1819,16 +3184,16 @@ export default function RequestDetailsNew() {
                                 src={attachment.fileUrl} 
                                 alt={attachment.fileName} 
                                 className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-300"
-                                onClick={() => setPreviewImage({ url: attachment.fileUrl, name: attachment.fileName })}
+                                onClick={() => handleViewAttachment(attachment.fileUrl, attachment.fileName)}
                               />
                               <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center gap-2 z-10">
                                 <Button 
                                   type="button" 
                                   variant="secondary" 
                                   size="icon" 
-                                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 shadow-md hover:bg-orange-500 hover:text-white transition-colors"
-                                  onClick={() => setPreviewImage({ url: attachment.fileUrl, name: attachment.fileName })}
-                                  title={isEn ? "View image full screen" : "عرض الصورة ملء الشاشة"}
+                                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 shadow-md hover:bg-orange-500 hover:text-white transition-colors cursor-pointer"
+                                  onClick={() => handleViewAttachment(attachment.fileUrl, attachment.fileName)}
+                                  title={isEn ? "View file full screen" : "عرض الملف ملء الشاشة"}
                                 >
                                   <Eye className="w-4 h-4" />
                                 </Button>
@@ -1836,9 +3201,9 @@ export default function RequestDetailsNew() {
                                   type="button" 
                                   variant="secondary" 
                                   size="icon" 
-                                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 shadow-md hover:bg-orange-500 hover:text-white transition-colors"
+                                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 shadow-md hover:bg-orange-500 hover:text-white transition-colors cursor-pointer"
                                   asChild
-                                  title={isEn ? "Download image" : "تنزيل الصورة"}
+                                  title={isEn ? "Download file" : "تنزيل الملف"}
                                 >
                                   <a href={attachment.fileUrl} target="_blank" rel="noopener noreferrer" download={attachment.fileName}>
                                     <Download className="w-4 h-4" />
@@ -1847,7 +3212,10 @@ export default function RequestDetailsNew() {
                               </div>
                             </div>
                           ) : (
-                            <div className="aspect-video w-full rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 gap-2">
+                            <div 
+                              className="aspect-video w-full rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 gap-2 cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors"
+                              onClick={() => handleViewAttachment(attachment.fileUrl, attachment.fileName)}
+                            >
                               <FileText className="w-10 h-10 text-slate-300 dark:text-slate-700" />
                               <span className="text-[10px] bg-slate-200/50 dark:bg-slate-800 px-2 py-0.5 rounded-full text-slate-600 dark:text-slate-400 font-medium">
                                 {isEn ? "Document" : "مستند"}
@@ -1863,22 +3231,20 @@ export default function RequestDetailsNew() {
                                 {isEn ? (attachment.fileType || 'File') : (attachment.fileType || 'ملف')}
                               </span>
                               <div className="flex items-center gap-1.5">
-                                {isImg && (
-                                  <Button 
-                                    variant="ghost" 
-                                    size="sm" 
-                                    className="h-8 px-2 text-slate-500 hover:text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950/20 font-bold text-[11px] rounded-lg gap-1"
-                                    onClick={() => setPreviewImage({ url: attachment.fileUrl, name: attachment.fileName })}
-                                  >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    {isEn ? "View" : "عرض"}
-                                  </Button>
-                                )}
+                                <Button 
+                                  variant="ghost" 
+                                  size="sm" 
+                                  className="h-8 px-2 text-slate-500 hover:text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950/20 font-bold text-[11px] rounded-lg gap-1 cursor-pointer"
+                                  onClick={() => handleViewAttachment(attachment.fileUrl, attachment.fileName)}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  {isEn ? "View" : "معاينة"}
+                                </Button>
                                 <Button 
                                   variant="ghost" 
                                   size="sm" 
                                   asChild 
-                                  className="h-8 px-2 text-slate-500 hover:text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950/20 font-bold text-[11px] rounded-lg gap-1"
+                                  className="h-8 px-2 text-slate-500 hover:text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950/20 font-bold text-[11px] rounded-lg gap-1 cursor-pointer"
                                 >
                                   <a href={attachment.fileUrl} target="_blank" rel="noopener noreferrer" download={attachment.fileName}>
                                     <Download className="w-3.5 h-3.5" />
@@ -1901,9 +3267,199 @@ export default function RequestDetailsNew() {
                   </div>
                 )}
               </div>
+
+              {/* قسم رضا المستفيدين داخل مراجعة المعلومات والمرفقات */}
+              {(request.isEvaluated || beneficiaryEvalData?.existingEvaluation || request.satisfactionRating) && (
+                <div className="bg-amber-500/5 dark:bg-amber-500/10 p-4 sm:p-6 rounded-xl border-2 border-amber-500/30 shadow-sm space-y-4" dir="rtl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-amber-500/20">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/30">
+                        <HeartHandshake className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-bold text-base sm:text-lg text-foreground">
+                            رضا المستفيدين
+                          </h4>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                            {beneficiaryEvalData?.existingEvaluation?.rating || request.satisfactionRating || 5} من 5 نجوم
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {request.evaluatedAt || beneficiaryEvalData?.existingEvaluation?.createdAt
+                            ? `تاريخ استلام التقييم: ${new Date(request.evaluatedAt || beneficiaryEvalData?.existingEvaluation?.createdAt || new Date()).toLocaleDateString('ar-SA')}`
+                            : 'تم تسجيل التقييم'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 self-end sm:self-center bg-background/80 p-1.5 px-3 rounded-xl border border-border" dir="ltr">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className={`w-4 h-4 ${
+                            star <= (beneficiaryEvalData?.existingEvaluation?.rating || request.satisfactionRating || 5)
+                              ? "text-amber-500 fill-amber-500"
+                              : "text-muted-foreground/20 fill-none"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* إجابات الاستبيان والآراء */}
+                  {(() => {
+                    const survey = parsedBeneficiarySurvey || {};
+                    const answers = survey.answers || survey || {};
+                    const commentText = survey.comments || survey.notes || (survey.answers && (survey.answers.comments || survey.answers.notes)) || ((request as any).evaluationNotes && typeof (request as any).evaluationNotes === 'string' && !(request as any).evaluationNotes.startsWith('{') ? (request as any).evaluationNotes : null);
+                    
+                    const standardKeys = ["beneficiaryName", "beneficiaryPhone", "beneficiaryEmail", "serviceName", "servicesRating", "speedRating", "communicationRating", "overallSatisfaction", "comments", "notes", "answers"];
+                    const fieldsDef = evalFormConfig?.fields || [];
+                    const customAnswerEntries = Object.entries(answers).filter(([k, v]) => !standardKeys.includes(k) && v !== undefined && v !== null && v !== "");
+
+                    return (
+                      <div className="space-y-3">
+                        {customAnswerEntries.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {customAnswerEntries.map(([k, v]) => {
+                              const fDef = (fieldsDef as any[]).find((f: any) => f.id === k);
+                              const qLabel = fDef?.label || k;
+                              return (
+                                <div key={k} className="p-3 bg-white dark:bg-slate-800/60 rounded-xl border border-border/80 space-y-1">
+                                  <span className="text-[11px] text-muted-foreground font-medium block truncate">{qLabel}</span>
+                                  <span className="text-xs font-bold text-foreground block">{typeof v === 'boolean' ? (v ? "نعم / أوافق" : "لا") : String(v)}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {commentText && (
+                          <div className="p-3.5 bg-white dark:bg-slate-800/60 rounded-xl border border-border/80 text-xs space-y-1">
+                            <span className="font-bold text-amber-800 dark:text-amber-300 block">آراء وملاحظات المستفيد:</span>
+                            <p className="text-foreground italic">"{commentText}"</p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           )}
         </div>
+
+        {/* زر ومحتوى ملاحظات مراجعة الطلب (Expandable Accordion) - مخفي تماماً لدور مقدم الخدمة */}
+        {user?.role !== "service_requester" && (
+          <div className="mt-6">
+            <Button 
+              variant="outline" 
+              className="w-full flex items-center justify-between p-4 sm:p-6 h-auto border-2 border-slate-200 hover:bg-slate-50 transition-all dark:border-slate-800 dark:hover:bg-slate-900 shadow-sm rounded-xl cursor-pointer"
+              onClick={() => setShowReviewNotes(!showReviewNotes)}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center flex-shrink-0">
+                  <StickyNote className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                </div>
+                <div className="text-right min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-sm sm:text-lg truncate">
+                      {isEn ? "Request Review Notes" : "ملاحظات مراجعة الطلب"}
+                    </p>
+                    {parsedReviewNotes.length > 0 && (
+                      <span className="bg-emerald-600/10 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-xs font-bold px-2.5 py-0.5 rounded-full border border-emerald-500/20">
+                        {parsedReviewNotes.length} {parsedReviewNotes.length === 1 ? (isEn ? "note" : "ملاحظة") : (isEn ? "notes" : "ملاحظات")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10px] sm:text-sm text-muted-foreground truncate">
+                    {isEn ? "Review notes and observations recorded on the request" : "الملاحظات والتوجيهات المسجلة أثناء مراجعة الطلب"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {showReviewNotes ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
+              </div>
+            </Button>
+
+            {showReviewNotes && (
+              <div className="mt-4 bg-slate-50 dark:bg-slate-900/50 p-4 sm:p-6 rounded-xl border-2 border-slate-200 dark:border-slate-800 shadow-sm space-y-4 animate-in fade-in slide-in-from-top-4 duration-300" dir="rtl">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <h5 className="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                    {isEn ? "Recorded Review Notes List" : "سجل الملاحظات المسجلة"}
+                  </h5>
+                  {canAddReviewNote && (
+                    <Button
+                      size="sm"
+                      onClick={() => setAddReviewNoteOpen(true)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shadow-sm rounded-xl px-4 py-2 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {isEn ? "Add Note" : "إضافة ملاحظة"}
+                    </Button>
+                  )}
+                </div>
+
+                {parsedReviewNotes.length > 0 ? (
+                  <div className="space-y-3">
+                    {parsedReviewNotes.map((noteItem: any, index: number) => (
+                      <div 
+                        key={noteItem.id ?? index} 
+                        className="p-4 sm:p-5 bg-white dark:bg-slate-800/90 rounded-2xl border border-emerald-100 dark:border-emerald-900/40 shadow-xs space-y-2.5 transition-all hover:border-emerald-200 dark:hover:border-emerald-800/60"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800/80">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold text-xs border border-emerald-200 dark:border-emerald-800 shadow-xs">
+                              <User className="w-4 h-4" />
+                            </div>
+                            <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100">
+                              {noteItem.author || (isEn ? "Reviewer" : "مُراجع الطلب")}
+                            </span>
+                            {index === 0 && (
+                              <span className="bg-emerald-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
+                                {isEn ? "Latest" : "الأحدث"}
+                              </span>
+                            )}
+                          </div>
+
+                          {noteItem.date && (
+                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 px-2.5 py-1 rounded-lg border border-slate-200/60 dark:border-slate-800" dir="ltr">
+                              <span>{noteItem.date}</span>
+                              <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="text-xs sm:text-sm md:text-base text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed font-normal pt-0.5 pr-1">
+                          {noteItem.content}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 bg-white dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
+                    <StickyNote className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                    <p className="text-xs sm:text-sm text-muted-foreground font-medium">
+                      {isEn ? "No review notes recorded yet" : "لم يتم تسجيل أي ملاحظات على مراجعة الطلب حتى الآن"}
+                    </p>
+                    {canAddReviewNote && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAddReviewNoteOpen(true)}
+                        className="mt-3 text-xs text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/40 rounded-lg gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {isEn ? "Add First Note" : "إضافة ملاحظة الآن"}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         </>)}
       </div>
 
@@ -1915,8 +3471,74 @@ export default function RequestDetailsNew() {
           title={isEn ? "Approved Quick Response Report" : "تقرير الاستجابة السريعة المعتمد"}
           color="purple"
           icon={<Zap className="w-6 h-6" />}
+          extraFooterActions={
+            <div className="flex items-center gap-2">
+              {(isAdmin || isManagementUser || userPermissions.includes("requests.manage_as_quick_response") || user?.role === 'quick_response') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-purple-300 text-purple-700 hover:bg-purple-50 font-bold gap-1.5 shadow-2xs text-xs cursor-pointer"
+                  onClick={() => {
+                    setQuickResponseReportOpen(false);
+                    setLocation(`/requests/${request.id}/quick-response`);
+                  }}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  {isEn ? "Edit Report" : "تعديل التقرير"}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                className="bg-purple-600 hover:bg-purple-700 text-white font-bold gap-2 shadow-xs text-xs cursor-pointer"
+                onClick={() => setLocation(`/requests/${request.id}/quick-response-report/print`)}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                {isEn ? "Print Report" : "طباعة التقرير"}
+              </Button>
+            </div>
+          }
         >
-          <div className="space-y-6">
+          <div className="space-y-4">
+            {/* شريط الإجراءات والطباعة داخل المودال */}
+            <div className="flex items-center justify-between bg-purple-50/70 dark:bg-purple-950/40 p-3 rounded-xl border border-purple-200/70 dark:border-purple-900/60 print:hidden" style={{ direction: isEn ? "ltr" : "rtl" }}>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-purple-950 dark:text-purple-200">
+                  {isEn ? "Request No: " : "رقم الطلب: "}
+                  <span className="font-mono text-purple-700 dark:text-purple-300 font-bold">
+                    {request.requestNumber || `#${request.id}`}
+                  </span>
+                </span>
+                {request.mosque?.name && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    • {request.mosque.name}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {(isAdmin || isManagementUser || userPermissions.includes("requests.manage_as_quick_response") || user?.role === 'quick_response') && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-purple-300 bg-white dark:bg-slate-900 text-purple-700 hover:bg-purple-50 font-bold gap-1.5 shadow-2xs text-xs cursor-pointer"
+                    onClick={() => {
+                      setQuickResponseReportOpen(false);
+                      setLocation(`/requests/${request.id}/quick-response`);
+                    }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    {isEn ? "Edit Report" : "تعديل التقرير"}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  className="bg-purple-600 hover:bg-purple-700 text-white font-bold gap-2 shadow-xs text-xs cursor-pointer"
+                  onClick={() => setLocation(`/requests/${request.id}/quick-response-report/print`)}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {isEn ? "Print Report" : "طباعة التقرير"}
+                </Button>
+              </div>
+            </div>
             {request.quickReports.map((report: any) => {
               const evaluationLabels: Record<string, string> = {
                 excellent: isEn ? "Excellent" : "ممتاز",
@@ -2047,8 +3669,8 @@ export default function RequestDetailsNew() {
                                     type="button" 
                                     variant="secondary" 
                                     size="icon" 
-                                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-lg text-slate-700 dark:text-slate-200 hover:bg-purple-600 hover:text-white dark:hover:bg-purple-600 dark:hover:text-white transition-all transform scale-90 group-hover:scale-100 duration-300"
-                                    onClick={() => setPreviewImage({ url: photo.fileUrl, name: photo.fileName })}
+                                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-lg text-slate-700 dark:text-slate-200 hover:bg-purple-600 hover:text-white dark:hover:bg-purple-600 dark:hover:text-white transition-all transform scale-90 group-hover:scale-100 duration-300 cursor-pointer"
+                                    onClick={() => handleViewAttachment(photo.fileUrl, photo.fileName)}
                                     title={isEn ? "View image" : "عرض الصورة"}
                                   >
                                     <Eye className="w-4 h-4" />
@@ -2088,8 +3710,39 @@ export default function RequestDetailsNew() {
           title="تقرير المعاينة الميدانية الرسمي"
           color="indigo"
           icon={<FileText className="w-6 h-6" />}
+          extraFooterActions={
+            <Button
+              size="sm"
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-2 shadow-xs text-xs cursor-pointer"
+              onClick={() => setLocation(`/requests/${request.id}/field-visit-report/print`)}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              طباعة التقرير
+            </Button>
+          }
         >
           <div className="space-y-6 px-1">
+            {/* شريط الإجراءات والطباعة داخل المودال */}
+            <div className="flex items-center justify-between bg-indigo-50/70 dark:bg-indigo-950/40 p-3 rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 print:hidden" style={{ direction: "rtl" }}>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                  رقم الطلب: <span className="font-mono text-indigo-700 dark:text-indigo-300 font-bold">{request.requestNumber || `#${request.id}`}</span>
+                </span>
+                {request.mosque?.name && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    • {request.mosque.name}
+                  </span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-2 shadow-xs text-xs cursor-pointer"
+                onClick={() => setLocation(`/requests/${request.id}/field-visit-report/print`)}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                طباعة التقرير
+              </Button>
+            </div>
             {request.fieldReports.map((report: any) => {
               const conditionLabels: Record<string, string> = {
                 excellent: "ممتاز",
@@ -2300,8 +3953,8 @@ export default function RequestDetailsNew() {
                                     type="button" 
                                     variant="secondary" 
                                     size="icon" 
-                                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-lg text-slate-700 dark:text-slate-200 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white transition-all transform scale-90 group-hover:scale-100 duration-300"
-                                    onClick={() => setPreviewImage({ url: photo.fileUrl, name: photo.fileName })}
+                                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-lg text-slate-700 dark:text-slate-200 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white transition-all transform scale-90 group-hover:scale-100 duration-300 cursor-pointer"
+                                    onClick={() => handleViewAttachment(photo.fileUrl, photo.fileName)}
                                     title="عرض الصورة"
                                   >
                                     <Eye className="w-4 h-4" />
@@ -2364,20 +4017,29 @@ export default function RequestDetailsNew() {
         onOpenChange={setProjectInfoOpen}
         title="معلومات المشروع"
         color="blue"
-        icon={<Building2 className="w-6 h-6" />}
+        icon={isMultiMosque ? <MultiMosquesIcon className="w-6 h-6" /> : <Building2 className="w-6 h-6" />}
       >
         <div className="space-y-6">
+          {isMultiMosque ? (
+            <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
+              <p className="text-sm font-medium text-muted-foreground mb-1">المساجد المشمولة</p>
+              <p className="text-lg font-semibold">{(request as any)?.multiMosques?.map((m: any) => m.name).join("، ") || "عدة مساجد مخصصة"}</p>
+            </div>
+          ) : (
+            <>
+              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
+                <p className="text-sm font-medium text-muted-foreground mb-1">المسجد</p>
+                <p className="text-lg font-semibold">{request.mosque?.name || "غير محدد"}</p>
+              </div>
+              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
+                <p className="text-sm font-medium text-muted-foreground mb-1">الموقع</p>
+                <p className="text-lg">{request.mosque?.city || "غير محدد"}</p>
+              </div>
+            </>
+          )}
           <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
-            <p className="text-sm font-medium text-muted-foreground mb-1">المسجد</p>
-            <p className="text-lg font-semibold">{request.mosque?.name || "غير محدد"}</p>
-          </div>
-          <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
-            <p className="text-sm font-medium text-muted-foreground mb-1">الموقع</p>
-            <p className="text-lg">{request.mosque?.city || "غير محدد"}</p>
-          </div>
-          <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
-            <p className="text-sm font-medium text-muted-foreground mb-1">البرنامج</p>
-            <p className="text-lg">{PROGRAM_LABELS[request.programType as keyof typeof PROGRAM_LABELS]}</p>
+            <p className="text-sm font-medium text-muted-foreground mb-1">البرنامج / نوع المشروع</p>
+            <p className="text-lg">{isMultiMosque ? "مشروع مباشر لعدة مساجد" : PROGRAM_LABELS[request.programType as keyof typeof PROGRAM_LABELS]}</p>
           </div>
           <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm">
             <p className="text-sm font-medium text-muted-foreground mb-1">تاريخ التقديم</p>
@@ -2445,45 +4107,197 @@ export default function RequestDetailsNew() {
       <ColoredDialog
         open={commentsOpen}
         onOpenChange={setCommentsOpen}
-        title="التعليقات"
+        title={isEn ? "Comments & Messages" : "التعليقات والرسائل"}
         color="purple"
         icon={<MessageSquare className="w-6 h-6" />}
       >
         <div className="space-y-4">
-          {request?.comments && request.comments.length > 0 ? (
-            request.comments.map((comment: any, index: number) => (
-              <div key={index} className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm border-r-4 border-purple-500">
-                <div className="flex items-start justify-between mb-2">
-                  <p className="font-semibold text-purple-700 dark:text-purple-300">{comment.userName}</p>
-                  <p className="text-xs text-muted-foreground">{new Date(comment.createdAt).toLocaleString("ar-SA")}</p>
-                </div>
-                <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{comment.comment}</p>
-              </div>
-            ))
-          ) : (
-            <p className="text-muted-foreground text-center py-8">لا توجد تعليقات بعد</p>
+          {user?.role !== "service_requester" && (
+            <div className="flex items-center gap-2 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3">
+              {[
+                { id: "all" as const, label: "الكل" },
+                { id: "internal" as const, label: "داخلية (للفريق فقط)" },
+                { id: "public" as const, label: "ظاهرة للمستفيد" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setCommentsFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    commentsFilter === tab.id
+                      ? "bg-purple-600 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           )}
-          <Button className="w-full bg-purple-600 hover:bg-purple-700">
+
+          {(() => {
+            const allComments = ((request as any)?.comments || []) as any[];
+            const filteredComments = user?.role === "service_requester"
+              ? allComments.filter((c) => !c.isInternal)
+              : commentsFilter === "internal"
+              ? allComments.filter((c) => !!c.isInternal)
+              : commentsFilter === "public"
+              ? allComments.filter((c) => !c.isInternal)
+              : allComments;
+
+            return filteredComments.length > 0 ? (
+              <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+                {filteredComments.map((comment: any, index: number) => (
+                  <div
+                    key={comment.id ?? index}
+                    className={`bg-white dark:bg-gray-800 p-4 rounded-lg shadow-sm border-r-4 ${
+                      comment.isInternal ? "border-amber-500" : "border-purple-500"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-semibold text-purple-700 dark:text-purple-300">
+                          {comment.userName || "مستخدم"}
+                        </p>
+                        {user?.role !== "service_requester" && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              comment.isInternal
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            }`}
+                          >
+                            {comment.isInternal ? <Lock className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
+                            {comment.isInternal ? "داخلي للفريق" : "ظاهر للمستفيد"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground shrink-0">
+                        {new Date(comment.createdAt).toLocaleString("ar-SA")}
+                      </p>
+                    </div>
+                    <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{comment.comment}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-center py-8">لا توجد تعليقات أو رسائل في هذا القسم</p>
+            );
+          })()}
+          <Button
+            type="button"
+            className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold cursor-pointer"
+            onClick={() => {
+              setNewCommentIsInternal(user?.role !== "service_requester");
+              setAddCommentOpen(true);
+            }}
+          >
             <MessageSquare className="w-4 h-4 ml-2" />
-            إضافة تعليق جديد
+            إضافة تعليق أو رسالة جديدة
           </Button>
         </div>
       </ColoredDialog>
 
       {/* Technical Evaluation Dialog */}
       {showTechnicalEvalDialog && selectedDecision && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className={`bg-white dark:bg-slate-900 rounded-lg p-6 w-full mx-4 shadow-xl border dark:border-slate-800 transition-all duration-200 ${selectedDecision === 'convert_to_donation' ? 'max-w-lg' : 'max-w-md'}`}>
-            <h3 className="text-lg font-bold mb-4 text-foreground">
-              {TECHNICAL_EVAL_OPTION_LABELS[selectedDecision]}
-            </h3>
-            <p className="text-sm text-muted-foreground mb-4">
-              {TECHNICAL_EVAL_OPTIONS[selectedDecision as keyof typeof TECHNICAL_EVAL_OPTIONS]?.description}
-            </p>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className={`bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 w-full shadow-2xl border border-slate-200 dark:border-slate-800 transition-all duration-200 max-h-[90vh] overflow-y-auto ${
+            selectedDecision === 'apologize' ? 'max-w-xl sm:max-w-2xl' : selectedDecision === 'convert_to_donation' ? 'max-w-lg' : 'max-w-md'
+          }`}>
+            {/* رأس النافذة */}
+            {selectedDecision === 'apologize' ? (
+              <div className="flex items-start gap-3 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800 text-right" dir="rtl">
+                <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <XCircle className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base sm:text-lg font-black text-foreground">
+                    إغلاق الطلب
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    حدد نوع الإغلاق واكتب سبب ومبررات الإغلاق لتوضيحها للمستفيد والإدارة
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="mb-4 text-right" dir="rtl">
+                <h3 className="text-lg font-bold text-foreground">
+                  {TECHNICAL_EVAL_OPTION_LABELS[selectedDecision]}
+                </h3>
+                <p className="text-sm text-muted-foreground mt-1">
+                  {TECHNICAL_EVAL_OPTIONS[selectedDecision as keyof typeof TECHNICAL_EVAL_OPTIONS]?.description}
+                </p>
+              </div>
+            )}
 
-            {/* حقل المبررات (مطلوب للاعتذار والتعليق) */}
-            {(selectedDecision === 'apologize' || selectedDecision === 'suspend') && (
-              <div className="mb-4">
+            {/* تفاصيل وخيارات إغلاق الطلب (اعتذار / رفض / أسباب أخرى) */}
+            {selectedDecision === 'apologize' && (
+              <div className="space-y-4 text-right" dir="rtl">
+                {/* اختيار تصنيف الإغلاق */}
+                <div>
+                  <label className="block text-xs font-bold text-foreground mb-2">
+                    نوع وتصنيف الإغلاق <span className="text-red-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {CLOSURE_CATEGORIES.map((cat) => {
+                      const isSelected = closureType === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setClosureType(cat.id);
+                          }}
+                          className={`p-3 rounded-xl border-2 text-right transition-all flex flex-col justify-between ${
+                            isSelected
+                              ? 'border-red-500 bg-red-50/80 dark:bg-red-950/50 shadow-sm ring-2 ring-red-500/20'
+                              : 'border-slate-200 dark:border-slate-800 bg-card hover:bg-muted/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between w-full mb-1">
+                            <span className={`text-xs font-bold ${isSelected ? 'text-red-700 dark:text-red-300' : 'text-foreground'}`}>
+                              {cat.label}
+                            </span>
+                            {isSelected ? (
+                              <CheckCircle2 className="w-4 h-4 text-red-600 shrink-0" />
+                            ) : (
+                              <span className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-700" />
+                            )}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground leading-snug">
+                            {cat.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* حقل كتابة سبب ومبررات الإغلاق */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-foreground">
+                    سبب ومبررات الإغلاق <span className="text-red-500">*</span>
+                  </label>
+                  <Textarea
+                    value={customClosureReason}
+                    onChange={(e) => setCustomClosureReason(e.target.value)}
+                    placeholder={
+                      closureType === 'apology'
+                        ? "اكتب هنا سبب ومبررات الاعتذار عن الطلب بالتفصيل..."
+                        : closureType === 'rejection'
+                        ? "اكتب هنا سبب ومبررات رفض الطلب بالتفصيل..."
+                        : "اكتب هنا سبب ومبررات إغلاق الطلب بالتفصيل..."
+                    }
+                    rows={4}
+                    className="text-right text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* حقل المبررات لقرار التعليق المؤقت */}
+            {selectedDecision === 'suspend' && (
+              <div className="mb-4 text-right" dir="rtl">
                 <label className="block text-sm font-medium mb-2 text-foreground">
                   المبررات <span className="text-red-500">*</span>
                 </label>
@@ -2498,7 +4312,7 @@ export default function RequestDetailsNew() {
 
             {/* حقل اسم المشروع والفرصة (مطلوب عند التحويل لمشروع أو فرصة تبرع) */}
             {(selectedDecision === 'convert_to_project' || selectedDecision === 'convert_to_donation') && (
-              <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1 text-right">
+              <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1 text-right" dir="rtl">
                 {selectedDecision === 'convert_to_project' && (
                   <>
                     <div className="mb-4">
@@ -2590,7 +4404,7 @@ export default function RequestDetailsNew() {
 
             {/* تحديد المسؤول للاستجابة السريعة */}
             {selectedDecision === 'quick_response' && (
-              <div className="space-y-4 text-right">
+              <div className="space-y-4 text-right" dir="rtl">
                 <div className="mb-4">
                   <label className="block text-sm font-medium mb-2 text-foreground">
                     الشخص المسؤول <span className="text-red-500">*</span>
@@ -2614,7 +4428,7 @@ export default function RequestDetailsNew() {
                 </div>
 
                 {selectedQuickResponseMemberId && (
-                  <div className="grid grid-cols-2 gap-3 mb-4 animate-in fade-in slide-in-from-top-1 duration-200">
+                  <div className="space-y-3 mb-4 animate-in fade-in slide-in-from-top-1 duration-200">
                     <div>
                       <label className="block text-sm font-medium mb-2 text-foreground">
                         تاريخ الاستجابة السريعة <span className="text-red-500">*</span>
@@ -2629,28 +4443,54 @@ export default function RequestDetailsNew() {
                         className="w-full text-right"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-2 text-foreground">
-                        وقت الاستجابة السريعة <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        value={scheduledTime || ''}
-                        onChange={(e) => setScheduledTime(e.target.value)}
-                        disabled={!scheduledDate}
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed text-right"
-                      >
-                        <option value="" disabled>-- اختر الساعة --</option>
-                        {Array.from({ length: 24 }, (_, i) => {
-                          const hourStr = String(i).padStart(2, '0') + ":00";
-                          const isBusy = busyHours?.includes(hourStr);
-                          return (
-                            <option key={hourStr} value={hourStr} disabled={isBusy}>
-                              {hourStr} {isBusy ? "(محجوز)" : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
+
+                    {scheduledDate && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-sm font-medium text-foreground">
+                          <label>
+                            وقت الاستجابة السريعة <span className="text-red-500">*</span>
+                          </label>
+                          <div className="flex items-center gap-2 text-xs font-normal">
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                              {QUICK_RESPONSE_HOURS.filter(s => !busyHours?.includes(s)).length} متاح
+                            </span>
+                            <span>•</span>
+                            <span className="text-rose-600 dark:text-rose-400 font-medium">
+                              {busyHours?.filter(s => QUICK_RESPONSE_HOURS.includes(s)).length || 0} محجوز
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* شبكة الأوقات التفاعلية */}
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1 border rounded-xl bg-muted/20">
+                          {QUICK_RESPONSE_HOURS.map((slot) => {
+                            const isBusy = busyHours?.includes(slot);
+                            const isSelected = scheduledTime === slot;
+
+                            return (
+                              <button
+                                key={slot}
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setScheduledTime(slot)}
+                                className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
+                                  isBusy
+                                    ? "bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 opacity-60 cursor-not-allowed line-through"
+                                    : isSelected
+                                    ? "bg-primary text-primary-foreground border-primary shadow-sm ring-2 ring-primary/20"
+                                    : "bg-card hover:bg-muted/60 border-border text-foreground cursor-pointer hover:border-primary/50 active:scale-95"
+                                }`}
+                              >
+                                <span className="text-xs font-mono">{slot}</span>
+                                <span className="text-[9px] font-normal">
+                                  {isBusy ? "محجوز" : isSelected ? "تم اختياره" : "متاح"}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2658,7 +4498,7 @@ export default function RequestDetailsNew() {
 
             {/* ملاحظات إضافية (اختياري) */}
             {(selectedDecision === 'convert_to_project' || selectedDecision === 'quick_response') && (
-              <div className="mb-4 text-right">
+              <div className="mb-4 text-right" dir="rtl">
                 <label className="block text-sm font-medium mb-2 text-foreground">ملاحظات (اختياري)</label>
                 <Textarea
                   value={justification}
@@ -2670,13 +4510,15 @@ export default function RequestDetailsNew() {
               </div>
             )}
 
-            <div className="flex gap-3 justify-end mt-6">
+            <div className="flex gap-3 justify-end mt-6 pt-3 border-t border-slate-100 dark:border-slate-800" dir="rtl">
               <Button
                 variant="outline"
                 onClick={() => {
                   setShowTechnicalEvalDialog(false);
                   setSelectedDecision(null);
                   setJustification("");
+                  setClosureType('apology');
+                  setCustomClosureReason("");
                   setProjectName("");
                   setSelectedQuickResponseMemberId(null);
                   setStartDate("");
@@ -2721,7 +4563,24 @@ export default function RequestDetailsNew() {
                     toast.error("يجب تحديد وقت الاستجابة السريعة");
                     return;
                   }
+                  if (selectedDecision === 'quick_response' && scheduledTime && busyHours?.includes(scheduledTime)) {
+                    toast.error(`عفواً، الوقت (${scheduledTime}) محجوز مسبقاً لهذا المسؤول في هذا اليوم. يرجى اختيار موعد آخر.`);
+                    return;
+                  }
                   
+                  // التحقق من صحة بيانات إغلاق الطلب
+                  if (selectedDecision === 'apologize') {
+                    if (!customClosureReason.trim() && !justification.trim()) {
+                      toast.error("يرجى كتابة سبب ومبررات الإغلاق");
+                      return;
+                    }
+                  }
+
+                  if (selectedDecision === 'suspend' && !justification.trim()) {
+                    toast.error("يجب ذكر المبررات للتعليق");
+                    return;
+                  }
+
                   let calculatedStartDate = undefined;
                   let calculatedEndDate = undefined;
                   if (selectedDecision === 'convert_to_project') {
@@ -2731,6 +4590,14 @@ export default function RequestDetailsNew() {
                     end.setDate(start.getDate() + days);
                     calculatedStartDate = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(start);
                     calculatedEndDate = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(end);
+                  }
+
+                  // تجهيز نص المبررات النهائي
+                  let finalJustification = justification || undefined;
+                  if (selectedDecision === 'apologize') {
+                    const catLabel = CLOSURE_CATEGORIES.find(c => c.id === closureType)?.label || 'إغلاق الطلب';
+                    const reasonText = customClosureReason.trim() || justification.trim();
+                    finalJustification = `[نوع الإغلاق: ${catLabel}]\nسبب ومبررات الإغلاق: ${reasonText}`;
                   }
 
                   technicalEvalMutation.mutate({
@@ -2746,25 +4613,26 @@ export default function RequestDetailsNew() {
                     donationTitle: selectedDecision === 'convert_to_donation' ? donationTitle.trim() : undefined,
                     donationTargetAmount: selectedDecision === 'convert_to_donation' ? parseFloat(donationTargetAmount) : undefined,
                     donationDescription: selectedDecision === 'convert_to_donation' ? donationDescription.trim() : undefined,
-                    justification: justification || undefined,
+                    justification: finalJustification,
                   });
                 }}
                 disabled={
                   technicalEvalMutation.isPending ||
-                  ((selectedDecision === 'apologize' || selectedDecision === 'suspend') && !justification.trim()) ||
+                  (selectedDecision === 'apologize' && !customClosureReason.trim() && !justification.trim()) ||
+                  (selectedDecision === 'suspend' && !justification.trim()) ||
                   (selectedDecision === 'convert_to_project' && (!projectName.trim() || !durationDays || isNaN(parseInt(durationDays)) || parseInt(durationDays) <= 0 || !selectedManagerId)) ||
                   (selectedDecision === 'convert_to_donation' && (!donationTitle.trim() || !donationTargetAmount || isNaN(parseFloat(donationTargetAmount)) || parseFloat(donationTargetAmount) <= 0)) ||
                   (selectedDecision === 'quick_response' && (!selectedQuickResponseMemberId || !scheduledDate || !scheduledTime))
                 }
                 className={
-                  selectedDecision === 'convert_to_project' ? 'bg-green-600 hover:bg-green-700' :
-                  selectedDecision === 'convert_to_donation' ? 'bg-pink-600 hover:bg-pink-700' :
-                  selectedDecision === 'quick_response' ? 'bg-purple-600 hover:bg-purple-700' :
-                  selectedDecision === 'suspend' ? 'bg-amber-500 hover:bg-amber-600' :
-                  'bg-red-600 hover:bg-red-700'
+                  selectedDecision === 'convert_to_project' ? 'bg-green-600 hover:bg-green-700 font-bold' :
+                  selectedDecision === 'convert_to_donation' ? 'bg-pink-600 hover:bg-pink-700 font-bold' :
+                  selectedDecision === 'quick_response' ? 'bg-purple-600 hover:bg-purple-700 font-bold' :
+                  selectedDecision === 'suspend' ? 'bg-amber-500 hover:bg-amber-600 font-bold' :
+                  'bg-red-600 hover:bg-red-700 text-white font-bold'
                 }
               >
-                {technicalEvalMutation.isPending ? 'جاري...' : 'تأكيد'}
+                {technicalEvalMutation.isPending ? 'جاري...' : selectedDecision === 'apologize' ? 'تأكيد إغلاق الطلب' : 'تأكيد'}
               </Button>
             </div>
           </div>
@@ -2786,12 +4654,30 @@ export default function RequestDetailsNew() {
             </div>
             <h4 className="text-lg font-black text-red-800 dark:text-red-300">تم الاعتذار عن هذا الطلب</h4>
             <p className="text-sm text-muted-foreground">تم اتخاذ قرار بالاعتذار عن تلبية هذا الطلب في مرحلة التقييم الفني.</p>
+            {(() => {
+              const raw = request?.technicalEvalJustification || "";
+              const match = raw.match(/\[نوع الإغلاق:\s*([^\]]+)\]/);
+              if (match && match[1]) {
+                return (
+                  <div className="inline-block mt-1">
+                    <Badge variant="outline" className="text-xs font-bold border-red-300 text-red-700 bg-red-50 dark:bg-red-950/40 dark:text-red-300">
+                      {match[1]}
+                    </Badge>
+                  </div>
+                );
+              }
+              return null;
+            })()}
           </div>
           
           <div className="border border-border/80 rounded-xl p-4 space-y-2 bg-background">
             <h5 className="text-sm font-bold text-foreground">مبررات الاعتذار / أسباب الرفض:</h5>
             <p className="text-sm text-slate-700 dark:text-slate-350 bg-muted/30 p-3 rounded-lg border leading-relaxed whitespace-pre-wrap">
-              {request?.technicalEvalJustification || "لا توجد مبررات مسجلة"}
+              {(() => {
+                const raw = request?.technicalEvalJustification || "";
+                const cleaned = raw.replace(/\[نوع الإغلاق:\s*[^\]]+\]\s*(?:سبب ومبررات الإغلاق:\s*)?/, '').trim();
+                return cleaned || raw || "لا توجد مبررات مسجلة";
+              })()}
             </p>
           </div>
           
@@ -2866,21 +4752,232 @@ export default function RequestDetailsNew() {
         </DialogContent>
       </Dialog>
 
+      {/* Assign Admin Dialog */}
+      <Dialog open={assignModalOpen} onOpenChange={setAssignModalOpen}>
+        <DialogContent className="sm:max-w-[500px] p-6 bg-background rounded-2xl border shadow-xl" dir={isEn ? "ltr" : "rtl"}>
+          <DialogHeader className="text-right pb-3 border-b border-border/50">
+            <DialogTitle className="flex items-center gap-2.5 text-lg font-bold text-foreground">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/60 flex items-center justify-center shrink-0">
+                <UserPlus className="w-5 h-5" />
+              </div>
+              <div>
+                <span>{request.adminName ? (isEn ? "Change Assigned Officer" : "تغيير المسؤول عن الطلب") : (isEn ? "Assign Officer" : "تعيين مسؤول عن الطلب")}</span>
+                <p className="text-xs font-normal text-muted-foreground mt-0.5">
+                  {isEn ? `Request Number: ${request.requestNumber}` : `الطلب رقم: ${request.requestNumber}`}
+                </p>
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-3 text-right">
+            {/* Current status */}
+            <div className="bg-muted/40 p-3 rounded-xl border text-xs space-y-1">
+              <span className="text-muted-foreground block font-medium">{isEn ? "Current Officer:" : "المسؤول الحالي:"}</span>
+              <p className="font-bold text-foreground text-sm flex items-center gap-1.5">
+                {request.adminName ? (
+                  <>
+                    <UserCheck className="w-4 h-4 text-emerald-600" />
+                    <span>{request.adminName}</span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground font-normal">
+                    {isEn ? "No officer assigned yet (submitted by beneficiary)" : "لم يتم تعيين مسؤول بعد (وارد من مستفيد)"}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            {/* Select Staff */}
+            <div className="space-y-2">
+              <label className="block text-xs sm:text-sm font-bold text-foreground">
+                {isEn ? "Select Officer / Staff" : "اختر الموظف / المسؤول"} <span className="text-destructive">*</span>
+              </label>
+
+              <Select value={selectedAssigneeId} onValueChange={setSelectedAssigneeId}>
+                <SelectTrigger className="w-full h-11 text-sm bg-background border-border rounded-xl">
+                  <SelectValue placeholder={isEn ? "Select an officer..." : "اختر المسؤول من قائمة الموظفين..."} />
+                </SelectTrigger>
+                <SelectContent className="max-h-64">
+                  {staffUsers && staffUsers.length > 0 ? (
+                    staffUsers.map((staff: any) => (
+                      <SelectItem key={staff.id} value={String(staff.id)}>
+                        <div className="flex items-center justify-between gap-3 w-full py-0.5">
+                          <span className="font-semibold text-foreground">{staff.name}</span>
+                          <span className="text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
+                            {ROLE_LABELS[staff.role] || staff.role}
+                          </span>
+                        </div>
+                      </SelectItem>
+                    ))
+                  ) : (
+                    <div className="p-3 text-center text-xs text-muted-foreground">
+                      {isEn ? "No staff members found" : "لا يوجد موظفون مسجلون"}
+                    </div>
+                  )}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                {isEn 
+                  ? "The selected officer will be assigned to this request and notified immediately."
+                  : "سيتم إسناد الطلب للموظف المختار وإرسال إشعار فوري له، وتحديث جدول الطلبات وسجل التغييرات."}
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2.5 pt-4 border-t border-border/50">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setAssignModalOpen(false)}
+              className="w-full sm:w-auto h-11 font-medium rounded-xl"
+            >
+              {isEn ? "Cancel" : "إلغاء"}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                if (!selectedAssigneeId) {
+                  toast.error(isEn ? "Please select an officer first" : "يرجى اختيار موظف مسؤول أولاً");
+                  return;
+                }
+                assignToMutation.mutate({
+                  requestId,
+                  userId: parseInt(selectedAssigneeId),
+                });
+              }}
+              disabled={assignToMutation.isPending || !selectedAssigneeId}
+              className="w-full sm:w-auto h-11 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl px-6 shadow-sm"
+            >
+              <UserCheck className="w-4 h-4 ml-2" />
+              {assignToMutation.isPending ? (isEn ? "Saving..." : "جاري الحفظ...") : (isEn ? "Save Assignment" : "حفظ التعيين")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Review Note Dialog (Natural White Theme with Green Button) */}
+      <Dialog open={addReviewNoteOpen} onOpenChange={setAddReviewNoteOpen}>
+        <DialogContent className="sm:max-w-[720px] p-6 sm:p-7 bg-background rounded-2xl border shadow-xl" dir={isEn ? "ltr" : "rtl"}>
+          <DialogHeader className="text-right pb-3 border-b border-border/50">
+            <DialogTitle className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-foreground">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-200/60 dark:border-emerald-800/60">
+                <StickyNote className="w-5 h-5" />
+              </div>
+              <span>{isEn ? "Add Note" : "إضافة ملاحظة"}</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-3 text-right">
+            <div className="space-y-2">
+              <label className="block text-xs sm:text-sm font-bold text-foreground">
+                {isEn ? "Note Text" : "نص الملاحظة"} <span className="text-red-500">*</span>
+              </label>
+              <Textarea
+                value={newReviewNote}
+                onChange={(e) => setNewReviewNote(e.target.value)}
+                placeholder={isEn ? "Write your notes regarding request info or attachments..." : "اكتب ملاحظاتك بخصوص مراجعة معلومات الطلب أو المرفقات..."}
+                rows={7}
+                className="w-full min-h-[160px] text-sm leading-relaxed rounded-xl bg-muted/20 border-border focus:border-emerald-500 p-3.5"
+              />
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {isEn ? "This note will be recorded with your name and timestamp in the review notes log." : "سيتم حفظ هذه الملاحظة باسمك وتاريخها ضمن سجل ملاحظات المراجعة."}
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2.5 pt-4 border-t border-border/50">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setAddReviewNoteOpen(false)}
+              disabled={addReviewNoteMutation.isPending}
+              className="w-full sm:w-auto h-11 font-medium rounded-xl px-6"
+            >
+              {isEn ? "Cancel" : "إلغاء"}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                if (!newReviewNote.trim()) {
+                  toast.error(isEn ? "Please enter note text" : "يرجى كتابة نص الملاحظة");
+                  return;
+                }
+                addReviewNoteMutation.mutate({
+                  requestId,
+                  note: newReviewNote.trim(),
+                });
+              }}
+              disabled={addReviewNoteMutation.isPending || !newReviewNote.trim()}
+              className="w-full sm:w-auto h-11 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl px-7 shadow-sm gap-1.5 cursor-pointer"
+            >
+              {addReviewNoteMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 ml-1 animate-spin" />
+                  {isEn ? "Saving..." : "جاري الحفظ..."}
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4 ml-1" />
+                  {isEn ? "Save Note" : "حفظ الملاحظة"}
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Add Comment Dialog */}
       <ColoredDialog
         open={addCommentOpen}
         onOpenChange={setAddCommentOpen}
-        title="إضافة تعليق جديد"
+        title="إضافة تعليق أو رسالة جديدة"
         color="purple"
         icon={<MessageSquare className="w-6 h-6" />}
       >
         <div className="space-y-4">
+          {user?.role !== "service_requester" && (
+            <div className="space-y-2">
+              <label className="block text-sm font-medium">نطاق الرسالة</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewCommentIsInternal(true)}
+                  className={`p-3 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                    newCommentIsInternal
+                      ? "border-amber-500 bg-amber-50/80 dark:bg-amber-950/40"
+                      : "border-slate-200 dark:border-slate-800 hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold text-xs text-amber-800 dark:text-amber-300">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>رسالة داخلية (للفريق فقط)</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">لا تظهر لطالب الخدمة / الإمام</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewCommentIsInternal(false)}
+                  className={`p-3 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                    !newCommentIsInternal
+                      ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40"
+                      : "border-slate-200 dark:border-slate-800 hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-800 dark:text-emerald-300">
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>رسالة للمستفيد (ظاهرة للجميع)</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">تظهر في بوابة طالب الخدمة والفريق</p>
+                </button>
+              </div>
+            </div>
+          )}
           <div>
-            <label className="block text-sm font-medium mb-2">التعليق</label>
+            <label className="block text-sm font-medium mb-2">نص الرسالة / التعليق</label>
             <Textarea
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
-              placeholder="اكتب تعليقك هنا..."
+              placeholder="اكتب تعليقك أو رسالتك هنا..."
               rows={5}
               className="w-full"
             />
@@ -2892,12 +4989,15 @@ export default function RequestDetailsNew() {
                 return;
               }
               addCommentMutation.mutate(
-                { requestId, comment: newComment, isInternal: false },
+                {
+                  requestId,
+                  comment: newComment,
+                  isInternal: user?.role === "service_requester" ? false : newCommentIsInternal,
+                },
                 {
                   onSuccess: () => {
                     setNewComment("");
                     setAddCommentOpen(false);
-                    toast.success("تم إضافة التعليق بنجاح");
                   },
                 }
               );
@@ -2981,7 +5081,7 @@ export default function RequestDetailsNew() {
       <ColoredDialog
         open={boqOpen}
         onOpenChange={setBoqOpen}
-        title="جداول الكميات (BOQ)"
+        title={isMultiMosque ? "جداول كميات مساجد المشروع (BOQ)" : "جداول الكميات (BOQ)"}
         color="teal"
         fullScreen={true}
       >
@@ -2991,7 +5091,12 @@ export default function RequestDetailsNew() {
       {/* نافذة نموذج التزام طالب الخدمة */}
       <ColoredDialog
         open={commitmentFormOpen}
-        onOpenChange={setCommitmentFormOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            handleSaveCommitmentData();
+          }
+          setCommitmentFormOpen(open);
+        }}
         title={commitmentFormMode === 'edit' ? "وثيقة نموذج التزام طالب الخدمة" : "معاينة وثيقة التزام طالب الخدمة"}
         color="indigo"
         fullScreen={commitmentFormMode === 'print_preview'}
@@ -3008,7 +5113,7 @@ export default function RequestDetailsNew() {
                 <div className="relative">
                   <Input
                     value={commitmentFormData.title}
-                    onChange={(e) => setCommitmentFormData(prev => ({ ...prev, title: e.target.value }))}
+                    onChange={(e) => updateCommitmentField('title', e.target.value)}
                     className="h-12 border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-indigo-500/20 rounded-xl pr-3 shadow-sm text-sm"
                     placeholder="مثال: مشروع ترميم جامع الرحمة"
                   />
@@ -3018,13 +5123,13 @@ export default function RequestDetailsNew() {
               <div className="space-y-2">
                 <Label className="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
                   <Calculator className="w-4 h-4 text-indigo-500" />
-                  <span>التكلفة المتوقعة (ريال) *</span>
+                  <span className="inline-flex items-center gap-1">التكلفة المتوقعة (<SaudiRiyal className="w-3.5 h-3.5" />) *</span>
                 </Label>
                 <div className="relative">
                   <Input
                     type="number"
                     value={commitmentFormData.expectedCost}
-                    onChange={(e) => setCommitmentFormData(prev => ({ ...prev, expectedCost: e.target.value }))}
+                    onChange={(e) => updateCommitmentField('expectedCost', e.target.value)}
                     className="h-12 border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-indigo-500/20 rounded-xl pr-3 shadow-sm text-sm"
                     placeholder="أدخل التكلفة المتوقعة..."
                   />
@@ -3039,7 +5144,7 @@ export default function RequestDetailsNew() {
               </Label>
               <Textarea
                 value={commitmentFormData.terms}
-                onChange={(e) => setCommitmentFormData(prev => ({ ...prev, terms: e.target.value }))}
+                onChange={(e) => updateCommitmentField('terms', e.target.value)}
                 className="min-h-[140px] leading-relaxed border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-indigo-500/20 rounded-xl p-4 text-sm shadow-sm"
               />
             </div>
@@ -3051,7 +5156,7 @@ export default function RequestDetailsNew() {
               </Label>
               <Textarea
                 value={commitmentFormData.additionalTerms}
-                onChange={(e) => setCommitmentFormData(prev => ({ ...prev, additionalTerms: e.target.value }))}
+                onChange={(e) => updateCommitmentField('additionalTerms', e.target.value)}
                 placeholder="أدخل أي شروط إضافية خاصة تود إلحاقها بالنموذج..."
                 className="min-h-[85px] border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-indigo-500/20 rounded-xl p-4 text-sm shadow-sm"
               />
@@ -3117,7 +5222,14 @@ export default function RequestDetailsNew() {
             </div>
 
             <div className="flex justify-end gap-3 pt-5 border-t border-slate-100 dark:border-slate-850">
-              <Button variant="outline" onClick={() => setCommitmentFormOpen(false)} className="h-12 px-6 rounded-xl text-sm font-bold">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  handleSaveCommitmentData();
+                  setCommitmentFormOpen(false);
+                }}
+                className="h-12 px-6 rounded-xl text-sm font-bold"
+              >
                 إلغاء
               </Button>
               <Button
@@ -3126,6 +5238,7 @@ export default function RequestDetailsNew() {
                     toast.error("يرجى ملء جميع الحقول المطلوبة (*)");
                     return;
                   }
+                  handleSaveCommitmentData();
                   setCommitmentFormMode('print_preview');
                 }}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white h-12 px-8 rounded-xl font-bold text-sm shadow-md hover:shadow-lg transition-all"
@@ -3156,7 +5269,7 @@ export default function RequestDetailsNew() {
               <style dangerouslySetInnerHTML={{ __html: `
                 @media print {
                   /* إخفاء الصفحة الخلفية بالكامل وعناصر التحكم */
-                  #root, header, aside, footer, nav, .no-print, [role="dialog"] > button {
+                  #root, header, aside, footer, nav, .no-print, [role="dialog"] > button, [data-slot="dialog-header"] {
                     display: none !important;
                   }
                   body * {
@@ -3165,65 +5278,71 @@ export default function RequestDetailsNew() {
                   #printable-commitment-form, #printable-commitment-form * {
                     visibility: visible !important;
                   }
-                  /* تحديد حجم صفحة A4 مغلقة */
+                  /* تحديد حجم صفحة A4 */
                   @page {
-                    size: A4;
-                    margin: 8mm !important;
+                    size: A4 portrait;
+                    margin: 6mm 8mm !important;
                   }
                   html, body {
-                    height: 100% !important;
-                    overflow: hidden !important;
+                    height: auto !important;
+                    overflow: visible !important;
                     background-color: white !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
                   }
                   #printable-commitment-form {
                     position: absolute !important;
                     left: 0 !important;
                     top: 0 !important;
                     width: 100% !important;
-                    height: 100% !important;
+                    height: auto !important;
+                    min-height: auto !important;
                     border: 3px solid #1a5f4a !important;
                     background-color: white !important;
                     color: black !important;
-                    padding: 20px !important;
+                    padding: 12px 18px !important;
                     margin: 0 !important;
                     box-sizing: border-box !important;
+                    display: block !important;
                     -webkit-print-color-adjust: exact !important;
                     print-color-adjust: exact !important;
                   }
                   #printable-commitment-form .gold-line {
                     position: absolute !important;
-                    top: 6px !important;
-                    bottom: 6px !important;
-                    left: 6px !important;
-                    right: 6px !important;
-                    height: calc(100% - 12px) !important;
-                    width: calc(100% - 12px) !important;
+                    top: 5px !important;
+                    bottom: 5px !important;
+                    left: 5px !important;
+                    right: 5px !important;
+                    height: calc(100% - 10px) !important;
+                    width: calc(100% - 10px) !important;
                     border: 1px solid #d4a574 !important;
                     border-radius: 4px !important;
                     display: block !important;
                   }
                   #printable-commitment-form .signatures-block {
-                    position: absolute !important;
-                    bottom: 24px !important;
-                    left: 24px !important;
-                    right: 24px !important;
-                  }
-                  #printable-commitment-form .relative {
                     position: static !important;
+                    display: block !important;
+                    visibility: visible !important;
+                    margin-top: 8px !important;
+                    padding-top: 0 !important;
+                    width: 100% !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
                   }
                 }
               `}} />
+
               {/* خط ذهبي داخلي رفيع للإطار */}
               <div className="gold-line absolute border border-[#d4a574] rounded pointer-events-none" style={{ top: '6px', bottom: '6px', left: '6px', right: '6px', height: 'calc(100% - 12px)', width: 'calc(100% - 12px)' }}></div>
 
-              <div className="relative z-10 space-y-6">
+              <div className="relative z-10 space-y-3">
                 {/* الترويسة - الشعار والتاريخ */}
-                <div className="flex flex-row justify-between items-start border-b-2 border-slate-200 pb-4">
+                <div className="flex flex-row justify-between items-start border-b-2 border-slate-200 pb-2.5">
                   <div className="flex items-center gap-3">
                     {orgSettings?.logoUrl ? (
-                      <img src={orgSettings.logoUrl} alt="الشعار" className="h-16 w-auto" />
+                      <img src={orgSettings.logoUrl} alt="الشعار" className="h-14 sm:h-16 w-auto" />
                     ) : (
-                      <div className="w-16 h-16 bg-[#1a5f4a]/10 rounded-lg flex items-center justify-center">
+                      <div className="w-14 h-14 bg-[#1a5f4a]/10 rounded-lg flex items-center justify-center">
                         <span className="text-[#1a5f4a] font-bold text-2xl">تمام</span>
                       </div>
                     )}
@@ -3236,40 +5355,42 @@ export default function RequestDetailsNew() {
                   </div>
                   
                   <div className="text-left space-y-1">
-                    <h2 className="text-xl font-bold text-[#1a5f4a]">وثيقة التزام طالب الخدمة</h2>
+                    <h2 className="text-lg sm:text-xl font-bold text-[#1a5f4a]">وثيقة التزام طالب الخدمة</h2>
                     <p className="text-xs text-slate-500">التاريخ: {new Date().toLocaleDateString("ar-SA")}</p>
                   </div>
                 </div>
 
                 {/* بيانات الطلب والمستفيد */}
-                <div className="space-y-4">
-                  <h3 className="text-lg font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">1. بيانات الطلب والمستفيد</h3>
+                <div className="space-y-2">
+                  <h3 className="text-base sm:text-lg font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">1. بيانات الطلب والمستفيد</h3>
                   <div className="w-full overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-                    <table className="w-full text-sm">
-                                            <tbody>
+                    <table className="w-full text-xs sm:text-sm">
+                      <tbody>
                         <tr className="border-b border-slate-200 dark:border-slate-800">
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold w-1/4">اسم الطلب</td>
-                          <td className="p-3">{commitmentFormData.title}</td>
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold w-1/4">التكلفة المتوقعة</td>
-                          <td className="p-3 font-semibold text-green-700 dark:text-green-400">
-                            {commitmentFormData.expectedCost ? parseFloat(commitmentFormData.expectedCost).toLocaleString("ar-SA") : "0"} ريال
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold w-1/4">اسم الطلب</td>
+                          <td className="py-1.5 px-2.5">{commitmentFormData.title}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold w-1/4">التكلفة المتوقعة</td>
+                          <td className="py-1.5 px-2.5 font-semibold text-green-700 dark:text-green-400">
+                            <span className="inline-flex items-center gap-1">
+                              {commitmentFormData.expectedCost ? parseFloat(commitmentFormData.expectedCost).toLocaleString("ar-SA") : "0"} <SaudiRiyal className="w-3.5 h-3.5" />
+                            </span>
                           </td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-slate-800">
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold">اسم طالب الخدمة</td>
-                          <td className="p-3">{request?.requester?.name || "غير محدد"}</td>
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold">رقم الجوال</td>
-                          <td className="p-3">{request?.requester?.phone || "غير محدد"}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold">اسم طالب الخدمة</td>
+                          <td className="py-1.5 px-2.5">{request?.requester?.name || "غير محدد"}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold">رقم الجوال</td>
+                          <td className="py-1.5 px-2.5" dir="ltr">{request?.requester?.phone || "غير محدد"}</td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-slate-800">
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold">البريد الإلكتروني</td>
-                          <td className="p-3">{request?.requester?.email || "غير محدد"}</td>
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold">المدينة</td>
-                          <td className="p-3">{request?.requester?.city || "غير محدد"}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold">البريد الإلكتروني</td>
+                          <td className="py-1.5 px-2.5">{request?.requester?.email || "غير محدد"}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold">المدينة</td>
+                          <td className="py-1.5 px-2.5">{request?.requester?.city || "غير محدد"}</td>
                         </tr>
                         <tr>
-                          <td className="p-3 bg-slate-50 dark:bg-slate-900 font-bold">رقم الهوية الوطنية</td>
-                          <td className="p-3" colSpan={3}>{request?.requester?.nationalId || "غير محدد"}</td>
+                          <td className="py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 font-bold">رقم الهوية الوطنية</td>
+                          <td className="py-1.5 px-2.5" colSpan={3}>{request?.requester?.nationalId || "غير محدد"}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -3277,39 +5398,39 @@ export default function RequestDetailsNew() {
                 </div>
 
                 {/* الشروط والأحكام */}
-                <div className="space-y-2">
-                  <h3 className="text-base font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">2. الشروط والأحكام الخاصة بالبرنامج</h3>
-                  <div className="border border-slate-200 dark:border-slate-800 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg whitespace-pre-wrap leading-relaxed text-slate-700 dark:text-slate-300 text-sm">
+                <div className="space-y-1.5">
+                  <h3 className="text-sm sm:text-base font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">2. الشروط والأحكام الخاصة بالبرنامج</h3>
+                  <div className="border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg whitespace-pre-wrap leading-[1.55] text-slate-700 dark:text-slate-300 text-xs sm:text-[12.5px]">
                     {commitmentFormData.terms}
                   </div>
                 </div>
 
                 {/* الشروط الإضافية */}
                 {commitmentFormData.additionalTerms.trim() && (
-                  <div className="space-y-2">
-                    <h3 className="text-base font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">3. شروط التزام إضافية</h3>
-                    <div className="border border-slate-200 dark:border-slate-800 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg whitespace-pre-wrap leading-relaxed text-slate-700 dark:text-slate-300 text-sm">
+                  <div className="space-y-1.5">
+                    <h3 className="text-sm sm:text-base font-bold border-r-4 border-[#1a5f4a] pr-3 text-slate-800 dark:text-slate-200">3. شروط التزام إضافية</h3>
+                    <div className="border border-slate-200 dark:border-slate-800 p-2 sm:p-2.5 bg-slate-50 dark:bg-slate-900/50 rounded-lg whitespace-pre-wrap leading-[1.55] text-slate-700 dark:text-slate-300 text-xs">
                       {commitmentFormData.additionalTerms}
                     </div>
                   </div>
                 )}
 
                 {/* التعهد والالتزام */}
-                <div className="space-y-2 pt-2">
-                  <p className="leading-relaxed font-medium text-sm text-slate-700 dark:text-slate-300">
+                <div className="space-y-1 pt-0.5">
+                  <p className="leading-relaxed font-medium text-xs sm:text-[13px] text-slate-700 dark:text-slate-300">
                     أتعهد أنا طالب الخدمة الموضحة بياناتي أعلاه بالالتزام التام بكافة الشروط والأحكام والبنود المنصوص عليها في هذه الوثيقة، وتحمل كافة المسؤوليات المترتبة على ذلك.
                   </p>
                 </div>
 
                 {/* التوقيعات */}
-                <div className="signatures-block break-inside-avoid pt-4">
-                  <div className="grid grid-cols-1 max-w-xs mx-auto text-center gap-6">
-                    <div className="p-2">
-                      <div className="font-bold text-gray-800 dark:text-slate-205 text-xs sm:text-sm mb-4">
+                <div className="signatures-block break-inside-avoid pt-1.5">
+                  <div className="grid grid-cols-1 max-w-xs mx-auto text-center gap-1">
+                    <div className="p-1">
+                      <div className="font-bold text-gray-800 dark:text-slate-200 text-xs sm:text-sm mb-1.5">
                         طالب الخدمة
                       </div>
-                      <div className="space-y-2 text-xs">
-                        <div className="h-10 border-b border-dashed border-gray-300 dark:border-slate-700 mx-auto w-36"></div>
+                      <div className="space-y-1 text-xs">
+                        <div className="h-7 border-b border-dashed border-gray-300 dark:border-slate-700 mx-auto w-36"></div>
                         <div className="text-gray-900 dark:text-slate-300 font-bold">الاسم: {request?.requester?.name || "________________________"}</div>
                       </div>
                     </div>
@@ -3321,55 +5442,873 @@ export default function RequestDetailsNew() {
         )}
       </ColoredDialog>
 
-      {/* نافذة معاينة الصور الفاخرة (Lightbox Modal) */}
-      {previewImage && (
+      {/* نافذة معاينة المرفقات والوثائق الفاخرة (Lightbox Modal) */}
+      {previewDoc && (
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 animate-in fade-in duration-200"
-          onClick={() => setPreviewImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-2 sm:p-6 animate-in fade-in duration-200"
+          onClick={handleClosePreview}
         >
           <div 
-            className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center bg-slate-900/55 border border-slate-800 rounded-2xl p-2 sm:p-4 shadow-2xl overflow-hidden"
+            className="relative max-w-5xl w-full h-[90vh] flex flex-col bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Close button */}
-            <button 
-              onClick={() => setPreviewImage(null)}
-              className="absolute top-4 right-4 bg-slate-800/80 hover:bg-slate-700/80 text-white rounded-full p-2 transition-all z-10 shadow-lg"
-              title="إغلاق"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            {/* Header controls bar */}
+            <div className="flex items-center justify-between px-4 py-3 bg-slate-950/80 border-b border-slate-800/80 z-10 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 pr-2">
+                <div className="w-8 h-8 rounded-lg bg-orange-500/10 text-orange-400 flex items-center justify-center shrink-0 border border-orange-500/20">
+                  <Paperclip className="w-4 h-4" />
+                </div>
+                <p className="text-sm font-bold text-slate-100 truncate" title={previewDoc.title}>
+                  {previewDoc.title}
+                </p>
+              </div>
 
-            {/* Download button */}
-            <a 
-              href={previewImage.url} 
-              download={previewImage.name}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="absolute top-4 left-4 bg-slate-800/80 hover:bg-orange-600/80 text-white rounded-full p-2 transition-all flex items-center gap-1.5 px-3 z-10 shadow-lg"
-              title="تحميل"
-            >
-              <Download className="w-4 h-4" />
-              <span className="text-xs font-bold hidden sm:inline">تحميل</span>
-            </a>
-
-            {/* Image container */}
-            <div className="w-full flex-1 flex items-center justify-center p-2 overflow-auto mt-12 mb-2">
-              <img 
-                src={previewImage.url} 
-                alt={previewImage.name} 
-                className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md"
-              />
+              <div className="flex items-center gap-2 shrink-0">
+                <Button 
+                  size="sm" 
+                  onClick={handleDownloadPreview}
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-bold h-8 px-3 rounded-lg gap-1.5 shadow-sm text-xs cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isEn ? "Download" : "تنزيل"}</span>
+                </Button>
+                <Button 
+                  variant="ghost" 
+                  size="icon" 
+                  onClick={handleClosePreview}
+                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                  title={isEn ? "Close" : "إغلاق"}
+                >
+                  <X className="w-5 h-5" />
+                </Button>
+              </div>
             </div>
 
-            {/* Caption/Name */}
-            <div className="mt-2 text-center px-4 py-2 w-full border-t border-slate-800/60 bg-slate-900/30">
-              <p className="text-sm font-bold text-slate-100 truncate">{previewImage.name}</p>
+            {/* Document preview container */}
+            <div className="w-full flex-1 flex items-center justify-center p-4 overflow-auto bg-slate-950/50">
+              {previewDoc.contentType?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].some(ext => previewDoc.title?.toLowerCase().endsWith('.' + ext)) ? (
+                <img 
+                  src={previewDoc.url} 
+                  alt={previewDoc.title} 
+                  className="max-w-full max-h-[75vh] object-contain rounded-lg shadow-md"
+                />
+              ) : previewDoc.contentType === 'application/pdf' || previewDoc.title?.toLowerCase().endsWith('.pdf') ? (
+                <iframe 
+                  src={`${previewDoc.url}#toolbar=0`} 
+                  className="w-full h-full rounded-lg border border-slate-800 bg-white"
+                  title={previewDoc.title}
+                />
+              ) : (
+                <div className="text-center p-8 bg-slate-900/60 rounded-2xl border border-slate-800 max-w-md space-y-4">
+                  <div className="w-16 h-16 rounded-2xl bg-orange-500/10 text-orange-400 mx-auto flex items-center justify-center border border-orange-500/20">
+                    <FileText className="w-8 h-8" />
+                  </div>
+                  <div>
+                    <h5 className="font-bold text-slate-100 text-base mb-1">{previewDoc.title}</h5>
+                    <p className="text-xs text-slate-400">لا يمكن عرض هذا النوع من الملفات مباشرة داخل المتصفح</p>
+                  </div>
+                  <Button 
+                    onClick={handleDownloadPreview}
+                    className="bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-xl gap-2 w-full cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>تنزيل الملف وفتحه على جهازك</span>
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Caption Bar */}
+            <div className="px-4 py-2.5 bg-slate-950/80 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 shrink-0">
+              <span className="truncate flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{previewDoc.title}</span>
+              </span>
+              <span className="shrink-0 text-[11px] text-slate-500">معاينة آمنة • بوابة تمام</span>
             </div>
           </div>
         </div>
       )}
 
+      {/* نافذة طلب إغلاق الطلب (لمدير النظام) - مطابقة لمرحلة التقييم الفني */}
+      <Dialog open={showCloseRequestModal} onOpenChange={(open) => {
+        setShowCloseRequestModal(open);
+        if (!open) {
+          setAdminClosureType('apology');
+          setAdminClosureReason('');
+        }
+      }}>
+        <DialogContent className="max-w-xl sm:max-w-2xl p-5 sm:p-6" dir={isEn ? "ltr" : "rtl"}>
+          {/* رأس النافذة */}
+          <div className="flex items-start gap-3 mb-2 pb-3 border-b border-slate-100 dark:border-slate-800 text-right" dir="rtl">
+            <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+              <XCircle className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <DialogTitle className="text-base sm:text-lg font-black text-foreground">
+                {isEn ? "Close Request" : "إغلاق الطلب"}
+              </DialogTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {isEn 
+                  ? "Specify the closure type and reason to clarify for the beneficiary and administration"
+                  : "حدد نوع الإغلاق واكتب سبب ومبررات الإغلاق لتوضيحها للمستفيد والإدارة"}
+              </p>
+            </div>
+          </div>
+
+          {/* تنبيه سياسة الإغلاق وتأكيد المدير التنفيذي */}
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-800 dark:text-amber-300">
+            <p className="font-bold mb-1 flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <span>{isEn ? "Approval Policy Note:" : "تنبيه سياسة الإغلاق:"}</span>
+            </p>
+            <p>
+              {isEn
+                ? "When you initiate closure, this request will NOT be closed immediately. It will be sent to the Executive Director for final confirmation and approval."
+                : "وفقاً لصلاحيات النظام، عند طلب الإغلاق لن يُغلق الطلب نهائياً مباشرة، بل سيتم إرساله إلى المدير التنفيذي للاعتماد والتأكيد النهائي قبل إغلاقه."}
+            </p>
+          </div>
+
+          {/* تنبيه إذا كانت فرصة التبرع تحتوي على رصيد مجمّع */}
+          {request.siblingMosqueRequests.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => {
+              setShowCloseRequestModal(false);
+              setShowSiblingRequestsModal(true);
+            }}>
+              <Building2 className="h-4 w-4" />
+              {isEn ? "Other requests for this mosque" : "طلبات المسجد الأخرى"}
+            </Button>
+          )}
+
+          {donationOpportunity?.status !== "completed" && donationBalance > 0 && (
+            <div className="space-y-2 rounded-xl border border-amber-300 p-3 text-sm">
+              <p>{isEn ? "Settle the donation balance before final approval." : "يجب تسوية رصيد التبرعات قبل اعتماد الإغلاق النهائي."}</p>
+              {canTransferDonation && (
+                <Button variant="outline" size="sm" onClick={() => {
+                  setShowCloseRequestModal(false);
+                  openDonationTransfer();
+                }}>
+                  <ArrowRightLeft className="h-4 w-4" />
+                  {isEn ? "Transfer donation balance" : "ترحيل رصيد التبرع"}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {/* تفاصيل وخيارات إغلاق الطلب (اعتذار / رفض / أسباب أخرى) */}
+          <div className="space-y-4 text-right" dir="rtl">
+            {/* اختيار تصنيف الإغلاق */}
+            <div>
+              <label className="block text-xs font-bold text-foreground mb-2">
+                {isEn ? "Closure Type & Classification" : "نوع وتصنيف الإغلاق"} <span className="text-red-500">*</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {adminClosureCategories.map((cat) => {
+                  const isSelected = adminClosureType === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setAdminClosureType(cat.id)}
+                      className={`p-3 rounded-xl border-2 text-right transition-all flex flex-col justify-between cursor-pointer ${
+                        isSelected
+                          ? 'border-red-500 bg-red-50/80 dark:bg-red-950/50 shadow-sm ring-2 ring-red-500/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-card hover:bg-muted/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between w-full mb-1">
+                        <span className={`text-xs font-bold ${isSelected ? 'text-red-700 dark:text-red-300' : 'text-foreground'}`}>
+                          {cat.label}
+                        </span>
+                        {isSelected ? (
+                          <CheckCircle2 className="w-4 h-4 text-red-600 shrink-0" />
+                        ) : (
+                          <span className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-700" />
+                        )}
+                      </div>
+                      <p className="text-[10px] text-muted-foreground leading-snug">
+                        {cat.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {adminClosureType === "external_payment" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="external-payment-proof">
+                  {isEn ? "Payment proof reference or link" : "مرجع أو رابط إثبات السداد"} *
+                </Label>
+                <Input
+                  id="external-payment-proof"
+                  value={externalPaymentProof}
+                  maxLength={500}
+                  onChange={(event) => setExternalPaymentProof(event.target.value)}
+                />
+              </div>
+            )}
+
+            {/* حقل كتابة سبب ومبررات الإغلاق */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-foreground">
+                {isEn ? "Closure Reason & Justification" : "سبب ومبررات الإغلاق"} <span className="text-red-500">*</span>
+              </label>
+              <Textarea
+                value={adminClosureReason}
+                onChange={(e) => setAdminClosureReason(e.target.value)}
+                placeholder={
+                  adminClosureType === 'apology'
+                    ? (isEn ? "Enter apology reasons in detail..." : "اكتب هنا سبب ومبررات الاعتذار عن الطلب بالتفصيل...")
+                    : adminClosureType === 'rejection'
+                    ? (isEn ? "Enter rejection reasons in detail..." : "اكتب هنا سبب ومبررات رفض الطلب بالتفصيل...")
+                    : (isEn ? "Enter closure reasons in detail..." : "اكتب هنا سبب ومبررات إغلاق الطلب بالتفصيل...")
+                }
+                rows={4}
+                className="text-right text-xs sm:text-sm"
+              />
+            </div>
+          </div>
+
+          {/* أزرار الإجراء */}
+          <div className="flex gap-2.5 justify-end mt-4 pt-3 border-t border-slate-100 dark:border-slate-800" dir="rtl">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowCloseRequestModal(false);
+                setAdminClosureType('apology');
+                setAdminClosureReason('');
+                setExternalPaymentProof('');
+              }}
+              disabled={requestCloseMutation.isPending}
+            >
+              {isEn ? "Cancel" : "إلغاء"}
+            </Button>
+
+            <Button
+              className="bg-red-600 hover:bg-red-700 text-white font-bold gap-1.5"
+              disabled={requestCloseMutation.isPending || !adminClosureReason.trim() ||
+                (adminClosureType === "external_payment" && externalPaymentProof.trim().length < 3)}
+              onClick={() => {
+                if (!adminClosureReason.trim()) {
+                  toast.error(isEn ? "Please enter closure reason" : "يرجى كتابة سبب ومبررات الإغلاق");
+                  return;
+                }
+                const catLabel = adminClosureCategories.find(c => c.id === adminClosureType)?.label || 'إغلاق الطلب';
+                const reasonText = adminClosureReason.trim();
+                const finalReason = `[نوع الإغلاق: ${catLabel}]\nسبب ومبررات الإغلاق: ${reasonText}`;
+
+                requestCloseMutation.mutate({
+                  requestId,
+                  reason: adminClosureType === "external_payment" ? reasonText : finalReason,
+                  externalPaymentProof: adminClosureType === "external_payment" ? externalPaymentProof.trim() : undefined,
+                });
+              }}
+            >
+              {requestCloseMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{isEn ? "Submitting..." : "جاري الإرسال..."}</span>
+                </>
+              ) : (
+                <>
+                  <XCircle className="w-4 h-4" />
+                  <span>{isEn ? "Send Closure Request to Executive Director" : "إرسال طلب الإغلاق للمدير التنفيذي"}</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة تأكيد الإغلاق النهائي (للمدير التنفيذي) */}
+      <Dialog open={showConfirmCloseModal} onOpenChange={setShowConfirmCloseModal}>
+        <DialogContent className="max-w-md" dir={isEn ? "ltr" : "rtl"}>
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-emerald-600">
+              <CheckCircle2 className="w-5 h-5" />
+              <DialogTitle className="text-lg font-bold">
+                {isEn ? "Confirm Final Request Closure" : "تأكيد الإغلاق النهائي للطلب"}
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <p className="text-sm text-foreground/80 leading-relaxed">
+              {isEn
+                ? "Are you sure you want to approve the closure of this request? The request will be permanently closed and marked as completed."
+                : "هل أنت متأكد من اعتماد وموافقة إغلاق هذا الطلب نهائياً؟ سيتم تغيير حالة الطلب إلى مكتمل ومغلق رسمياً."}
+            </p>
+
+            {request?.closureReason && (
+              <div className="p-3 bg-muted/60 rounded-xl text-xs space-y-1 border">
+                <span className="font-bold text-muted-foreground block">{isEn ? "Admin Closure Reason:" : "سبب الإغلاق المسجل:"}</span>
+                <p className="font-medium text-foreground whitespace-pre-wrap">{request.closureReason}</p>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => setShowConfirmCloseModal(false)}
+                disabled={confirmCloseMutation.isPending}
+              >
+                {isEn ? "Cancel" : "تراجع"}
+              </Button>
+              <Button
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5"
+                disabled={confirmCloseMutation.isPending}
+                onClick={() => {
+                  confirmCloseMutation.mutate({ requestId });
+                }}
+              >
+                {confirmCloseMutation.isPending ? (isEn ? "Confirming..." : "جاري التأكيد...") : (isEn ? "Confirm Closure" : "تأكيد الإغلاق")}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة رفض إغلاق الطلب (للمدير التنفيذي) */}
+      <Dialog open={showRejectCloseModal} onOpenChange={setShowRejectCloseModal}>
+        <DialogContent className="max-w-md" dir={isEn ? "ltr" : "rtl"}>
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-rose-600">
+              <XCircle className="w-5 h-5" />
+              <DialogTitle className="text-lg font-bold">
+                {isEn ? "Reject Request Closure" : "رفض إغلاق الطلب"}
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <p className="text-xs text-foreground/80 leading-relaxed">
+              {isEn
+                ? "Rejecting the closure will return the request to active status in its current stage. Please specify the rejection reason below."
+                : "رفض الإغلاق سيبقي الطلب نشطاً في مرحلته الحالية دون أي إغلاق. يرجى توضيح سبب وتوجيهات رفض الإغلاق أدناه."}
+            </p>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-bold text-rose-700 dark:text-rose-400">
+                {isEn ? "Rejection Reason (Required):" : "سبب وتوجيه رفض الإغلاق (مطلوب):"}
+              </Label>
+              <Textarea
+                placeholder={isEn ? "Please enter the reason for rejecting closure..." : "اكتب سبب رفض الإغلاق والتوجيهات اللازمة لاستكمال الطلب..."}
+                value={closureRejectionReason}
+                onChange={(e) => setCloseRejectionReason(e.target.value)}
+                className="text-xs min-h-[90px]"
+              />
+              {closureRejectionReason.trim().length > 0 && closureRejectionReason.trim().length < 3 && (
+                <p className="text-[11px] text-rose-600 font-semibold pt-1">
+                  * يرجى كتابة سبب وتوجيه واضح لرفض الإغلاق (3 أحرف على الأقل).
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowRejectCloseModal(false);
+                  setCloseRejectionReason("");
+                }}
+                disabled={rejectCloseMutation.isPending}
+              >
+                {isEn ? "Cancel" : "إلغاء"}
+              </Button>
+              <Button
+                variant="destructive"
+                className="font-bold gap-1.5"
+                disabled={closureRejectionReason.trim().length < 3 || rejectCloseMutation.isPending}
+                onClick={() => {
+                  const reason = closureRejectionReason.trim();
+                  if (reason.length < 3) {
+                    toast.error("يرجى كتابة سبب وتوجيه واضح لرفض الإغلاق (3 أحرف على الأقل)");
+                    return;
+                  }
+                  rejectCloseMutation.mutate({
+                    requestId,
+                    reason,
+                  });
+                }}
+              >
+                {rejectCloseMutation.isPending ? (isEn ? "Rejecting..." : "جاري الرفض...") : (isEn ? "Confirm Rejection" : "تأكيد رفض الإغلاق")}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة تأكيد الرجوع للمرحلة السابقة */}
+      <Dialog open={showRevertStageModal} onOpenChange={setShowRevertStageModal}>
+        <DialogContent className="max-w-md" dir="rtl">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-amber-600">
+              <RotateCcw className="w-5 h-5" />
+              <DialogTitle className="text-lg font-bold">
+                الرجوع للمرحلة السابقة
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200 space-y-1.5 leading-relaxed">
+              <p className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                <span>⚠️</span>
+                <span>تأكيد الرجوع</span>
+              </p>
+              <p>هل أنت متأكد من رغبتك في إرجاع الطلب إلى المرحلة السابقة؟</p>
+              <p className="text-xs text-amber-700/80 dark:text-amber-400/80">سيتم إرجاع الطلب إلى المرحلة السابقة لتعديل البيانات، ويُسجّل هذا الإجراء تلقائياً في سجل تاريخ الطلب.</p>
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 justify-end mt-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              variant="outline"
+              onClick={() => setShowRevertStageModal(false)}
+              disabled={revertStageMutation.isPending}
+            >
+              إلغاء
+            </Button>
+            <Button
+              className="bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5"
+              disabled={revertStageMutation.isPending}
+              onClick={() => {
+                revertStageMutation.mutate({
+                  requestId,
+                });
+              }}
+            >
+              {revertStageMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جاري الرجوع...</span>
+                </>
+              ) : (
+                <>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>تأكيد الرجوع</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة تأكيد حذف تقرير الزيارة الميدانية */}
+      <Dialog open={showDeleteReportConfirm} onOpenChange={setShowDeleteReportConfirm}>
+        <DialogContent className="max-w-md" dir="rtl">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-red-600">
+              <AlertTriangle className="w-5 h-5" />
+              <DialogTitle className="text-lg font-bold">
+                حذف تقرير الزيارة الميدانية
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 text-sm text-red-900 dark:text-red-200 space-y-1.5 leading-relaxed">
+              <p className="font-bold flex items-center gap-1.5 text-red-800 dark:text-red-300">
+                <span>⚠️</span>
+                <span>تنبيه هام</span>
+              </p>
+              <p>هل أنت متأكد من رغبتك في حذف تقرير الزيارة الميدانية لهذا الطلب؟</p>
+              <p className="text-xs text-red-700/80 dark:text-red-400/80">
+                سيتم حذف كافة بيانات التقرير المدخلة وإعادة حالة الزيارة إلى "بانتظار رفع التقرير"، مما يتيح لك إعادة تعيين شخص آخر أو رفع تقرير فني جديد بالكامل.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 justify-end mt-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              variant="outline"
+              onClick={() => setShowDeleteReportConfirm(false)}
+              disabled={deleteReportMutation.isPending}
+            >
+              إلغاء
+            </Button>
+            <Button
+              className="bg-red-600 hover:bg-red-700 text-white font-bold gap-1.5 cursor-pointer"
+              disabled={deleteReportMutation.isPending}
+              onClick={() => {
+                deleteReportMutation.mutate({
+                  requestId,
+                });
+              }}
+            >
+              {deleteReportMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جاري الحذف...</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-4 h-4" />
+                  <span>تأكيد حذف التقرير</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة تعديل موعد الزيارة وتعيين موظف آخر */}
+      <Dialog open={showRescheduleModal} onOpenChange={setShowRescheduleModal}>
+        <DialogContent className="max-w-lg" dir="rtl">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-indigo-600">
+              <Calendar className="w-5 h-5" />
+              <DialogTitle className="text-lg font-bold">
+                تعديل موعد الزيارة الميدانية وتعيين المسؤول
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-foreground">
+                الموظف المسؤول عن الزيارة <span className="text-red-500">*</span>
+              </Label>
+              <Select
+                value={rescheduleData.assignedUserId}
+                onValueChange={(val) => setRescheduleData(prev => ({ ...prev, assignedUserId: val, visitTime: "" }))}
+              >
+                <SelectTrigger className="w-full text-right">
+                  <SelectValue placeholder="اختر الموظف الميداني" />
+                </SelectTrigger>
+                <SelectContent className="max-h-60" dir="rtl">
+                  {fieldStaffUsers.map((u: any) => (
+                    <SelectItem key={u.id} value={String(u.id)}>
+                      {u.name} ({u.role === "field_team" ? "فريق ميداني" : u.role})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground">
+                  تاريخ الزيارة <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  type="date"
+                  value={rescheduleData.visitDate}
+                  onChange={(e) => setRescheduleData(prev => ({ ...prev, visitDate: e.target.value, visitTime: "" }))}
+                  className="w-full text-right"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground">
+                  وقت الزيارة <span className="text-red-500">*</span>
+                </Label>
+                <Select
+                  value={rescheduleData.visitTime}
+                  onValueChange={(val) => setRescheduleData(prev => ({ ...prev, visitTime: val }))}
+                  disabled={!rescheduleData.assignedUserId || !rescheduleData.visitDate}
+                >
+                  <SelectTrigger className="w-full text-right">
+                    <SelectValue placeholder={!rescheduleData.assignedUserId || !rescheduleData.visitDate ? "حدد الموظف والتاريخ أولاً" : "اختر وقت الزيارة"} />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60" dir="rtl">
+                    {FIELD_VISIT_TIME_SLOTS.map((slot) => {
+                      const isBusy = rescheduleBusySlots.includes(slot);
+                      return (
+                        <SelectItem key={slot} value={slot} disabled={isBusy}>
+                          {slot} {isBusy ? "(محجوز)" : ""}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-foreground">
+                ملاحظات وتوجيهات للزيارة (اختياري)
+              </Label>
+              <Textarea
+                value={rescheduleData.notes}
+                onChange={(e) => setRescheduleData(prev => ({ ...prev, notes: e.target.value }))}
+                placeholder="أدخل أي ملاحظات خاصة بالزيارة أو المعاينة..."
+                rows={2}
+                className="resize-none text-xs"
+                dir="rtl"
+              />
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 justify-end mt-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              variant="outline"
+              onClick={() => setShowRescheduleModal(false)}
+              disabled={rescheduleVisitMutation.isPending}
+            >
+              إلغاء
+            </Button>
+            <Button
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-1.5 cursor-pointer"
+              disabled={
+                rescheduleVisitMutation.isPending || 
+                !rescheduleData.assignedUserId || 
+                !rescheduleData.visitDate || 
+                !rescheduleData.visitTime
+              }
+              onClick={() => {
+                if (!rescheduleData.assignedUserId || !rescheduleData.visitDate || !rescheduleData.visitTime) {
+                  toast.error("يرجى اختيار الموظف المسؤول وتاريخ ووقت الزيارة");
+                  return;
+                }
+                rescheduleVisitMutation.mutate({
+                  requestId,
+                  assignedUserId: Number(rescheduleData.assignedUserId),
+                  visitDate: rescheduleData.visitDate,
+                  visitTime: rescheduleData.visitTime,
+                  notes: rescheduleData.notes?.trim() || undefined,
+                });
+              }}
+            >
+              {rescheduleVisitMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جاري الحفظ...</span>
+                </>
+              ) : (
+                <>
+                  <Calendar className="w-4 h-4" />
+                  <span>حفظ الموعد والمسؤول</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة جميع الطلبات المرتبطة بنفس المسجد */}
+      <Dialog open={showSiblingRequestsModal} onOpenChange={setShowSiblingRequestsModal}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold">
+              <Building2 className="w-5 h-5 text-indigo-600" />
+              <span>جميع الطلبات المرتبطة بالمسجد: {(request as any)?.mosque?.name || "المسجد"}</span>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-muted/50 border text-xs flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-muted-foreground">الطلب الحالي: </span>
+                <span className="font-mono font-bold">{request.requestNumber}</span>
+                <span className="mx-1.5">•</span>
+                <span className="font-semibold">{translateProgram(request.programType)}</span>
+              </div>
+              {user?.role !== "service_requester" && (request as any)?.mosque?.id && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1"
+                  onClick={() => {
+                    setShowSiblingRequestsModal(false);
+                    setLocation(`/mosques/${(request as any).mosque.id}`);
+                  }}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>فتح ملف المسجد</span>
+                </Button>
+              )}
+            </div>
+
+            {(() => {
+              const siblings = (((request as any).siblingMosqueRequests || []) as any[]);
+              const active = siblings.filter((s) => s.isActive);
+              const previous = siblings.filter((s) => !s.isActive);
+              const renderList = (items: any[], emptyText: string) =>
+                items.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-3 text-center bg-muted/20 rounded-xl">{emptyText}</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {items.map((s) => (
+                      <div key={s.id} className="p-3.5 rounded-xl border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-bold bg-muted px-2 py-0.5 rounded">{s.requestNumber}</span>
+                            <span className="font-bold text-sm">{translateProgram(s.programType)}</span>
+                            <Badge className={`text-[10px] ${
+                              s.isActive
+                                ? "bg-emerald-600 text-white"
+                                : s.lifecycleCategory === "rejected"
+                                ? "bg-rose-600 text-white"
+                                : "bg-slate-600 text-white"
+                            }`}>
+                              {s.isActive ? "نشط" : s.lifecycleCategory === "rejected" ? "مرفوض / معتذر" : "مغلق / منتهي"}
+                            </Badge>
+                          </div>
+                          <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-3">
+                            <span>المرحلة: {translateStage(s.currentStage, s.requestTrack, s.programType)}</span>
+                            <span>التاريخ: {new Date(s.createdAt).toLocaleDateString("ar-SA")}</span>
+                            {s.donationOpportunity && (
+                              <span className="text-pink-700 dark:text-pink-300 font-semibold">
+                                فرصة تبرع: {Number(s.donationOpportunity.collectedAmount || 0).toLocaleString()} / {Number(s.donationOpportunity.targetAmount || 0).toLocaleString()} ر.س
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs font-bold shrink-0 cursor-pointer"
+                          onClick={() => {
+                            setShowSiblingRequestsModal(false);
+                            setLocation(`/requests/${s.id}`);
+                          }}
+                        >
+                          فتح الطلب
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                );
+
+              return (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <h5 className="text-xs font-bold text-emerald-700 dark:text-emerald-300">الطلبات النشطة الأخرى ({active.length})</h5>
+                    {renderList(active, "لا توجد طلبات نشطة أخرى لهذا المسجد")}
+                  </div>
+                  <div className="space-y-2">
+                    <h5 className="text-xs font-bold text-slate-600 dark:text-slate-400">الطلبات السابقة / المغلقة ({previous.length})</h5>
+                    {renderList(previous, "لا توجد طلبات سابقة مغلقة لهذا المسجد")}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة ترحيل مبلغ التبرع لطلب آخر لنفس المسجد */}
+      <Dialog open={showTransferDonationModal} onOpenChange={setShowTransferDonationModal}>
+        <DialogContent className="max-w-lg" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <ArrowRightLeft className="w-5 h-5 text-pink-600" />
+              <span>ترحيل مبلغ التبرع لطلب آخر لنفس المسجد</span>
+            </DialogTitle>
+          </DialogHeader>
+          {(() => {
+            const availableBalance = donationBalance;
+            const remainingBalance = Math.max(0, availableBalance - (Number(transferAmount) || 0));
+            const selectedTarget = transferTargets.find((target) => String(target.id) === transferTargetRequestId);
+            return (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-pink-50 dark:bg-pink-950/30 border border-pink-200 dark:border-pink-800 text-xs">
+                  <span>الرصيد المجمّع المتاح للترحيل من الطلب <strong>{request.requestNumber}</strong>: </span>
+                  <strong className="text-pink-700 dark:text-pink-300">{availableBalance.toLocaleString()} ر.س</strong>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>الطلب المستقبِل (ضمن نفس المسجد) *</Label>
+                  <Select value={transferTargetRequestId} onValueChange={setTransferTargetRequestId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="اختر الطلب النشط المستفيد من التحويل" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {transferTargets.map((s) => (
+                        <SelectItem key={s.id} value={String(s.id)}>
+                          {s.requestNumber} - {translateProgram(s.programType)} ({translateStage(s.currentStage, s.requestTrack ?? undefined, s.programType)})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedTarget && (
+                    <div className="text-xs text-muted-foreground">
+                      {selectedTarget.donationOpportunity
+                        ? selectedTarget.donationOpportunity.title
+                        : (isEn ? "A private opportunity will be created for the receiving request." : "ستُنشأ فرصة غير منشورة للطلب المستقبِل.")}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>المبلغ المراد ترحيله (ر.س) *</Label>
+                  <Input
+                    type="number"
+                    min="0.01"
+                    max={availableBalance}
+                    step="0.01"
+                    value={transferAmount}
+                    onChange={(e) => {
+                      setTransferAmount(e.target.value);
+                      if (Number(e.target.value) !== availableBalance) setTransferCloseSource(false);
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {isEn ? "Remaining source balance" : "الرصيد المتبقي في فرصة المصدر"} {remainingBalance.toLocaleString()} {isEn ? "SAR" : "ر.س"}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>سبب ومبررات الترحيل *</Label>
+                  <Textarea
+                    value={transferReason}
+                    onChange={(e) => setTransferReason(e.target.value)}
+                    placeholder="مثال: بناءً على رغبة أهل المسجد تم استبدال خدمة الفرش بخدمات السباكة وترحيل المبلغ المجمّع..."
+                    rows={3}
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={transferCloseSource}
+                    disabled={Number(transferAmount) !== availableBalance}
+                    onChange={(e) => setTransferCloseSource(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>إغلاق فرصة التبرع المصدر بعد تنفيذ الترحيل</span>
+                </label>
+
+                <DialogFooter className="gap-2">
+                  <Button variant="outline" onClick={() => setShowTransferDonationModal(false)} disabled={transferDonationMutation.isPending}>
+                    إلغاء
+                  </Button>
+                  <Button
+                    className="bg-pink-600 hover:bg-pink-700 text-white font-bold gap-1.5"
+                    disabled={transferDonationMutation.isPending}
+                    onClick={() => {
+                      const targetId = Number(transferTargetRequestId);
+                      const amt = parseFloat(transferAmount);
+                      if (!targetId) {
+                        toast.error("يرجى اختيار الطلب المستقبِل");
+                        return;
+                      }
+                      if (!Number.isFinite(amt) || amt <= 0 || amt > availableBalance) {
+                        toast.error("المبلغ غير صالح أو يتجاوز الرصيد المتاح");
+                        return;
+                      }
+                      if (transferReason.trim().length < 3) {
+                        toast.error("يرجى كتابة سبب الترحيل");
+                        return;
+                      }
+                      transferDonationMutation.mutate({
+                        fromRequestId: requestId,
+                        toRequestId: targetId,
+                        amount: amt,
+                        reason: transferReason.trim(),
+                        closeSourceOpportunity: transferCloseSource,
+                      });
+                    }}
+                  >
+                    {transferDonationMutation.isPending ? "جاري الترحيل..." : "تنفيذ ترحيل المبلغ"}
+                  </Button>
+                </DialogFooter>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
