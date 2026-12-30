@@ -47,8 +47,8 @@ export function LandingPageContent({
   const { data: orgSettings } = trpc.organization.getSettings.useQuery();
   const homeBanner = preview?.banner ?? resolveHomeBanner(orgSettings?.homeBanner);
   const showHomeBanner = homeBanner.enabled && Boolean(preview || orgSettings);
-  const primaryColor = orgSettings?.colorPrimary1 || "#0d9488";
-  const secondaryColor = orgSettings?.colorPrimary2 || "#0f766e";
+  const primaryColor = orgSettings?.colorPrimary1 || "#078091";
+  const secondaryColor = orgSettings?.colorPrimary2 || "#BBAB78";
   const [isScrolled, setIsScrolled] = useState(false);
   const headerScrolled = preview ? false : isScrolled;
   const previewViewport = preview?.viewport;
@@ -163,7 +163,7 @@ export function LandingPageContent({
       {/* ═══════════════ قسم الهيرو ═══════════════ */}
       <section inert={Boolean(preview) || undefined}
         className="relative overflow-hidden"
-        style={{ background: 'linear-gradient(135deg, #0d9488 0%, #0f766e 40%, #1e40af 100%)' }}
+        style={{ background: "var(--brand-gradient-hero, linear-gradient(135deg, #078091 0%, #0D617D 52%, #14406D 100%))" }}
       >
         <HeroMosqueBackdrop />
 
