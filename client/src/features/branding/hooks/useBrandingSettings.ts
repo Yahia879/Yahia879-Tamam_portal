@@ -204,7 +204,6 @@ export function useBrandingSettings() {
           await updateSettingsMutation.mutateAsync({
             organizationName: orgSettings.organizationName || "جمعية عمارة المساجد",
             ...sanitized.colors,
-            metaTitle: sanitized.extended.metaTitle,
           });
         } catch {
           // تمت المحاولة عبر /api/branding/theme بنجاح بالفعل
@@ -217,9 +216,6 @@ export function useBrandingSettings() {
       setThemeSource(apiResult.persistedInDatabase ? "database" : "file");
       saveLocalBrandIdentity(apiResult.theme);
       applyBrandIdentityToDOM(apiResult.theme.colors, apiResult.theme.extended);
-      if (apiResult.theme.extended.metaTitle.trim()) {
-        document.title = `الهوية البصرية - ${apiResult.theme.extended.metaTitle.trim()}`;
-      }
 
       await utils.organization.getSettings.invalidate();
       refetch();
