@@ -11,6 +11,7 @@ import { organizationSettings, signatories, users, userPermissions, permissions,
 import { eq, and, ne, sql, inArray, isNull, or } from "drizzle-orm";
 import { calculateUserPermissions } from "../permissions";
 import { invalidateSeoCache } from "../seoHelper";
+import { BRAND_V2_COLORS, hexColorSchema } from "../../shared/brandIdentity";
 import {
   DEFAULT_HOME_BANNER,
   HOME_BANNER_IMAGE_MAX_BYTES,
@@ -84,13 +85,13 @@ export const organizationRouter = router({
         contractPrefix: "CON",
         contractFooterText: "",
         contractTermsAndConditions: "",
-        colorPrimary1: "#09707e",
-        colorPrimary2: "#0891b2",
-        colorSecondary1: "#6366f1",
-        colorSecondary2: "#f59e0b",
-        colorSecondary3: "#ef4444",
-        colorSecondary4: "#8b5cf6",
-        colorSecondary5: "#10b981",
+        colorPrimary1: BRAND_V2_COLORS.colorPrimary1,
+        colorPrimary2: BRAND_V2_COLORS.colorPrimary2,
+        colorSecondary1: BRAND_V2_COLORS.colorSecondary1,
+        colorSecondary2: BRAND_V2_COLORS.colorSecondary2,
+        colorSecondary3: BRAND_V2_COLORS.colorSecondary3,
+        colorSecondary4: BRAND_V2_COLORS.colorSecondary4,
+        colorSecondary5: BRAND_V2_COLORS.colorSecondary5,
         metaTitle: "",
         authorizedSignatory: "",
         signatoryTitle: "",
@@ -340,14 +341,14 @@ export const organizationRouter = router({
       contractPrefix: z.string().optional(),
       contractFooterText: z.string().optional(),
       contractTermsAndConditions: z.string().optional(),
-      // الألوان
-      colorPrimary1: z.string().optional(),
-      colorPrimary2: z.string().optional(),
-      colorSecondary1: z.string().optional(),
-      colorSecondary2: z.string().optional(),
-      colorSecondary3: z.string().optional(),
-      colorSecondary4: z.string().optional(),
-      colorSecondary5: z.string().optional(),
+      // الألوان (تحقق أمني صارم من صيغة HEX)
+      colorPrimary1: hexColorSchema.optional(),
+      colorPrimary2: hexColorSchema.optional(),
+      colorSecondary1: hexColorSchema.optional(),
+      colorSecondary2: hexColorSchema.optional(),
+      colorSecondary3: hexColorSchema.optional(),
+      colorSecondary4: hexColorSchema.optional(),
+      colorSecondary5: hexColorSchema.optional(),
       metaTitle: z.string().optional(),
       // بيانات المفوض بالتوقيع
       authorizedSignatory: z.string().optional(),
@@ -428,13 +429,13 @@ export const organizationRouter = router({
       }
 
       if (canEditBrandingColors) {
-        settingsData.colorPrimary1 = input.colorPrimary1 || existing?.colorPrimary1 || "#09707e";
-        settingsData.colorPrimary2 = input.colorPrimary2 || existing?.colorPrimary2 || "#0891b2";
-        settingsData.colorSecondary1 = input.colorSecondary1 || existing?.colorSecondary1 || "#6366f1";
-        settingsData.colorSecondary2 = input.colorSecondary2 || existing?.colorSecondary2 || "#f59e0b";
-        settingsData.colorSecondary3 = input.colorSecondary3 || existing?.colorSecondary3 || "#ef4444";
-        settingsData.colorSecondary4 = input.colorSecondary4 || existing?.colorSecondary4 || "#8b5cf6";
-        settingsData.colorSecondary5 = input.colorSecondary5 || existing?.colorSecondary5 || "#10b981";
+        settingsData.colorPrimary1 = input.colorPrimary1 || existing?.colorPrimary1 || BRAND_V2_COLORS.colorPrimary1;
+        settingsData.colorPrimary2 = input.colorPrimary2 || existing?.colorPrimary2 || BRAND_V2_COLORS.colorPrimary2;
+        settingsData.colorSecondary1 = input.colorSecondary1 || existing?.colorSecondary1 || BRAND_V2_COLORS.colorSecondary1;
+        settingsData.colorSecondary2 = input.colorSecondary2 || existing?.colorSecondary2 || BRAND_V2_COLORS.colorSecondary2;
+        settingsData.colorSecondary3 = input.colorSecondary3 || existing?.colorSecondary3 || BRAND_V2_COLORS.colorSecondary3;
+        settingsData.colorSecondary4 = input.colorSecondary4 || existing?.colorSecondary4 || BRAND_V2_COLORS.colorSecondary4;
+        settingsData.colorSecondary5 = input.colorSecondary5 || existing?.colorSecondary5 || BRAND_V2_COLORS.colorSecondary5;
         if (input.metaTitle !== undefined) {
           settingsData.metaTitle = input.metaTitle || null;
         }
