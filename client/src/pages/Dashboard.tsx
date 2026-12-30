@@ -797,9 +797,7 @@ export default function Dashboard() {
         title: "إجمالي الطلبات",
         value: requestStats?.total || 0,
         icon: FileText,
-        gradient: "from-blue-500 to-blue-600",
-        bgLight: "bg-blue-50",
-        textColor: "text-blue-600",
+        colorVar: "var(--brand-secondary-2, #2C558D)",
         change: growthStats?.totalRequests.percentage,
         trend: (growthStats?.totalRequests.percentage ?? 0) >= 0 ? "up" : "down",
       },
@@ -807,9 +805,7 @@ export default function Dashboard() {
         title: "المساجد المسجلة",
         value: mosqueStats?.total || 0,
         icon: Building2,
-        gradient: "from-emerald-500 to-emerald-600",
-        bgLight: "bg-emerald-50",
-        textColor: "text-emerald-600",
+        colorVar: "var(--brand-primary-1, #078091)",
         change: growthStats?.registeredMosques.percentage,
         trend: (growthStats?.registeredMosques.percentage ?? 0) >= 0 ? "up" : "down",
       },
@@ -817,9 +813,7 @@ export default function Dashboard() {
         title: "قيد التنفيذ",
         value: requestStats?.byStatus?.in_progress || 0,
         icon: Clock,
-        gradient: "from-amber-500 to-amber-600",
-        bgLight: "bg-amber-50",
-        textColor: "text-amber-600",
+        colorVar: "var(--brand-secondary-4, #D3841C)",
         change: growthStats?.inProgressRequests.percentage,
         trend: (growthStats?.inProgressRequests.percentage ?? 0) >= 0 ? "up" : "down",
       },
@@ -827,9 +821,7 @@ export default function Dashboard() {
         title: "مكتملة",
         value: requestStats?.byStatus?.completed || 0,
         icon: CheckCircle2,
-        gradient: "from-green-500 to-green-600",
-        bgLight: "bg-green-50",
-        textColor: "text-green-600",
+        colorVar: "var(--brand-primary-2, #BBAB78)",
         change: growthStats?.completedRequests.percentage,
         trend: (growthStats?.completedRequests.percentage ?? 0) >= 0 ? "up" : "down",
       },
@@ -838,8 +830,8 @@ export default function Dashboard() {
     return (
       <div className="min-w-0 space-y-4 sm:space-y-6 lg:space-y-8">
         {/* Hero Section - رسالة الترحيب */}
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary/90 to-primary/80 px-4 sm:px-6 py-4 sm:py-6 text-white shadow-lg">
-          <div className="absolute inset-0 bg-grid-white/10 [mask-image:linear-gradient(0deg,transparent,rgba(255,255,255,0.5))]" />
+        <div className="relative overflow-hidden rounded-2xl gradient-hero px-4 sm:px-6 py-4 sm:py-6 text-white shadow-lg">
+          <div className="absolute inset-0 islamic-pattern pointer-events-none" />
           <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-4">
               <div className="flex items-center gap-2 text-white/60 text-[10px] sm:text-xs">
@@ -906,12 +898,18 @@ export default function Dashboard() {
                       </div>
                     )}
                   </div>
-                  <div className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-gradient-to-br ${stat.gradient} flex items-center justify-center shadow-md shrink-0 order-first sm:order-last`}>
+                  <div
+                    className="w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-md shrink-0 order-first sm:order-last"
+                    style={{ backgroundColor: stat.colorVar }}
+                  >
                     <stat.icon className="w-5 h-5 sm:w-7 sm:h-7 text-white" />
                   </div>
                 </div>
                 {/* Decorative element */}
-                <div className={`absolute -bottom-4 -left-4 w-16 h-16 sm:w-24 sm:h-24 rounded-full ${stat.bgLight} opacity-50`} />
+                <div
+                  className="absolute -bottom-4 -left-4 w-16 h-16 sm:w-24 sm:h-24 rounded-full opacity-10 pointer-events-none"
+                  style={{ backgroundColor: stat.colorVar }}
+                />
               </CardContent>
             </Card>
           ))}
@@ -1135,8 +1133,8 @@ export default function Dashboard() {
     <DashboardLayout tabletNavigation>
       <div className="min-w-0 space-y-4 sm:space-y-6 lg:space-y-8" dir={isEn ? "ltr" : "rtl"}>
         {/* Hero Section - رسالة الترحيب المخصصة للدور */}
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary/90 to-primary/80 px-4 sm:px-6 py-5 sm:py-6 text-white shadow-lg">
-          <div className="absolute inset-0 bg-grid-white/10 [mask-image:linear-gradient(0deg,transparent,rgba(255,255,255,0.5))]" />
+        <div className="relative overflow-hidden rounded-2xl gradient-hero px-4 sm:px-6 py-5 sm:py-6 text-white shadow-lg">
+          <div className="absolute inset-0 islamic-pattern pointer-events-none" />
           <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2 text-white/80 text-xs">
