@@ -1272,11 +1272,11 @@ function DashboardLayoutContent({
                                 setLocation(item.path);
                               }}
                               tooltip={tooltipLabel}
-                              className={`${tabletNavigation && isMobile ? "h-11" : "h-9"} transition-all duration-300 ease-in-out font-normal text-sm relative ${isActive ? 'bg-white/20 !text-white' : ''}`}
+                              className={`${tabletNavigation && isMobile ? "h-11" : "h-9"} transition-all duration-300 ease-in-out font-normal text-sm relative ${isActive ? "!bg-sidebar-primary !text-sidebar-primary-foreground shadow-sm" : ""}`}
                             >
                               <div className="relative shrink-0 flex items-center justify-center">
                                 <item.icon
-                                  className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-sidebar-foreground/70"}`}
+                                  className={`h-4 w-4 shrink-0 ${isActive ? "text-sidebar-primary-foreground" : "text-sidebar-foreground/75"}`}
                                 />
                                 {hasActionBadge ? (
                                   <span
@@ -1285,7 +1285,7 @@ function DashboardLayoutContent({
                                   />
                                 ) : null}
                               </div>
-                              <span className={`transition-all duration-300 ease-in-out group-data-[collapsible=icon]:w-0 group-data-[collapsible=icon]:opacity-0 overflow-hidden whitespace-nowrap pb-1 pt-0.5 leading-normal flex-1 flex items-center justify-between gap-1.5 ${isActive ? "text-white font-bold" : "text-sidebar-foreground"}`}>
+                              <span className={`transition-all duration-300 ease-in-out group-data-[collapsible=icon]:w-0 group-data-[collapsible=icon]:opacity-0 overflow-hidden whitespace-nowrap pb-1 pt-0.5 leading-normal flex-1 flex items-center justify-between gap-1.5 ${isActive ? "text-sidebar-primary-foreground font-bold" : "text-sidebar-foreground"}`}>
                                 <span className="truncate">{item.label}</span>
                               </span>
                             </SidebarMenuButton>
