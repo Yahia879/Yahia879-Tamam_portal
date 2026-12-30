@@ -1,12 +1,9 @@
-import { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ArrowRight,
-  BookOpen,
-  Eye,
   Image as ImageIcon,
   Loader2,
   Palette,
@@ -18,7 +15,6 @@ import {
 import { Link } from "wouter";
 import {
   BrandColorsPanel,
-  BrandGuidelinesPanel,
   BrandLivePreview,
   BrandLogosPanel,
   BrandTypographyPanel,
@@ -26,7 +22,6 @@ import {
 } from "@/features/branding";
 
 export default function Branding() {
-  const [activeTab, setActiveTab] = useState("colors");
   const {
     orgSettings,
     colors,
@@ -49,9 +44,6 @@ export default function Branding() {
     handleResetToOfficial,
     handleLogoUpload,
     handleLogoRemove,
-    handleExportJson,
-    handleExportCss,
-    handleImportJson,
   } = useBrandingSettings();
 
   if (!canAccessBranding) {
@@ -148,7 +140,7 @@ export default function Branding() {
         </div>
 
         {/* التبويبات الرئيسية */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} dir="rtl" className="space-y-5">
+        <Tabs defaultValue="colors" dir="rtl" className="space-y-5">
           <div className="overflow-x-auto pb-1 -mx-3 px-3 sm:mx-0 sm:px-0">
             <TabsList className="inline-flex w-max min-w-full sm:min-w-0 h-auto p-1 gap-1">
               <TabsTrigger value="colors" className="gap-1.5 px-3 py-2 text-xs sm:text-sm">
@@ -162,14 +154,6 @@ export default function Branding() {
               <TabsTrigger value="typography" className="gap-1.5 px-3 py-2 text-xs sm:text-sm">
                 <Type className="w-4 h-4" />
                 الخطوط والنمط
-              </TabsTrigger>
-              <TabsTrigger value="preview" className="gap-1.5 px-3 py-2 text-xs sm:text-sm">
-                <Eye className="w-4 h-4" />
-                المعاينة الحية
-              </TabsTrigger>
-              <TabsTrigger value="guidelines" className="gap-1.5 px-3 py-2 text-xs sm:text-sm">
-                <BookOpen className="w-4 h-4" />
-                القواعد والتصدير
               </TabsTrigger>
             </TabsList>
           </div>
@@ -205,40 +189,16 @@ export default function Branding() {
               onChangeExtended={updateExtended}
             />
           </TabsContent>
-
-          <TabsContent value="preview" className="mt-0">
-            <BrandLivePreview
-              organizationName={orgSettings?.organizationName || "جمعية عمارة المساجد (منارة)"}
-              organizationNameShort={orgSettings?.organizationNameShort}
-              colors={colors}
-              extended={extended}
-              logos={logos}
-            />
-          </TabsContent>
-
-          <TabsContent value="guidelines" className="mt-0">
-            <BrandGuidelinesPanel
-              colors={colors}
-              extended={extended}
-              logos={logos}
-              canEdit={canEditColors}
-              onExportJson={handleExportJson}
-              onExportCss={handleExportCss}
-              onImportJson={handleImportJson}
-            />
-          </TabsContent>
         </Tabs>
 
-        {/* معاينة حية سريعة أسفل التبويبات (دون تكرار في تبويب المعاينة) */}
-        {activeTab !== "preview" && (
-          <BrandLivePreview
-            organizationName={orgSettings?.organizationName || "جمعية عمارة المساجد (منارة)"}
-            organizationNameShort={orgSettings?.organizationNameShort}
-            colors={colors}
-            extended={extended}
-            logos={logos}
-          />
-        )}
+        {/* المعاينة التوضيحية أسفل التبويبات */}
+        <BrandLivePreview
+          organizationName={orgSettings?.organizationName || "جمعية عمارة المساجد (منارة)"}
+          organizationNameShort={orgSettings?.organizationNameShort}
+          colors={colors}
+          extended={extended}
+          logos={logos}
+        />
       </div>
     </DashboardLayout>
   );
