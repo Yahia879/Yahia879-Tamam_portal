@@ -1,0 +1,23 @@
+{
+  "colors": {
+    "colorPrimary1": "#078091",
+    "colorPrimary2": "#BBAB78",
+    "colorSecondary1": "#7B4D35",
+    "colorSecondary2": "#2C558D",
+    "colorSecondary3": "#14406D",
+    "colorSecondary4": "#D3841C",
+    "colorSecondary5": "#A53831"
+  },
+  "extended": {
+    "primaryFont": "cairo",
+    "englishFont": "source-code-pro",
+    "patternStyle": "lattice",
+    "patternOpacity": 0.08,
+    "gradientStyle": "official",
+    "sidebarMode": "primary",
+    "borderRadiusRem": 0.625,
+    "metaTitle": ""
+  },
+  "updatedAt": "2026-12-30T19:46:11.218Z",
+  "updatedBy": 1
+}
