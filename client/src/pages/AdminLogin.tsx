@@ -160,8 +160,8 @@ export default function AdminLogin() {
   };
 
   // استخدام اللون الرئيسي من الهوية البصرية أو الافتراضي
-  const primaryColor = orgSettings?.colorPrimary1 || "#09707e";
-  const secondaryColor = orgSettings?.colorPrimary2 || "#0D9488";
+  const primaryColor = orgSettings?.colorPrimary1 || "#078091";
+  const secondaryColor = orgSettings?.colorPrimary2 || "#BBAB78";
 
   // الشعار الأبيض (أيقونة) للخلفيات الداكنة، ثم الرئيسي، ثم الافتراضي
   const logoSrc = orgSettings?.secondaryLogoUrl || orgSettings?.logoUrl || "/logo-white.svg";
@@ -170,7 +170,7 @@ export default function AdminLogin() {
     <div 
       className="relative min-h-[100dvh] flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto overflow-x-hidden"
       style={{
-        background: 'linear-gradient(135deg, #0d9488 0%, #0f766e 40%, #1e40af 100%)'
+        background: "var(--brand-gradient-hero, linear-gradient(135deg, #078091 0%, #0D617D 52%, #14406D 100%))"
       }}
     >
       <HeroMosqueBackdrop />
