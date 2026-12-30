@@ -1,7 +1,6 @@
-import { Type, Grid3x3, SlidersHorizontal, Globe } from "lucide-react";
+import { Type, Grid3x3, SlidersHorizontal } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import {
   BRAND_ENGLISH_FONT_OPTIONS,
@@ -40,35 +39,6 @@ export function BrandTypographyPanel({
 
   return (
     <div className="space-y-5">
-      {/* عنوان الموقع (Meta Title) */}
-      <Card className="border-0 shadow-sm">
-        <CardHeader className="p-4 sm:p-5 pb-3">
-          <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-            <Globe className="w-5 h-5 text-primary" />
-            عنوان التبويب والهوية النصية (SEO / Meta Title)
-          </CardTitle>
-          <CardDescription className="text-xs sm:text-sm">
-            يظهر في شريط تبويب المتصفح وروابط المشاركة عبر واتساب والشبكات الاجتماعية
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 sm:p-5 pt-0">
-          <div className="space-y-2 max-w-xl">
-            <Label htmlFor="brand-meta-title">عنوان البوابة</Label>
-            <Input
-              id="brand-meta-title"
-              value={extended.metaTitle}
-              disabled={!canEdit}
-              maxLength={120}
-              placeholder="مثال: بوابة منارة — جمعية عمارة المساجد"
-              onChange={(e) => onChangeExtended("metaTitle", e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              {extended.metaTitle.length} / 120 حرف
-            </p>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* الخطوط الرسمية */}
       <Card className="border-0 shadow-sm">
         <CardHeader className="p-4 sm:p-5 pb-3">
