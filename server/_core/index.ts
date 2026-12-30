@@ -49,6 +49,7 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import uploadRouter from "../upload";
 import { authFilesRouter } from "../modules/auth/auth.routes";
+import { brandingRouter } from "../modules/branding/branding.routes";
 import { rexAudioRouter } from "../modules/siraj-agent/siraj-agent.routes";
 import pdfRouter from "../pdf";
 import { securityMiddleware } from "./security";
@@ -160,6 +161,7 @@ async function startServer() {
   // Upload endpoint
   app.use("/api", uploadRouter);
   app.use("/api", authFilesRouter);
+  app.use("/api", brandingRouter);
   app.use("/api", rexAudioRouter);
   // PDF export endpoint
   app.use("/api", pdfRouter);
