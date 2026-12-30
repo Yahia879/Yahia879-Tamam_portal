@@ -239,9 +239,6 @@ export function saveLocalBrandIdentity(config: BrandIdentityConfig): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    if (config.extended.metaTitle.trim()) {
-      window.localStorage.setItem("app_meta_title", config.extended.metaTitle.trim());
-    }
   } catch {
     // ignore storage quota errors
   }
