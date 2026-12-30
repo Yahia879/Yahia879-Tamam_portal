@@ -4,7 +4,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: 'Cairo', system-ui, sans-serif;
+  --font-sans: var(--font-brand-sans, 'Cairo', system-ui, sans-serif);
+  --font-mono: var(--font-brand-mono, 'Source Code Pro', ui-monospace, monospace);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -50,130 +51,141 @@
 
 :root {
   /* ═══════════════════════════════════════════════
-     هوية بوابة تمام البصرية
-     اللون الأساسي: التركواز (#0D9488 / teal-600)
-     اللون الثانوي: الذهبي (#B8860B / dark goldenrod)
+     هوية بوابة تمام / منارة البصرية (الإصدار v2)
+     المصدر: دليل استخدام الهوية v2.pdf
+     اللون الرئيسي 1 (30%): التركواز #078091
+     اللون الرئيسي 2 (30%): الذهبي الرملي #BBAB78
+     الألوان الثانوية (40%): #7B4D35 · #2C558D · #14406D · #D3841C · #A53831
      ═══════════════════════════════════════════════ */
 
-  /* اللون الأساسي - التركواز */
-  --primary: oklch(0.55 0.14 174);           /* teal-600 #0D9488 */
-  --primary-foreground: oklch(0.99 0 0);     /* أبيض */
+  /* اللون الأساسي - التركواز الرسمي (#078091) */
+  --primary: #078091;
+  --primary-foreground: #FFFFFF;
 
-  /* اللون الثانوي - الذهبي */
-  --gold: oklch(0.72 0.15 75);              /* ذهبي دافئ */
-  --gold-foreground: oklch(0.15 0.02 75);   /* نص داكن على الذهبي */
+  /* اللون الثانوي - الذهبي الرملي الرسمي (#BBAB78) */
+  --gold: #BBAB78;
+  --gold-foreground: #111827;
 
-  /* الألوان الفرعية للهوية (5 ألوان) */
-  --teal:    oklch(0.55 0.14 174);          /* تركواز - الأساسي */
-  --teal-foreground: oklch(0.99 0 0);
+  /* ألوان الهوية الداعمة */
+  --teal: #078091;
+  --teal-foreground: #FFFFFF;
 
-  /* ألوان البرامج */
-  --bunyan:  oklch(0.45 0.15 250);          /* بنيان - أزرق داكن */
-  --daaem:   oklch(0.55 0.20 290);          /* دعائم - بنفسجي */
-  --enaya:   oklch(0.55 0.14 174);          /* عناية - تركواز */
-  --emdad:   oklch(0.60 0.18 70);           /* إمداد - برتقالي */
-  --ethraa:  oklch(0.55 0.20 25);           /* إثراء - أحمر وردي */
-  --sedana:  oklch(0.55 0.15 200);          /* سدانة - أزرق سماوي */
-  --taqa:    oklch(0.70 0.18 85);           /* طاقة - أصفر ذهبي */
-  --miyah:   oklch(0.55 0.15 220);          /* مياه - أزرق */
-  --suqya:   oklch(0.60 0.15 190);          /* سقيا - أزرق فيروزي */
+  /* ألوان البرامج (متناغمة مع لوحة الهوية v2) */
+  --bunyan:  #14406D;          /* كحلي داكن - ثانوي 3 */
+  --daaem:   #2C558D;          /* أزرق ملكي - ثانوي 2 */
+  --enaya:   #078091;          /* تركواز - رئيسي 1 */
+  --emdad:   #D3841C;          /* عنبري ذهبي - ثانوي 4 */
+  --ethraa:  #A53831;          /* أحمر قرميدي - ثانوي 5 */
+  --sedana:  #2C558D;          /* أزرق ملكي - ثانوي 2 */
+  --taqa:    #BBAB78;          /* ذهبي رملي - رئيسي 2 */
+  --miyah:   #078091;          /* تركواز - رئيسي 1 */
+  --suqya:   #3A9AA8;          /* درجة تركواز فاتحة */
 
   /* ═══════════════════════════════════════════════
      متغيرات الثيم الفاتح
      ═══════════════════════════════════════════════ */
   --radius: 0.625rem;
-  --background: oklch(0.985 0 0);           /* أبيض دافئ */
-  --foreground: oklch(0.20 0.015 65);       /* رمادي داكن */
+  --background: oklch(0.985 0.003 95);        /* أبيض دافئ مريح متناغم مع الذهبي الرملي */
+  --foreground: oklch(0.20 0.015 215);        /* داكن واضح وعالي التباين */
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.20 0.015 65);
+  --card-foreground: oklch(0.20 0.015 215);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.20 0.015 65);
-  --secondary: oklch(0.95 0.006 175);       /* تركواز مريح */
-  --secondary-foreground: oklch(0.35 0.10 174);
-  --muted: oklch(0.942 0.005 174);          /* رمادي ناعم وواضح للحقول والبطاقات */
-  --muted-foreground: oklch(0.48 0.015 174);  /* نص رمادي واصل ومتناسق */
-  --accent: oklch(0.93 0.01 174);           /* تركواز خفيف */
-  --accent-foreground: oklch(0.35 0.12 174);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.875 0.008 174);         /* حدود واضحة ومحددة ومريحة */
-  --input: oklch(0.875 0.008 174);
-  --ring: oklch(0.55 0.14 174);             /* تركواز للتركيز */
+  --popover-foreground: oklch(0.20 0.015 215);
+  --secondary: oklch(0.955 0.008 195);        /* تركواز ناعم جداً */
+  --secondary-foreground: #065F6D;
+  --muted: oklch(0.945 0.006 95);             /* محايد دافئ */
+  --muted-foreground: oklch(0.46 0.015 200);
+  --accent: oklch(0.935 0.012 195);
+  --accent-foreground: #065F6D;
+  --destructive: #A53831;                     /* الأحمر القرميدي الرسمي v2 */
+  --destructive-foreground: #FFFFFF;
+  --border: oklch(0.875 0.008 195);
+  --input: oklch(0.875 0.008 195);
+  --ring: #078091;
 
-  /* القائمة الجانبية - لون #09707e حسب طلب المستخدم */
-  --sidebar: oklch(0.45 0.09 192);          /* #09707e - تركواز متوسط */
-  --sidebar-foreground: oklch(0.97 0.005 192); /* نص أبيض */
-  --sidebar-primary: oklch(0.82 0.15 75);   /* عنصر نشط - ذهبي مميز */
-  --sidebar-primary-foreground: oklch(0.20 0.05 75); /* نص داكن على الذهبي */
-  --sidebar-accent: oklch(0.55 0.09 192);   /* hover - أفتح قليلاً */
-  --sidebar-accent-foreground: oklch(0.99 0.005 192); /* نص أبيض ساطع */
+  /* القائمة الجانبية - هوية منارة v2 */
+  --sidebar: #065F6D;                         /* درجة تركواز داكنة مريحة وعالية التباين */
+  --sidebar-foreground: #F8FAFC;
+  --sidebar-primary: #BBAB78;                 /* عنصر نشط - الذهبي الرملي الرسمي */
+  --sidebar-primary-foreground: #111827;      /* نص داكن عالي التباين على الذهبي */
+  --sidebar-accent: #0A7B8C;                  /* hover - تركواز متوازن */
+  --sidebar-accent-foreground: #FFFFFF;
   --sidebar-border: oklch(1 0 0 / 15%);
-  --sidebar-ring: oklch(0.82 0.15 75);
+  --sidebar-ring: #BBAB78;
 
-  /* الرسوم البيانية */
-  --chart-1: oklch(0.55 0.14 174);          /* تركواز */
-  --chart-2: oklch(0.72 0.15 75);           /* ذهبي */
-  --chart-3: oklch(0.45 0.15 250);          /* أزرق داكن */
-  --chart-4: oklch(0.60 0.18 70);           /* برتقالي */
-  --chart-5: oklch(0.55 0.20 290);          /* بنفسجي */
+  /* الرسوم البيانية (مطابقة للوحة v2) */
+  --chart-1: #078091;
+  --chart-2: #BBAB78;
+  --chart-3: #2C558D;
+  --chart-4: #D3841C;
+  --chart-5: #A53831;
 
-  /* ألوان الهوية البصرية الديناميكية (تُحدَّث من قاعدة البيانات) */
-  --brand-primary-1: #09707e;
-  --brand-primary-2: #0891b2;
-  --brand-secondary-1: #6366f1;
-  --brand-secondary-2: #f59e0b;
-  --brand-secondary-3: #ef4444;
-  --brand-secondary-4: #8b5cf6;
-  --brand-secondary-5: #10b981;
+  /* ألوان الهوية البصرية الديناميكية (تُحدَّث لحظياً من صفحة الهوية البصرية / DB) */
+  --brand-primary-1: #078091;
+  --brand-primary-2: #BBAB78;
+  --brand-secondary-1: #7B4D35;
+  --brand-secondary-2: #2C558D;
+  --brand-secondary-3: #14406D;
+  --brand-secondary-4: #D3841C;
+  --brand-secondary-5: #A53831;
+
+  /* متغيرات الخطوط والتدرجات والنمط الهندسي الديناميكية */
+  --font-brand-sans: 'Cairo', 'SF Saladin', 'GE SS', system-ui, sans-serif;
+  --font-brand-mono: 'Source Code Pro', 'Source Code Variable', ui-monospace, monospace;
+  --brand-gradient-primary: linear-gradient(135deg, #078091 0%, #14406D 100%);
+  --brand-gradient-hero: linear-gradient(135deg, #078091 0%, #0D617D 52%, #14406D 100%);
+  --brand-gradient-gold: linear-gradient(135deg, #BBAB78 0%, #8F815A 100%);
+  --brand-gradient-sidebar: linear-gradient(180deg, #065F6D 0%, #044954 100%);
+  --brand-pattern-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-opacity='0.08' stroke-width='1.5'%3E%3Cpolygon points='32,8 38.6,18.2 50.6,14.6 47,26.6 56,32 47,37.4 50.6,49.4 38.6,45.8 32,56 25.4,45.8 13.4,49.4 17,37.4 8,32 17,26.6 13.4,14.6 25.4,18.2'/%3E%3Crect x='23' y='23' width='18' height='18' transform='rotate(45 32 32)'/%3E%3Cpath d='M0 0L14 14M64 0L50 14M0 64L14 50M64 64L50 50'/%3E%3Ccircle cx='32' cy='32' r='4.5'/%3E%3C/g%3E%3C/svg%3E");
+  --brand-pattern-opacity: 0.08;
 }
 
 .dark {
   /* ═══════════════════════════════════════════════
-     متغيرات الثيم الداكن - تصميم عصري ساطع ومريح (Crisp Slate Dark Theme)
+     متغيرات الثيم الداكن - متناغمة مع هوية منارة v2
      ═══════════════════════════════════════════════ */
-  --primary: oklch(0.72 0.15 174);          /* تركواز ساطع وحيوي للداكن */
-  --primary-foreground: oklch(0.12 0.01 174);
+  --primary: #3A9AA8;                         /* تركواز مضاء للثيم الداكن */
+  --primary-foreground: #0B1921;
 
-  --background: oklch(0.23 0.015 240);      /* خلفية كحلية رمادية مريحة ومضاءة وغير معتمة (~#182230) */
-  --foreground: oklch(0.98 0.005 240);      /* نص أبيض ساطع وواضح تماماً */
-  --card: oklch(0.29 0.018 240);            /* بطاقات واضحة ومضاءة بتدرج عصري (~#253346) */
+  --background: oklch(0.22 0.018 235);
+  --foreground: oklch(0.98 0.005 240);
+  --card: oklch(0.28 0.020 235);
   --card-foreground: oklch(0.98 0.005 240);
-  --popover: oklch(0.29 0.018 240);
+  --popover: oklch(0.28 0.020 235);
   --popover-foreground: oklch(0.98 0.005 240);
-  --secondary: oklch(0.34 0.020 240);       /* مساحات ثانوية واضحة */
-  --secondary-foreground: oklch(0.92 0.008 240);
-  --muted: oklch(0.33 0.018 240);           /* خلفيات الحقول والعناصر المكتومة */
-  --muted-foreground: oklch(0.78 0.012 240); /* نصوص فرعية واضحة جداً وسهلة القراءة */
-  --accent: oklch(0.35 0.022 240);
+  --secondary: oklch(0.33 0.022 235);
+  --secondary-foreground: oklch(0.93 0.008 240);
+  --muted: oklch(0.32 0.018 235);
+  --muted-foreground: oklch(0.78 0.012 240);
+  --accent: oklch(0.35 0.024 235);
   --accent-foreground: oklch(0.98 0.005 240);
-  --destructive: oklch(0.68 0.22 22);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(1 0 0 / 16%);             /* حدود محددة وبارزة */
+  --destructive: #C85148;
+  --destructive-foreground: #FFFFFF;
+  --border: oklch(1 0 0 / 16%);
   --input: oklch(1 0 0 / 18%);
-  --ring: oklch(0.72 0.15 174);
+  --ring: #3A9AA8;
 
-  /* القائمة الجانبية - لون #09707e حسب طلب المستخدم (ثيم داكن) */
-  --sidebar: oklch(0.45 0.09 192);
-  --sidebar-foreground: oklch(0.97 0.005 192);
-  --sidebar-primary: oklch(0.82 0.15 75);   /* ذهبي مميز */
-  --sidebar-primary-foreground: oklch(0.20 0.05 75);
-  --sidebar-accent: oklch(0.55 0.09 192);
-  --sidebar-accent-foreground: oklch(0.99 0.005 192);
+  /* القائمة الجانبية - داكن متناغم مع هوية v2 */
+  --sidebar: #065F6D;
+  --sidebar-foreground: #F8FAFC;
+  --sidebar-primary: #BBAB78;
+  --sidebar-primary-foreground: #111827;
+  --sidebar-accent: #0A7B8C;
+  --sidebar-accent-foreground: #FFFFFF;
   --sidebar-border: oklch(1 0 0 / 15%);
-  --sidebar-ring: oklch(0.82 0.15 75);
+  --sidebar-ring: #BBAB78;
 
   /* الرسوم البيانية - داكن */
-  --chart-1: oklch(0.72 0.15 174);
-  --chart-2: oklch(0.82 0.15 75);
-  --chart-3: oklch(0.62 0.15 250);
-  --chart-4: oklch(0.74 0.18 70);
-  --chart-5: oklch(0.72 0.20 290);
+  --chart-1: #3A9AA8;
+  --chart-2: #CABD93;
+  --chart-3: #5B83BC;
+  --chart-4: #E3A043;
+  --chart-5: #C85148;
 }
 
 /* ═══════════════════════════════════════════════
-   خط Cairo - الخط الرسمي للبوابة
+   خطوط الهوية البصرية (مع دعم التبديل الديناميكي من /branding)
    ═══════════════════════════════════════════════ */
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@200;300;400;500;600;700;800;900&display=swap');
 
 @layer base {
   * {
@@ -184,11 +196,15 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: 'Cairo', system-ui, sans-serif;
+    font-family: var(--font-brand-sans, 'Cairo', system-ui, sans-serif);
+    accent-color: var(--primary);
   }
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Cairo', system-ui, sans-serif;
+    font-family: var(--font-brand-sans, 'Cairo', system-ui, sans-serif);
     font-weight: 700;
+  }
+  code, kbd, pre, samp, .font-mono {
+    font-family: var(--font-brand-mono, 'Source Code Pro', ui-monospace, monospace);
   }
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
@@ -204,27 +220,27 @@
 }
 
 /* ═══════════════════════════════════════════════
-   التدرجات الرئيسية
+   التدرجات الرئيسية - هوية منارة v2
    ═══════════════════════════════════════════════ */
 
-/* التدرج الأساسي - تركواز */
+/* التدرج الأساسي - تركواز إلى كحلي */
 .gradient-primary {
-  background: linear-gradient(135deg, oklch(0.58 0.16 174) 0%, oklch(0.48 0.14 185) 100%);
+  background: var(--brand-gradient-primary, linear-gradient(135deg, #078091 0%, #14406D 100%));
 }
 
-/* تدرج الهيرو - تركواز إلى أزرق */
+/* تدرج الهيرو - تركواز إلى كحلي داكن */
 .gradient-hero {
-  background: linear-gradient(135deg, oklch(0.55 0.15 174) 0%, oklch(0.50 0.13 185) 40%, oklch(0.45 0.12 210) 100%);
+  background: var(--brand-gradient-hero, linear-gradient(135deg, #078091 0%, #0D617D 52%, #14406D 100%));
 }
 
-/* تدرج ذهبي */
+/* تدرج ذهبي رملي */
 .gradient-gold {
-  background: linear-gradient(135deg, oklch(0.75 0.16 80) 0%, oklch(0.65 0.18 65) 100%);
+  background: var(--brand-gradient-gold, linear-gradient(135deg, #BBAB78 0%, #8F815A 100%));
 }
 
 /* تدرج القائمة الجانبية */
 .gradient-sidebar {
-  background: linear-gradient(180deg, oklch(0.55 0.14 174) 0%, oklch(0.45 0.12 185) 100%);
+  background: var(--brand-gradient-sidebar, linear-gradient(180deg, #065F6D 0%, #044954 100%));
 }
 
 /* ═══════════════════════════════════════════════
@@ -240,9 +256,30 @@
   @apply transition-all duration-300 hover:shadow-xl hover:-translate-y-1;
 }
 
-/* نمط الزخرفة الإسلامية */
+/* نمط الزخرفة الإسلامية (قابل للتخصيص من صفحة الهوية البصرية — مطابق لصفحتي 26 و27 بالدليل v2) */
 .islamic-pattern {
-  background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.05'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  background-image: var(--brand-pattern-image, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-opacity='0.08' stroke-width='1.5'%3E%3Cpolygon points='32,8 38.6,18.2 50.6,14.6 47,26.6 56,32 47,37.4 50.6,49.4 38.6,45.8 32,56 25.4,45.8 13.4,49.4 17,37.4 8,32 17,26.6 13.4,14.6 25.4,18.2'/%3E%3Crect x='23' y='23' width='18' height='18' transform='rotate(45 32 32)'/%3E%3Cpath d='M0 0L14 14M64 0L50 14M0 64L14 50M64 64L50 50'/%3E%3Ccircle cx='32' cy='32' r='4.5'/%3E%3C/g%3E%3C/svg%3E"));
+}
+
+/* تباين نصي تلقائي للخلفيات الديناميكية مع fallback قياسي */
+.brand-contrast-auto {
+  --brand-surface-bg: var(--primary);
+  background-color: var(--brand-surface-bg);
+  color: #FFFFFF;
+}
+
+@supports (color: color(from red xyz x y z)) and (opacity: sign(1)) {
+  .brand-contrast-auto {
+    --wcag-y-threshold: 0.17913;
+    --y: max(0, sign(var(--wcag-y-threshold) - y));
+    color: color(from var(--brand-surface-bg) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
+  }
+}
+
+@supports (color: contrast-color(red)) {
+  .brand-contrast-auto {
+    color: contrast-color(var(--brand-surface-bg));
+  }
 }
 
 /* ═══════════════════════════════════════════════
