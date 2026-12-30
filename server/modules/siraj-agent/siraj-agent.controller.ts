@@ -3,12 +3,13 @@ import { TRPCError } from "@trpc/server";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
 import { createContext, type TrpcContext } from "../../_core/context";
 import { requesterSpeech, requesterTranscription } from "./audio/audio-service";
+import { isRexAllowedRequester } from "./siraj-agent.contract";
 import { speechDelivery, transcriptionInput } from "./siraj-agent.validation";
 
 export function requireRexRequester(user: TrpcContext["user"]) {
   if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "سجّل الدخول للمتابعة مع الوكيل عِمار." });
-  if (user.role !== "service_requester" || user.status !== "active" || user.deletedAt) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "الوكيل عِمار متاح لحسابات المستفيدين النشطة." });
+  if (!isRexAllowedRequester(user)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "الوكيل عِمار غير متاح لهذا الحساب." });
   }
   return user;
 }

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
-import type { RexTarget } from "../../../../../server/modules/siraj-agent/siraj-agent.contract";
+import { isRexAllowedRequester, type RexTarget } from "../../../../../server/modules/siraj-agent/siraj-agent.contract";
 import { RexMapPrompt } from "./RexMapPrompt";
 import { RexHistory } from "./RexHistory";
 import { SirajIcon } from "./SirajIcon";
@@ -46,7 +46,7 @@ export function RequesterRex() {
 
 function RequesterAccountRex({ available, animateLaunch }: { available: boolean; animateLaunch: boolean }) {
   const { user } = useAuth();
-  if (user?.role !== "service_requester" || user.status !== "active") return null;
+  if (!isRexAllowedRequester(user)) return null;
   return <RexAssistant key={user.id} userId={user.id} available={available} animateLaunch={animateLaunch} />;
 }
 

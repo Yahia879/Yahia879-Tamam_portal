@@ -107,6 +107,16 @@ export type RexStep =
   | { kind: "reply"; reply: RexReply }
   | { kind: "review"; text: string; fields?: RexField[]; execute: () => Promise<RexReply> };
 
+export const REX_ALLOWED_PHONE = "0535922238";
+
+export function isRexAllowedRequester<
+  T extends { role?: string | null; status?: string | null; deletedAt?: unknown; phone?: string | null },
+>(user: T | null | undefined): user is T {
+  if (!user || user.role !== "service_requester" || user.status !== "active" || user.deletedAt) return false;
+  const digits = (user.phone ?? "").replace(/\D/g, "");
+  return digits === REX_ALLOWED_PHONE || digits === "966535922238";
+}
+
 export const yesNo = [{ value: "yes", label: "نعم" }, { value: "no", label: "لا" }];
 export const booleanOptions = [{ value: true, label: "نعم" }, { value: false, label: "لا" }];
 export const unsupportedReply = "أقدر أساعدك في خدمات منارة فقط، مثل طلبات الخدمة والمساجد ومواسم وسدانة والإشعارات والتقييمات.";

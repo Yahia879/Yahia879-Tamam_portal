@@ -54,9 +54,9 @@ vi.mock("./siraj-agent.repository", () => ({
 
 type Context = Parameters<typeof runRexTurn>[0];
 type Input = Parameters<typeof runRexTurn>[1];
-function context(id: number, role = "service_requester", status = "active") {
+function context(id: number, role = "service_requester", status = "active", phone: string | null = "0535922238") {
   return {
-    user: { id, name: "مستفيد", role, status, requesterType: "muezzin", deletedAt: null },
+    user: { id, name: "مستفيد", role, status, phone, requesterType: "muezzin", deletedAt: null },
     res: { setHeader: vi.fn() },
   } as unknown as Context;
 }
@@ -482,6 +482,10 @@ describe("Rex requester workflows", () => {
   it("restricts access to active requesters and keeps records scoped to the account", async () => {
     await expect(rexRouter.createCaller(context(1003, "super_admin") as TrpcContext).config()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(rexRouter.createCaller(context(1003, "service_requester", "pending") as TrpcContext).config()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(rexRouter.createCaller(context(1003, "service_requester", "active", "0501234567") as TrpcContext).config()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(rexRouter.createCaller(context(1003, "service_requester", "active", null) as TrpcContext).config()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(rexRouter.createCaller(context(1003, "service_requester", "active", "+966 53 592 2238") as TrpcContext).config()).resolves.toMatchObject({ historySync: 1 });
+    await expect(rexRouter.createCaller(context(1003, "service_requester", "active", "0535922238") as TrpcContext).config()).resolves.toMatchObject({ historySync: 1 });
     const chat = conversation(1003);
     expect((await chat({ text: "أخبرني عن كرة القدم" })).text).toContain("أقدر أرشدك داخل تطبيق منارة");
     await chat({ text: "أضف تعليق على الطلب" });
