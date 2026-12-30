@@ -5,6 +5,10 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { usePermission } from "@/hooks/usePermission";
 import { numberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
+import {
+  DisbursementAttachedLinksList,
+  extractDisbursementLinks,
+} from "@/components/DisbursementLinksField";
 import EnhancedPagination, { usePersistedPage } from "@/components/EnhancedPagination";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Button } from "@/components/ui/button";
@@ -2028,6 +2032,9 @@ export default function DisbursementRequests() {
                     </div>
                   );
                 })()}
+                <DisbursementAttachedLinksList
+                  links={extractDisbursementLinks(selectedRequest.attachmentsJson)}
+                />
               </div>
             )}
             <DialogFooter className="flex-col-reverse sm:flex-row gap-2">

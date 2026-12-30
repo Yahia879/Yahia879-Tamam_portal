@@ -124,6 +124,31 @@ const PREVIEW_SIZES = [
 ] as const;
 
 const DEFAULT_IMAGE: HomeBannerImage = { url: "", alt: "", layout: "side", focus: "center" };
+const BANNER_TEMPLATE_FIELDS = [
+  "variant",
+  "customColor",
+  "badgeText",
+  "title",
+  "description",
+  "buttonText",
+  "buttonUrl",
+  "secondaryNote",
+] as const;
+
+export function matchesBannerTemplate(a: HomeBannerConfig, b: HomeBannerConfig): boolean {
+  return BANNER_TEMPLATE_FIELDS.every((key) => (a[key] ?? "") === (b[key] ?? ""));
+}
+
+export function shouldConfirmBannerPresetOverwrite(
+  draft: HomeBannerConfig,
+  savedBanner: HomeBannerConfig,
+  hasDraftEdits: boolean,
+  targetPreset: HomeBannerConfig,
+): boolean {
+  if (matchesBannerTemplate(draft, targetPreset)) return false;
+  if (hasDraftEdits && !matchesBannerTemplate(draft, savedBanner)) return true;
+  return !HOME_BANNER_PRESETS.some((preset) => matchesBannerTemplate(draft, preset.data));
+}
 
 const FONT_CONTROLS: Array<{ key: HomeBannerFontField; label: string }> = [
   { key: "title", label: "العنوان الرئيسي" },
@@ -239,6 +264,7 @@ export default function HomeBannerSettings() {
   const device = previewSize === "wide" ? PREVIEW_SIZES[0] : PREVIEW_SIZES[1];
   const image = draft.image;
   const imageSrc = pendingImage?.previewUrl ?? image?.url;
+  const hasUnsavedChanges = editedBanner !== null || pendingImage !== null;
   const canSave = Boolean(settings) && canEdit;
 
   const isDirty = useMemo(() => {

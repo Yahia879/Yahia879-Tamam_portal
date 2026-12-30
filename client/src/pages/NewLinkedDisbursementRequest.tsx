@@ -4,6 +4,12 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { numberToArabicText as baseNumberToArabicText } from "@shared/tafqeet";
 import DashboardLayout from "@/components/DashboardLayout";
+import {
+  DisbursementLinksField,
+  buildLinkAttachmentsPayload,
+  createEmptyDisbursementLink,
+  type DisbursementAttachmentLink,
+} from "@/components/DisbursementLinksField";
 import { SaudiRiyal } from "@/components/SaudiRiyal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -224,8 +230,6 @@ export default function NewLinkedDisbursementRequest() {
     billerName: string;
     sadadNumber: string;
     billerCode: string;
-    linkName: string;
-    linkUrl: string;
     actualProjectValue?: number;
     amountsSpent?: number;
     fundingSourceName?: string;
@@ -254,8 +258,6 @@ export default function NewLinkedDisbursementRequest() {
     billerName: "",
     sadadNumber: "",
     billerCode: "",
-    linkName: "",
-    linkUrl: "",
     actualProjectValue: 0,
     amountsSpent: 0,
     fundingSourceName: "",

@@ -62,6 +62,24 @@ export const homeBannerSettingsSchema = z.object({
     .max(500, "الرابط طويل جداً.")
     .refine(isValidHomeBannerUrl, "أدخل رابطاً داخلياً يبدأ بـ / أو رابطاً خارجياً يبدأ بـ https:// أو http://."),
   secondaryNote: z.string().trim().max(160, "الحد الأقصى للملاحظة ١٦٠ حرفاً.").default(""),
+  bannerHeight: z
+    .number()
+    .int("أدخل ارتفاعاً صحيحاً بالبكسل.")
+    .min(HOME_BANNER_HEIGHT_RANGE.min, `الحد الأدنى للارتفاع ${HOME_BANNER_HEIGHT_RANGE.min} بكسل.`)
+    .max(HOME_BANNER_HEIGHT_RANGE.max, `الحد الأقصى للارتفاع ${HOME_BANNER_HEIGHT_RANGE.max} بكسل.`)
+    .default(HOME_BANNER_HEIGHT_RANGE.default),
+  bannerWidth: z
+    .number()
+    .int("أدخل عرضاً صحيحاً بالبكسل.")
+    .min(HOME_BANNER_WIDTH_RANGE.min, `الحد الأدنى للعرض ${HOME_BANNER_WIDTH_RANGE.min} بكسل.`)
+    .max(HOME_BANNER_WIDTH_RANGE.max, `الحد الأقصى للعرض ${HOME_BANNER_WIDTH_RANGE.max} بكسل.`)
+    .default(HOME_BANNER_WIDTH_RANGE.default),
+  borderRadius: z
+    .number()
+    .int("أدخل قيمة تدوير حواف صحيحة بالبكسل.")
+    .min(HOME_BANNER_RADIUS_RANGE.min, `الحد الأدنى لتدوير الحواف ${HOME_BANNER_RADIUS_RANGE.min} بكسل.`)
+    .max(HOME_BANNER_RADIUS_RANGE.max, `الحد الأقصى لتدوير الحواف ${HOME_BANNER_RADIUS_RANGE.max} بكسل.`)
+    .default(HOME_BANNER_RADIUS_RANGE.default),
   image: homeBannerImageSchema.nullable().optional(),
   dimensions: homeBannerDimensionsSchema.optional(),
   fontSizes: homeBannerFontSizesSchema.optional(),
@@ -74,6 +92,7 @@ export type HomeBannerState = "default" | "configured" | "deleted";
 export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   enabled: true,
   variant: "emerald",
+  customColor: null,
   badgeText: "التأهيل الرمضاني",
   title: "برنامج التأهيل الرمضاني للمساجد — مواسم",
   description:
@@ -81,6 +100,9 @@ export const DEFAULT_HOME_BANNER: HomeBannerSettings = {
   buttonText: "التأهيل الرمضاني",
   buttonUrl: "/requester/mawasim",
   secondaryNote: "متاح التقديم المباشر عبر الرابط المخصص لبوابة برنامج مواسم",
+  bannerHeight: HOME_BANNER_HEIGHT_RANGE.default,
+  bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
+  borderRadius: HOME_BANNER_RADIUS_RANGE.default,
   image: null,
   dimensions: DEFAULT_HOME_BANNER_DIMENSIONS,
 };
@@ -97,6 +119,7 @@ export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeB
     data: {
       enabled: true,
       variant: "rose",
+      customColor: null,
       badgeText: "إعلان هام وعاجل",
       title: "استقبال طلبات الاحتياج الطارئ للمساجد",
       description:
@@ -104,6 +127,9 @@ export const HOME_BANNER_PRESETS: Array<{ id: string; label: string; data: HomeB
       buttonText: "تقديم طلب عاجل",
       buttonUrl: "/request-form-dynamic",
       secondaryNote: "يُرجى إرفاق تفاصيل الاحتياج وصور الموقع لتسريع الاستجابة",
+      bannerHeight: HOME_BANNER_HEIGHT_RANGE.default,
+      bannerWidth: HOME_BANNER_WIDTH_RANGE.default,
+      borderRadius: HOME_BANNER_RADIUS_RANGE.default,
       image: null,
     },
   },
@@ -130,9 +156,15 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
   const variant = HOME_BANNER_VARIANTS.includes(rawVariant as HomeBannerVariant)
     ? (rawVariant as HomeBannerVariant)
     : DEFAULT_HOME_BANNER.variant;
+  const variant = rawVariant === "custom" && !customColor ? DEFAULT_HOME_BANNER.variant : rawVariant;
   const pickString = (key: keyof HomeBannerSettings, fallback: string) => {
     const val = record[key];
     return typeof val === "string" && val.trim().length > 0 ? val.trim() : fallback;
+  };
+  const pickInt = (val: unknown, range: { min: number; max: number; default: number }) => {
+    if (typeof val !== "number" || !Number.isFinite(val)) return range.default;
+    const rounded = Math.round(val);
+    return rounded >= range.min && rounded <= range.max ? rounded : range.default;
   };
   const buttonUrlRaw = typeof record.buttonUrl === "string" ? record.buttonUrl.trim() : "";
   const image = homeBannerImageSchema.safeParse(record.image);
@@ -155,6 +187,9 @@ export function readHomeBannerSettings(raw: unknown): { state: HomeBannerState; 
     buttonUrl: isValidHomeBannerUrl(buttonUrlRaw) ? buttonUrlRaw : DEFAULT_HOME_BANNER.buttonUrl,
     secondaryNote:
       typeof record.secondaryNote === "string" ? record.secondaryNote.trim() : DEFAULT_HOME_BANNER.secondaryNote,
+    bannerHeight: pickInt(record.bannerHeight, HOME_BANNER_HEIGHT_RANGE),
+    bannerWidth: pickInt(record.bannerWidth, HOME_BANNER_WIDTH_RANGE),
+    borderRadius: pickInt(record.borderRadius, HOME_BANNER_RADIUS_RANGE),
     image: image.success && image.data.url ? image.data : null,
     dimensions: dimensions.success ? dimensions.data : DEFAULT_HOME_BANNER_DIMENSIONS,
     ...(fontSizes.success && { fontSizes: fontSizes.data }),

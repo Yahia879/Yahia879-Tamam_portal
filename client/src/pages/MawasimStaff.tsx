@@ -725,13 +725,20 @@ export default function MawasimStaff() {
                     </div>
                   </div>
                 </div>
-              </CardHeader>
-              <CardContent className="p-0">
-                {(() => {
-                  const rows = data.capacity.filter(row => row.limit > 0 || row.requested > 0);
-                  if (rows.length === 0) {
-                    return (
-                      <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
+                <div>
+                  <h2 className="text-base font-bold text-foreground">السعة والمتابعة</h2>
+                  <p className="text-xs text-muted-foreground">
+                    متابعة السعة المتاحة والمحجوزة لكل خدمة في الموسم
+                  </p>
+                </div>
+              </div>
+
+              {(() => {
+                const rows = data.capacity.filter(row => row.limit > 0 || row.requested > 0);
+                if (rows.length === 0) {
+                  return (
+                    <Card className="border-dashed border-border/80 bg-card/60">
+                      <CardContent className="flex flex-col items-center justify-center py-10 px-4 text-center text-sm text-muted-foreground">
                         <Sparkles className="mb-2 size-7 text-muted-foreground/50" />
                         {canManage
                           ? "لم يتم تفعيل سعات للخدمات في هذا الموسم بعد. افتح «إعدادات الموسم» لضبط السعات."

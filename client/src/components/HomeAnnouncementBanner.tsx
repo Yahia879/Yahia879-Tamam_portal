@@ -25,7 +25,7 @@ function getContrastTextColor(hex: string): string {
 }
 
 const VARIANT_STYLES: Record<
-  HomeBannerVariant,
+  PresetHomeBannerVariant,
   {
     wrapper: string;
     glow: string;
@@ -145,6 +145,10 @@ export function HomeAnnouncementBanner({
       {isExternal ? <ExternalLink aria-hidden="true" /> : <ArrowLeft aria-hidden="true" />}
     </>
   );
+
+  const resolvedHeight = banner.bannerHeight ?? HOME_BANNER_HEIGHT_RANGE.default;
+  const resolvedWidth = banner.bannerWidth ?? HOME_BANNER_WIDTH_RANGE.default;
+  const resolvedRadius = banner.borderRadius ?? HOME_BANNER_RADIUS_RANGE.default;
 
   return (
     <div

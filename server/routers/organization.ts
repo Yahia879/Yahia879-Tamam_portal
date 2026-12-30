@@ -125,7 +125,7 @@ export const organizationRouter = router({
   }),
 
   updateHomeBanner: protectedProcedure
-    .input(homeBannerSettingsSchema.extend({
+    .input(homeBannerSettingsSchema.safeExtend({
       imageUpload: z.object({
         mimeType: z.enum(HOME_BANNER_IMAGE_TYPES),
         base64: z.base64().min(1).max(Math.ceil(HOME_BANNER_IMAGE_MAX_BYTES / 3) * 4),
