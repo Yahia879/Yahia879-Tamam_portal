@@ -316,7 +316,7 @@ export default function SupportTickets() {
     return (
       <DashboardLayout tabletNavigation>
         <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-6">
-          <Loader2 className="w-10 h-10 animate-spin text-[#078091] mb-3" />
+          <Loader2 className="w-10 h-10 animate-spin text-primary mb-3" />
           <p className="text-muted-foreground font-bold text-sm">
             {isEn
               ? "Loading and verifying data..."
