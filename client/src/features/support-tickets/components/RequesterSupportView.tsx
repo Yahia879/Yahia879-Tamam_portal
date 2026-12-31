@@ -339,16 +339,16 @@ export function RequesterSupportView() {
                 ))}
               </div>
             ) : myTickets && myTickets.length > 0 ? (
-              <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+              <div className="space-y-3 max-h-[65vh] overflow-y-auto pl-1.5">
                 {myTickets.map(ticket => {
                   const repliesCount = getSafeReplies(ticket.replies).length;
                   return (
                     <div
                       key={ticket.id}
                       onClick={() => setSelectedTicketId(ticket.id)}
-                      className={`cursor-pointer transition-all border p-4 rounded-xl shadow-2xs hover:shadow-xs text-right ${
+                      className={`cursor-pointer transition-all border p-3.5 rounded-xl shadow-2xs hover:shadow-xs text-right space-y-2 ${
                         selectedTicketId === ticket.id
-                          ? "border-primary bg-primary/5 ring-1 ring-primary/10"
+                          ? "border-primary bg-primary/5 ring-1 ring-primary/15"
                           : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
                       } ${
                         ticket.status === "pending"
@@ -358,33 +358,36 @@ export function RequesterSupportView() {
                             : "border-r-4 border-r-rose-500"
                       }`}
                     >
-                      <div className="flex justify-between items-start gap-2 flex-row-reverse">
-                        {renderStatusBadge(ticket.status)}
-                        <div className="space-y-1 text-right min-w-0">
-                          <div className="flex items-center gap-1.5 justify-end">
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              #{ticket.id}
-                            </span>
-                            <span className="text-[10px] text-slate-400 font-medium">
-                              •{" "}
-                              {new Date(ticket.createdAt).toLocaleDateString(
-                                "ar-SA"
-                              )}
-                            </span>
-                          </div>
-                          <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm flex items-center gap-1.5 justify-end">
-                            <span>{getTicketTypeLabel(ticket.ticketType)}</span>
-                            {renderTypeIcon(ticket.ticketType)}
-                          </h3>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                          <span className="font-mono font-bold text-slate-600 dark:text-slate-300">
+                            #{ticket.id}
+                          </span>
+                          <span className="opacity-50">•</span>
+                          <span className="truncate font-medium">
+                            {new Date(ticket.createdAt).toLocaleDateString(
+                              "ar-SA"
+                            )}
+                          </span>
                         </div>
+                        {renderStatusBadge(ticket.status)}
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-2 font-medium">
+
+                      <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm flex items-center gap-1.5">
+                        {renderTypeIcon(ticket.ticketType, "w-4 h-4")}
+                        <span className="truncate">
+                          {getTicketTypeLabel(ticket.ticketType)}
+                        </span>
+                      </h3>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-400 truncate font-medium pt-0.5 border-t border-slate-100 dark:border-slate-800/80">
                         {ticket.description}
                       </p>
+
                       {repliesCount > 0 && (
-                        <div className="mt-2 text-xs text-primary flex items-center gap-1.5 font-bold justify-end">
+                        <div className="text-[11px] text-primary flex items-center gap-1.5 font-bold">
+                          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                           <span>يوجد {repliesCount} ردود ومراسلات</span>
-                          <MessageSquare className="w-3.5 h-3.5" />
                         </div>
                       )}
                     </div>
