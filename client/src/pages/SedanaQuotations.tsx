@@ -337,13 +337,26 @@ export default function SedanaQuotations() {
             </div>
 
             {/* تفاصيل عروض الأسعار وجدول الكميات للطلب المحدد مباشرة */}
-            <QuotationsView
-              requestId={parseInt(selectedRequestId)}
-              isEmbedded={true}
-              hideAwardButton={false}
-              readOnlySuppliers={Boolean(activeSelectedRequest?.currentStage && activeSelectedRequest.currentStage !== "financial_eval_and_approval")}
-              onBack={handleClearSelection}
-            />
+            <div
+              style={
+                {
+                  "--primary": "#0891B2",
+                  "--primary-foreground": "#FFFFFF",
+                  "--ring": "#0891B2",
+                  "--color-primary": "#0891B2",
+                  "--color-primary-foreground": "#FFFFFF",
+                  "--color-ring": "#0891B2",
+                } as React.CSSProperties
+              }
+            >
+              <QuotationsView
+                requestId={parseInt(selectedRequestId)}
+                isEmbedded={true}
+                hideAwardButton={false}
+                readOnlySuppliers={Boolean(activeSelectedRequest?.currentStage && activeSelectedRequest.currentStage !== "financial_eval_and_approval")}
+                onBack={handleClearSelection}
+              />
+            </div>
           </div>
         ) : (
           <div className="space-y-5">
@@ -581,7 +594,7 @@ export default function SedanaQuotations() {
                         {/* زر الاختيار */}
                         <Button
                           size="sm"
-                          className="w-full sm:w-auto h-9 text-xs px-3.5 gap-1.5 font-bold group-hover:bg-cyan-600 group-hover:text-white shrink-0"
+                          className="w-full sm:w-auto h-9 text-xs px-3.5 gap-1.5 font-bold bg-cyan-600 hover:bg-cyan-700 text-white group-hover:bg-cyan-700 shrink-0"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleSelectRequest(String(req.id));
