@@ -25,7 +25,7 @@ export function TicketTypeIcon({
     case "technical_issue":
       return <AlertCircle className={`${className} text-rose-500 shrink-0`} />;
     case "improvement":
-      return <Sparkles className={`${className} text-[#078091] dark:text-teal-400 shrink-0`} />;
+      return <Sparkles className={`${className} text-primary shrink-0`} />;
     default:
       return <Lightbulb className={`${className} text-amber-500 shrink-0`} />;
   }
@@ -105,7 +105,7 @@ export function SenderIdentityBadge({
   return (
     <Badge
       variant="outline"
-      className="bg-[#2C558D]/8 text-[#2C558D] border-[#2C558D]/20 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/70 gap-1 font-bold rounded-full text-[10px] py-0.5 px-2 shrink-0"
+      className="bg-brand-secondary-2/10 text-brand-secondary-2 border-brand-secondary-2/25 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/70 gap-1 font-bold rounded-full text-[10px] py-0.5 px-2 shrink-0"
     >
       <Building2 className="w-2.5 h-2.5 shrink-0" />
       <span>{getRoleDisplayLabel(role, isEn)}</span>
@@ -131,7 +131,7 @@ export function SenderAvatar({
   const colorClass =
     source === "service_requester"
       ? "bg-emerald-100 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
-      : "bg-[#2C558D]/10 text-[#2C558D] border-[#2C558D]/20 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800";
+      : "bg-brand-secondary-2/10 text-brand-secondary-2 border-brand-secondary-2/25 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800";
 
   return (
     <div
@@ -154,7 +154,7 @@ export function TicketTypePill({
     technical_issue:
       "bg-rose-50/80 text-rose-700 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-300 dark:border-rose-800/60",
     improvement:
-      "bg-[#078091]/8 text-[#065F6D] border-[#078091]/20 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60",
+      "bg-primary/10 text-primary border-primary/20 dark:bg-primary/15 dark:border-primary/30",
     suggestion:
       "bg-amber-50/80 text-amber-700 border-amber-200/70 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800/60",
   };
