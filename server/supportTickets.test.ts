@@ -113,9 +113,9 @@ describe("Support Tickets Router", () => {
       );
     });
 
-    it("should block ticket creation if user does not have Create_Ticket permission", async () => {
+    it("should block ticket creation if a staff user does not have Create_Ticket permission", async () => {
       mockCheckPermission.mockResolvedValue(false); // Doesn't have permission
-      const ctx = createMockContext("service_requester");
+      const ctx = createMockContext("financial");
       const caller = appRouter.createCaller(ctx);
 
       await expect(
@@ -124,7 +124,21 @@ describe("Support Tickets Router", () => {
           description: "واجهة النظام معطلة تماماً عند الضغط على تسجيل الخروج",
           attachments: ["https://example.com/assets/screenshot.png"],
         })
-      ).rejects.toThrow("FORBIDDEN: ليس لديك صلاحية: Create_Ticket");
+      ).rejects.toThrow("ليس لديك صلاحية: Create_Ticket");
+    });
+
+    it("should allow service_requester to create a ticket even without Create_Ticket permission", async () => {
+      mockCheckPermission.mockResolvedValue(false);
+      const ctx = createMockContext("service_requester");
+      const caller = appRouter.createCaller(ctx);
+
+      const result = await caller.supportTickets.createTicket({
+        ticketType: "improvement",
+        description: "نرغب في تحسين عرض تفاصيل المسجد في البوابة",
+        attachments: ["https://example.com/assets/screenshot.png"],
+      });
+
+      expect(result).toEqual({ success: true });
     });
   });
 
