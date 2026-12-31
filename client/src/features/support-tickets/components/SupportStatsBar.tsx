@@ -28,9 +28,9 @@ export function SupportStatsBar({
       value: total,
       icon: <LifeBuoy className="w-4 h-4 sm:w-5 sm:h-5" />,
       iconStyle:
-        "bg-[#078091]/10 text-[#078091] dark:bg-teal-950/60 dark:text-teal-300",
+        "bg-primary/10 text-primary dark:bg-primary/20",
       activeRing:
-        "border-[#078091] ring-2 ring-[#078091]/15 bg-[#078091]/[0.03] dark:bg-teal-950/25",
+        "border-primary ring-2 ring-primary/15 bg-primary/[0.04] dark:bg-primary/10",
     },
     {
       key: "pending",
@@ -78,7 +78,7 @@ export function SupportStatsBar({
               )
             }
             aria-pressed={isActive}
-            className={`group w-full rounded-2xl border p-3.5 sm:p-4 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#078091]/40 ${
+            className={`group w-full rounded-2xl border p-3.5 sm:p-4 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
               isEn ? "text-left" : "text-right"
             } ${
               isActive
