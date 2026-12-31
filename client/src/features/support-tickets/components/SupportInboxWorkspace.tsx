@@ -198,7 +198,7 @@ export function SupportInboxWorkspace({
   isAdmin = false,
   showStats = isAdmin,
   showProgressStrip = false,
-  showFaq = !isAdmin,
+  showFaq = true,
   canCreate = false,
   onOpenCreate,
   onStatusChange,
@@ -648,19 +648,21 @@ export function SupportInboxWorkspace({
                     )}
                   </article>
 
-                  {/* Replies (WhatsApp-style: mine on RIGHT, other side + auto-reply on LEFT) */}
+                  {/* Replies (WhatsApp-style: mine + support auto-reply on RIGHT for admin; other side on LEFT) */}
                   <div className="space-y-3">
                     {replyList.map(reply => {
-                      const isMe =
-                        reply.senderId !== 0 && reply.senderId === currentUserId;
+                      const isAutoReply = reply.senderId === 0;
+                      const isMe = isAdmin
+                        ? reply.senderId === currentUserId || isAutoReply
+                        : !isAutoReply && reply.senderId === currentUserId;
                       const replyFiles = getSafeAttachments(reply.attachments);
                       const alignClass = isMe
                         ? isEn
-                          ? "ms-auto"
-                          : "me-auto"
+                          ? "items-end"
+                          : "items-start"
                         : isEn
-                          ? "me-auto"
-                          : "ms-auto";
+                          ? "items-start"
+                          : "items-end";
                       const bubbleCorner = isMe
                         ? "rounded-tr-sm"
                         : "rounded-tl-sm";
@@ -668,54 +670,48 @@ export function SupportInboxWorkspace({
                       return (
                         <div
                           key={reply.id}
-                          className={`flex max-w-[88%] sm:max-w-[78%] ${alignClass}`}
+                          className={`flex flex-col ${alignClass}`}
                         >
-                          <div className="space-y-1 min-w-0">
-                            <div
-                              className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-2xs ${bubbleCorner} ${
-                                isMe
-                                  ? "bg-[#078091] text-white"
-                                  : "bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-800"
-                              }`}
-                            >
-                              <p className="whitespace-pre-wrap font-medium break-words">
-                                {reply.message}
-                              </p>
-                              {replyFiles.length > 0 && (
-                                <div
-                                  className={`mt-2.5 pt-2.5 border-t ${
-                                    isMe
-                                      ? "border-white/20"
-                                      : "border-slate-100 dark:border-slate-800"
-                                  } grid grid-cols-2 gap-1.5 min-w-[160px]`}
-                                >
-                                  {replyFiles.map((url, idx) => (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      onClick={() => onPreviewAttachment(url)}
-                                      className="block rounded-lg overflow-hidden border border-white/20 dark:border-slate-700 hover:opacity-90 aspect-square w-full p-0 cursor-pointer bg-white dark:bg-slate-950"
-                                    >
-                                      <FileThumbnail url={url} isEn={isEn} />
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            <span
-                              className={`text-[10px] font-medium text-muted-foreground block px-1 ${
-                                isMe ? "text-right" : "text-left"
-                              }`}
-                            >
-                              {reply.senderName ||
-                                (isEn ? "Support Team" : "فريق الدعم الفني")}{" "}
-                              •{" "}
-                              {new Date(reply.createdAt).toLocaleTimeString(
-                                isEn ? "en-US" : "ar-SA",
-                                { hour: "numeric", minute: "2-digit" }
-                              )}
-                            </span>
+                          <div
+                            className={`w-fit max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-2xs ${bubbleCorner} ${
+                              isMe
+                                ? "bg-[#078091] text-white"
+                                : "bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-800"
+                            }`}
+                          >
+                            <p className="whitespace-pre-wrap font-medium break-words text-right">
+                              {reply.message}
+                            </p>
+                            {replyFiles.length > 0 && (
+                              <div
+                                className={`mt-2.5 pt-2.5 border-t ${
+                                  isMe
+                                    ? "border-white/20"
+                                    : "border-slate-100 dark:border-slate-800"
+                                } grid grid-cols-2 gap-1.5 min-w-[160px]`}
+                              >
+                                {replyFiles.map((url, idx) => (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() => onPreviewAttachment(url)}
+                                    className="block rounded-lg overflow-hidden border border-white/20 dark:border-slate-700 hover:opacity-90 aspect-square w-full p-0 cursor-pointer bg-white dark:bg-slate-950"
+                                  >
+                                    <FileThumbnail url={url} isEn={isEn} />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
+                          <span className="text-[10px] font-medium text-muted-foreground mt-1 px-1">
+                            {reply.senderName ||
+                              (isEn ? "Support Team" : "فريق الدعم الفني")}{" "}
+                            •{" "}
+                            {new Date(reply.createdAt).toLocaleTimeString(
+                              isEn ? "en-US" : "ar-SA",
+                              { hour: "numeric", minute: "2-digit" }
+                            )}
+                          </span>
                         </div>
                       );
                     })}
