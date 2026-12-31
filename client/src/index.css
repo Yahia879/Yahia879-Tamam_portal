@@ -47,6 +47,14 @@
   --color-gold-foreground: var(--gold-foreground);
   --color-teal: var(--teal);
   --color-teal-foreground: var(--teal-foreground);
+  /* متغيرات الهوية البصرية الديناميكية */
+  --color-brand-primary-1: var(--brand-primary-1);
+  --color-brand-primary-2: var(--brand-primary-2);
+  --color-brand-secondary-1: var(--brand-secondary-1);
+  --color-brand-secondary-2: var(--brand-secondary-2);
+  --color-brand-secondary-3: var(--brand-secondary-3);
+  --color-brand-secondary-4: var(--brand-secondary-4);
+  --color-brand-secondary-5: var(--brand-secondary-5);
 }
 
 :root {
@@ -70,16 +78,16 @@
   --teal: #078091;
   --teal-foreground: #FFFFFF;
 
-  /* ألوان البرامج (متناغمة مع لوحة الهوية v2) */
-  --bunyan:  #14406D;          /* كحلي داكن - ثانوي 3 */
-  --daaem:   #2C558D;          /* أزرق ملكي - ثانوي 2 */
-  --enaya:   #078091;          /* تركواز - رئيسي 1 */
-  --emdad:   #D3841C;          /* عنبري ذهبي - ثانوي 4 */
-  --ethraa:  #A53831;          /* أحمر قرميدي - ثانوي 5 */
-  --sedana:  #2C558D;          /* أزرق ملكي - ثانوي 2 */
-  --taqa:    #BBAB78;          /* ذهبي رملي - رئيسي 2 */
-  --miyah:   #078091;          /* تركواز - رئيسي 1 */
-  --suqya:   #3A9AA8;          /* درجة تركواز فاتحة */
+  /* ألوان البرامج (ثابتة كما كانت قبل تعديلات الهوية البصرية) */
+  --bunyan:  oklch(0.45 0.15 250);          /* بنيان - أزرق داكن */
+  --daaem:   oklch(0.55 0.20 290);          /* دعائم - بنفسجي */
+  --enaya:   oklch(0.55 0.14 174);          /* عناية - تركواز */
+  --emdad:   oklch(0.60 0.18 70);           /* إمداد - برتقالي */
+  --ethraa:  oklch(0.55 0.20 25);           /* إثراء - أحمر وردي */
+  --sedana:  oklch(0.55 0.15 200);          /* سدانة - أزرق سماوي */
+  --taqa:    oklch(0.70 0.18 85);           /* طاقة - أصفر ذهبي */
+  --miyah:   oklch(0.55 0.15 220);          /* مياه - أزرق */
+  --suqya:   oklch(0.60 0.15 190);          /* سقيا - أزرق فيروزي */
 
   /* ═══════════════════════════════════════════════
      متغيرات الثيم الفاتح
