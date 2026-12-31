@@ -473,13 +473,13 @@ export default function SedanaExecutionPage() {
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between bg-card p-4 sm:p-6 rounded-2xl border border-border/80 shadow-xs">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                  <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
                     <Boxes className="w-5 h-5 sm:w-6 sm:h-6" />
                   </div>
                   <h1 className="text-lg sm:text-2xl font-black text-foreground leading-snug">
                     المستودع الافتراضي لطلبات سدانة
                   </h1>
-                  <Badge variant="outline" className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-xs font-bold shrink-0">
+                  <Badge variant="outline" className="text-primary bg-primary/10 border-primary/30 text-xs font-bold shrink-0">
                     برنامج سدانة
                   </Badge>
                 </div>
@@ -496,11 +496,11 @@ export default function SedanaExecutionPage() {
                   disabled={isExporting}
                   className="text-xs font-bold gap-1.5 h-9 min-h-9 max-lg:min-h-10"
                 >
-                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />}
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-primary" />}
                   <span>{isExporting ? "جاري التصدير..." : "تصدير إلى Excel"}</span>
                 </Button>
-                <Badge className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 px-3 py-1.5 font-bold text-xs gap-1.5 shadow-2xs">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <Badge className="bg-primary/10 text-primary border-primary/25 px-3 py-1.5 font-bold text-xs gap-1.5 shadow-2xs">
+                  <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
                   <span>{executionStageCount} طلبات في مرحلة التشغيل والتنفيذ</span>
                 </Badge>
               </div>
@@ -521,17 +521,17 @@ export default function SedanaExecutionPage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-2 border-emerald-500/30 dark:border-emerald-700/40 bg-emerald-50/20 dark:bg-emerald-950/10 shadow-2xs hover:shadow-xs transition-shadow">
+              <Card className="border-2 border-primary/30 bg-primary/[0.04] dark:bg-primary/10 shadow-2xs hover:shadow-xs transition-shadow">
                 <CardContent className="p-4 flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                    <p className="text-[11px] font-bold text-primary flex items-center gap-1">
                       <span>مرحلة التشغيل والتنفيذ</span>
-                      <span className="text-[10px] bg-emerald-200/60 dark:bg-emerald-900/60 px-1.5 py-0.2 rounded font-normal">نشط</span>
+                      <span className="text-[10px] bg-primary/15 px-1.5 py-0.2 rounded font-normal">نشط</span>
                     </p>
-                    <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-0.5">{executionStageCount}</p>
-                    <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">جاهزة لإدارة المستودع والإخراج</p>
+                    <p className="text-2xl font-black text-primary mt-0.5">{executionStageCount}</p>
+                    <p className="text-[10px] text-primary/80 mt-0.5">جاهزة لإدارة المستودع والإخراج</p>
                   </div>
-                  <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-emerald-100 dark:bg-emerald-950 text-emerald-600 border border-emerald-200 dark:border-emerald-800">
+                  <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-primary/15 text-primary border border-primary/25">
                     <Sparkles className="w-5 h-5" />
                   </div>
                 </CardContent>
@@ -577,7 +577,7 @@ export default function SedanaExecutionPage() {
                   size="sm"
                   variant={listStageFilter === "all" ? "default" : "outline"}
                   onClick={() => setListStageFilter("all")}
-                  className={`text-xs font-bold h-9 px-3 cursor-pointer shrink-0 ${listStageFilter === "all" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}`}
+                  className={`text-xs font-bold h-9 px-3 cursor-pointer shrink-0 ${listStageFilter === "all" ? "bg-primary hover:bg-primary/90 text-primary-foreground" : ""}`}
                 >
                   الكل ({sedanaRequests.length})
                 </Button>
@@ -585,7 +585,7 @@ export default function SedanaExecutionPage() {
                   size="sm"
                   variant={listStageFilter === "execution" ? "default" : "outline"}
                   onClick={() => setListStageFilter("execution")}
-                  className={`text-xs font-bold h-9 px-3 gap-1.5 cursor-pointer shrink-0 ${listStageFilter === "execution" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "text-emerald-700 border-emerald-300"}`}
+                  className={`text-xs font-bold h-9 px-3 gap-1.5 cursor-pointer shrink-0 ${listStageFilter === "execution" ? "bg-primary hover:bg-primary/90 text-primary-foreground" : "text-primary border-primary/30"}`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>التشغيل والتنفيذ ({executionStageCount})</span>
@@ -594,7 +594,7 @@ export default function SedanaExecutionPage() {
                   size="sm"
                   variant={listStageFilter === "others" ? "default" : "outline"}
                   onClick={() => setListStageFilter("others")}
-                  className={`text-xs font-bold h-9 px-3 cursor-pointer shrink-0 ${listStageFilter === "others" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}`}
+                  className={`text-xs font-bold h-9 px-3 cursor-pointer shrink-0 ${listStageFilter === "others" ? "bg-primary hover:bg-primary/90 text-primary-foreground" : ""}`}
                 >
                   التسليم والإغلاق ({otherStagesCount})
                 </Button>
@@ -604,7 +604,7 @@ export default function SedanaExecutionPage() {
             {/* شبكة كروت الطلبات */}
             {isRequestsLoading ? (
               <div className="p-12 text-center text-muted-foreground space-y-2">
-                <Loader2 className="w-8 h-8 animate-spin mx-auto text-emerald-600" />
+                <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary" />
                 <p className="text-xs">جاري تحميل طلبات سدانة...</p>
               </div>
             ) : filteredRequests.length === 0 ? (
@@ -625,8 +625,8 @@ export default function SedanaExecutionPage() {
                         onClick={() => setLocation(`/requests/${r.id}/sedana-execution`)}
                         className={`p-3.5 sm:p-4 rounded-xl border cursor-pointer transition-all space-y-3 ${
                           isExec
-                            ? "bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-400/60 shadow-xs"
-                            : "bg-card border-border/80 hover:border-emerald-300 shadow-2xs"
+                            ? "bg-primary/[0.04] dark:bg-primary/10 border-primary/40 shadow-xs"
+                            : "bg-card border-border/80 hover:border-primary/40 shadow-2xs"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -634,8 +634,8 @@ export default function SedanaExecutionPage() {
                             #{r.requestNumber}
                           </span>
                           {isExec ? (
-                            <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 font-bold text-[11px] gap-1 shadow-2xs">
-                              <Sparkles className="w-3 h-3 text-emerald-600" />
+                            <Badge className="bg-primary/10 text-primary border-primary/30 font-bold text-[11px] gap-1 shadow-2xs">
+                              <Sparkles className="w-3 h-3 text-primary" />
                               <span>التشغيل والتنفيذ</span>
                             </Badge>
                           ) : (
@@ -682,7 +682,7 @@ export default function SedanaExecutionPage() {
                           size="sm"
                           className={`w-full h-9 text-xs font-bold gap-1.5 cursor-pointer shadow-xs ${
                             isExec
-                              ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                              ? "bg-primary hover:bg-primary/90 text-primary-foreground"
                               : "bg-primary hover:bg-primary/90 text-primary-foreground"
                           }`}
                           onClick={(e) => {
@@ -723,7 +723,7 @@ export default function SedanaExecutionPage() {
                             onClick={() => setLocation(`/requests/${r.id}/sedana-execution`)}
                             className={`cursor-pointer transition-colors border-b border-border/60 ${
                               isExec
-                                ? "bg-emerald-500/[0.04] hover:bg-emerald-500/[0.09] dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35 border-r-4 border-r-emerald-500 font-medium"
+                                ? "bg-primary/[0.04] hover:bg-primary/[0.08] dark:bg-primary/10 dark:hover:bg-primary/15 border-r-4 border-r-primary font-medium"
                                 : "hover:bg-muted/50"
                             }`}
                           >
@@ -758,8 +758,8 @@ export default function SedanaExecutionPage() {
                             {/* مرحلة الطلب */}
                             <TableCell className="py-3">
                               {isExec ? (
-                                <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 font-bold text-xs gap-1 shadow-2xs">
-                                  <Sparkles className="w-3 h-3 text-emerald-600" />
+                                <Badge className="bg-primary/10 text-primary border-primary/30 font-bold text-xs gap-1 shadow-2xs">
+                                  <Sparkles className="w-3 h-3 text-primary" />
                                   <span>التشغيل والتنفيذ</span>
                                 </Badge>
                               ) : (
@@ -814,7 +814,7 @@ export default function SedanaExecutionPage() {
                                 size="sm"
                                 className={`h-8 px-3 text-xs font-bold gap-1.5 cursor-pointer shadow-xs whitespace-nowrap ${
                                   isExec
-                                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                    ? "bg-primary hover:bg-primary/90 text-primary-foreground"
                                     : "bg-primary hover:bg-primary/90 text-primary-foreground"
                                 }`}
                                 onClick={(e) => {
@@ -851,14 +851,14 @@ export default function SedanaExecutionPage() {
                   <span>العودة لقائمة الطلبات</span>
                 </Button>
 
-                <Badge variant="outline" className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-xs font-bold shrink-0">
+                <Badge variant="outline" className="text-primary bg-primary/10 border-primary/30 text-xs font-bold shrink-0">
                   برنامج سدانة
                 </Badge>
               </div>
 
               <div className="flex flex-col gap-1.5 min-w-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0">
+                  <div className="p-1.5 rounded-lg bg-primary/10 text-primary shrink-0">
                     <Boxes className="w-5 h-5" />
                   </div>
                   <h1 className="text-lg sm:text-2xl font-bold text-foreground leading-snug break-words">
@@ -889,9 +889,9 @@ export default function SedanaExecutionPage() {
             <CardContent className="p-4 flex items-center justify-between">
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold text-muted-foreground">الرصيد المتاح بالمستودع الافتراضي</p>
-                <p className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">{totalAvailableStock} <span className="text-xs font-normal text-muted-foreground">وحدة</span></p>
+                <p className="text-xl font-extrabold text-primary mt-0.5 tabular-nums">{totalAvailableStock} <span className="text-xs font-normal text-muted-foreground">وحدة</span></p>
               </div>
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 shrink-0">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-primary/10 text-primary shrink-0">
                 <Boxes className="w-5 h-5" />
               </div>
             </CardContent>
@@ -1442,7 +1442,7 @@ export default function SedanaExecutionPage() {
               <CardHeader className="p-4 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-muted/10">
                 <div>
                   <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 border border-emerald-200 dark:border-emerald-800">
+                    <div className="p-1.5 rounded-lg bg-primary/10 text-primary border border-primary/20">
                       <Boxes className="w-4 h-4" />
                     </div>
                     <CardTitle className="text-sm font-bold text-foreground">
@@ -1459,7 +1459,7 @@ export default function SedanaExecutionPage() {
                     onClick={() => {
                       setLocation(requestId > 0 ? `/requests/${requestId}/sedana-inward/new` : "/sedana-warehouse/inward/new");
                     }}
-                    className="text-xs font-bold gap-1 bg-emerald-700 hover:bg-emerald-800 text-white shadow-2xs"
+                    className="text-xs font-bold gap-1 bg-primary hover:bg-primary/90 text-primary-foreground shadow-2xs"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>أمر إدخال جديد</span>
@@ -1741,7 +1741,7 @@ export default function SedanaExecutionPage() {
                   });
                 }}
                 disabled={confirmOutboundMutation.isPending}
-                className="text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5 shadow-sm"
+                className="text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shadow-sm"
               >
                 {confirmOutboundMutation.isPending ? (
                   <>
@@ -2050,7 +2050,7 @@ export default function SedanaExecutionPage() {
                   });
                 }}
                 disabled={confirmReceiptMutation.isPending}
-                className="text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white"
+                className="text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {confirmReceiptMutation.isPending ? "جاري التوثيق..." : "تأكيد الاستلام الرقمي الآن"}
               </Button>
@@ -2063,7 +2063,7 @@ export default function SedanaExecutionPage() {
           <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto text-right font-sans" dir="rtl">
             <DialogHeader className="text-right">
               <div className="flex items-center gap-2 mb-1">
-                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 border border-emerald-200 dark:border-emerald-800">
+                <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20">
                   <PackageCheck className="w-5 h-5" />
                 </div>
                 <DialogTitle className="text-lg font-bold text-foreground">
@@ -2202,7 +2202,7 @@ export default function SedanaExecutionPage() {
                   handoverMutation.isPending ||
                   !handoverValidation?.canHandover
                 }
-                className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer gap-1.5 disabled:opacity-50"
+                className="text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer gap-1.5 disabled:opacity-50"
               >
                 {handoverMutation.isPending ? (
                   <>
@@ -2225,7 +2225,7 @@ export default function SedanaExecutionPage() {
           <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto" dir="rtl">
             <DialogHeader>
               <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                <div className="p-2 rounded-xl bg-primary/10 text-primary">
                   <Bell className="w-5 h-5" />
                 </div>
                 <div>
@@ -2288,7 +2288,7 @@ export default function SedanaExecutionPage() {
                 />
               </div>
 
-              <div className="rounded-lg bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/50 p-3 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
+              <div className="rounded-lg bg-primary/[0.06] border border-primary/25 p-3 text-[11px] text-primary flex items-start gap-2">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
                   يتم إرسال الإشعار آلياً لإمام المسجد عبر كافة القنوات المفعلة له في النظام (إشعار النظام، SMS، واتساب، البريد).
@@ -2317,7 +2317,7 @@ export default function SedanaExecutionPage() {
                   });
                 }}
                 disabled={sendSedanaNotifMutation.isPending}
-                className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer gap-1.5 shadow-2xs"
+                className="text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer gap-1.5 shadow-2xs"
               >
                 {sendSedanaNotifMutation.isPending ? (
                   <>
