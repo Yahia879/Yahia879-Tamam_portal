@@ -183,7 +183,7 @@ export function RequesterSupportView() {
         currentUserId={user?.id}
         isAdmin={false}
         showStats={false}
-        showProgressStrip={true}
+        showProgressStrip={false}
         showFaq={true}
         canCreate={true}
         onOpenCreate={handleOpenCreate}
