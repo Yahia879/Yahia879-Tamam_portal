@@ -748,6 +748,9 @@ export function hasRouteAccess(
       return permissions.some(p => userPermissions.includes(p));
     }
   }
+  if (pathname.replace(/\/$/, "") === "/support" && userRole === "service_requester") {
+    return true;
+  }
   if (pathname.replace(/\/$/, "") === "/field-visits/calendar") {
     return calendarAccess(userPermissions).canEnter;
   }
