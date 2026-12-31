@@ -536,6 +536,33 @@
     display: none; /* Chrome, Safari and Opera */
   }
 
+  /* Slim themed scrollbar for support tickets inbox */
+  .support-scroller {
+    --scrollbar-thumb: #94a3b8;
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+  .dark .support-scroller {
+    --scrollbar-thumb: #475569;
+  }
+  @supports not (scrollbar-color: auto) {
+    .support-scroller {
+      scrollbar-width: auto;
+    }
+    .support-scroller::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .support-scroller::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 999px;
+    }
+    .support-scroller::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+  }
+
   /* تحسين عرض ونقاط الحروف العربية السفلية ومنع اقتصاصها */
   [dir="rtl"] [data-sidebar="menu-button"] span {
     line-height: 1.45;
