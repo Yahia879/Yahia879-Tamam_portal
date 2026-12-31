@@ -12,12 +12,13 @@
     "primaryFont": "cairo",
     "englishFont": "source-code-pro",
     "patternStyle": "lattice",
+    "patternColor": "white",
     "patternOpacity": 0.08,
     "gradientStyle": "official",
     "sidebarMode": "primary",
     "borderRadiusRem": 0.625,
     "metaTitle": ""
   },
-  "updatedAt": "2026-12-30T19:46:11.218Z",
+  "updatedAt": "2026-12-31T12:36:54.015Z",
   "updatedBy": 1
 }
