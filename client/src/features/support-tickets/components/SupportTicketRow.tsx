@@ -39,11 +39,11 @@ export function SupportTicketRow({
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      className={`relative w-full px-4 py-3.5 transition-colors cursor-pointer focus:outline-none focus-visible:bg-[#078091]/[0.06] ${
+      className={`relative w-full px-4 py-3.5 transition-colors cursor-pointer focus:outline-none focus-visible:bg-primary/[0.06] ${
         isEn ? "text-left" : "text-right"
       } ${
         selected
-          ? "bg-[#078091]/[0.07] dark:bg-teal-950/35"
+          ? "bg-primary/[0.08] dark:bg-primary/15"
           : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/45"
       }`}
     >
@@ -52,7 +52,7 @@ export function SupportTicketRow({
           aria-hidden="true"
           className={`absolute inset-y-2 ${
             isEn ? "left-0 rounded-r-full" : "right-0 rounded-l-full"
-          } w-[3px] bg-[#078091]`}
+          } w-[3px] bg-primary`}
         />
       )}
 
@@ -77,7 +77,7 @@ export function SupportTicketRow({
             <span
               className={`text-[13px] truncate ${
                 selected
-                  ? "font-extrabold text-[#065F6D] dark:text-teal-200"
+                  ? "font-extrabold text-primary"
                   : "font-bold text-slate-900 dark:text-slate-100"
               }`}
             >
@@ -107,7 +107,7 @@ export function SupportTicketRow({
                 className={`text-[10px] font-bold truncate max-w-[115px] ${
                   isBeneficiary
                     ? "text-emerald-700 dark:text-emerald-400"
-                    : "text-[#2C558D] dark:text-blue-300"
+                    : "text-brand-secondary-2 dark:text-blue-300"
                 }`}
               >
                 {isBeneficiary
