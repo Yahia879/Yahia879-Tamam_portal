@@ -23,6 +23,7 @@ import {
   FileSignature,
   Sparkles,
   SlidersHorizontal,
+  LifeBuoy,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -192,6 +193,7 @@ export default function Notifications() {
                 <div className="divide-y divide-border">
                   {notifications.map((notification) => {
                     const isEvalNotif = notification.relatedType === "request_evaluation";
+                    const isSupportTicketNotif = notification.relatedType === "support_ticket";
                     const isMawasimAssignment = notification.relatedType === MAWASIM_ASSIGNMENT_NOTIFICATION_TYPE;
                     const isMawasimNotif = isMawasimAssignment || notification.relatedType === MAWASIM_NOTIFICATION_RELATED_TYPE;
                     const isSedanaNotif = !isMawasimNotif && (
@@ -235,6 +237,7 @@ export default function Notifications() {
 
                     const Icon = isMawasimNotif ? MoonStar
                       : isEvalNotif ? Star
+                      : isSupportTicketNotif ? LifeBuoy
                       : isSedanaNotif ? SedanaIcon
                       : (notificationIcons[notification.type || "info"] || Bell);
 
@@ -267,6 +270,8 @@ export default function Notifications() {
                             setLocation(mawasimHref);
                           } else if (isEvalNotif && notification.relatedId) {
                             setLocation(`/requests/${notification.relatedId}/evaluation`);
+                          } else if (isSupportTicketNotif) {
+                            setLocation(notification.relatedId ? `/support?ticketId=${notification.relatedId}` : "/support");
                           } else if (notification.relatedType === "sedana_inquiry") {
                             setLocation(isRequester ? "/sedana-request" : "/sedana/inquiries");
                           } else if (notification.relatedType === "sedana_procurement" && notification.relatedId) {
@@ -316,6 +321,24 @@ export default function Notifications() {
                             </p>
                           </div>
                         </div>
+
+                        {/* زر العمل المباشر لتذاكر الدعم الفني */}
+                        {isSupportTicketNotif && (
+                          <div className="shrink-0 pt-2 sm:pt-0 self-end sm:self-center">
+                            <Link
+                              href={notification.relatedId ? `/support?ticketId=${notification.relatedId}` : "/support"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkAsRead(notification.id, Boolean(notification.isRead));
+                              }}
+                            >
+                              <Button size="sm" variant="outline" className="gap-1.5 text-xs text-teal-700 dark:text-teal-300 border-teal-300 dark:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950/40">
+                                <LifeBuoy className="w-3.5 h-3.5" />
+                                {isEn ? "View Ticket" : "عرض التذكرة"}
+                              </Button>
+                            </Link>
+                          </div>
+                        )}
 
                         {/* زر العمل المباشر للتقييم */}
                         {isEvalNotif && notification.relatedId && (
