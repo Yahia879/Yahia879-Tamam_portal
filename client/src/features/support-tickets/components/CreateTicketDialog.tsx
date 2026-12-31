@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   Image as ImageIcon,
@@ -39,6 +39,7 @@ interface CreateTicketDialogProps {
   trigger?: React.ReactNode;
   isEn?: boolean;
   inputId?: string;
+  initialType?: SupportTicketType;
 }
 
 export function CreateTicketDialog({
@@ -49,9 +50,15 @@ export function CreateTicketDialog({
   trigger,
   isEn = false,
   inputId = "support-ticket-file-input",
+  initialType = "technical_issue",
 }: CreateTicketDialogProps) {
-  const [ticketType, setTicketType] =
-    useState<SupportTicketType>("technical_issue");
+  const [ticketType, setTicketType] = useState<SupportTicketType>(initialType);
+
+  useEffect(() => {
+    if (open) {
+      setTicketType(initialType);
+    }
+  }, [open, initialType]);
   const [description, setDescription] = useState("");
   const {
     attachments,
