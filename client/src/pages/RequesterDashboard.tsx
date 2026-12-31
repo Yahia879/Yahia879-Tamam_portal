@@ -97,9 +97,10 @@ export default function RequesterDashboard() {
   return (
     <BeneficiaryLayout activeTab="dashboard">
       {/* Hero Welcome Banner */}
-      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-l from-teal-700 via-emerald-600 to-teal-800 dark:from-teal-600 dark:via-emerald-600 dark:to-teal-700 text-white p-4 sm:p-7 lg:p-8 mb-4 sm:mb-8 shadow-xl border border-white/20">
+      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl gradient-hero text-white p-4 sm:p-7 lg:p-8 mb-4 sm:mb-8 shadow-xl border border-white/20">
+        <div className="absolute inset-0 islamic-pattern pointer-events-none" />
         <div className="absolute -right-12 -top-12 w-64 h-64 rounded-full bg-white/10 blur-2xl pointer-events-none" />
-        <div className="absolute -left-12 -bottom-12 w-64 h-64 rounded-full bg-emerald-400/20 blur-2xl pointer-events-none" />
+        <div className="absolute -left-12 -bottom-12 w-64 h-64 rounded-full blur-2xl pointer-events-none opacity-25" style={{ backgroundColor: "var(--brand-primary-2, #BBAB78)" }} />
 
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-6">
           <div className="space-y-1 max-w-2xl">
@@ -113,7 +114,7 @@ export default function RequesterDashboard() {
 
           <div className="grid grid-cols-2 gap-2 sm:gap-3 w-full md:w-auto shrink-0 pt-2 md:pt-0">
             <Link href="/request-form-dynamic" className="w-full">
-              <Button className="w-full rounded-xl sm:rounded-2xl bg-white dark:bg-slate-100 text-emerald-950 hover:bg-white/95 dark:hover:bg-white font-extrabold shadow-md gap-1.5 sm:gap-2 h-9 sm:h-11 px-3 sm:px-5 text-[11px] sm:text-xs cursor-pointer">
+              <Button className="w-full rounded-xl sm:rounded-2xl bg-white dark:bg-slate-100 text-primary hover:bg-white/95 dark:hover:bg-white font-extrabold shadow-md gap-1.5 sm:gap-2 h-9 sm:h-11 px-3 sm:px-5 text-[11px] sm:text-xs cursor-pointer">
                 <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary" />
                 <span>تقديم طلب جديد</span>
               </Button>
