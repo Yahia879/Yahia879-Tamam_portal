@@ -230,14 +230,15 @@ export function RequesterSupportView() {
     <BeneficiaryLayout activeTab="support">
       <div className="w-full min-w-0 space-y-5 sm:space-y-6 text-right" dir="rtl">
         {/* Banner */}
-        <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-l from-teal-700 via-emerald-600 to-teal-800 text-white p-5 sm:p-7 md:p-8 shadow-md border border-white/15">
+        <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl gradient-hero text-white p-5 sm:p-7 md:p-8 shadow-md border border-white/15">
+          <div className="absolute inset-0 islamic-pattern pointer-events-none" />
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-2 min-w-0">
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-2.5 !leading-normal">
-                <LifeBuoy className="w-7 h-7 sm:w-8 sm:h-8 text-teal-100 shrink-0" />
+                <LifeBuoy className="w-7 h-7 sm:w-8 sm:h-8 text-white/85 shrink-0" />
                 <span>تذاكر الدعم الفني</span>
               </h1>
-              <p className="text-teal-50/90 max-w-2xl text-sm sm:text-base leading-relaxed font-medium">
+              <p className="text-white/90 max-w-2xl text-sm sm:text-base leading-relaxed font-medium">
                 يمكنك إنشاء تذكرة جديدة لمشكلة فنية أو طلب تحسينات أو تقديم مقترح، ومتابعة حالة تذاكرك والردود عليها من هنا.
               </p>
             </div>
@@ -249,7 +250,7 @@ export function RequesterSupportView() {
               isSubmitting={createTicketMutation.isPending}
               inputId="requester-support-file-input"
               trigger={
-                <Button className="w-full md:w-auto min-h-11 bg-white hover:bg-teal-50 text-teal-900 gap-2 font-bold px-6 py-3 text-sm sm:text-base shadow-lg hover:shadow-xl transition-all shrink-0 cursor-pointer rounded-xl">
+                <Button className="w-full md:w-auto min-h-11 bg-white hover:bg-white/95 text-primary gap-2 font-bold px-6 py-3 text-sm sm:text-base shadow-lg hover:shadow-xl transition-all shrink-0 cursor-pointer rounded-xl">
                   <Plus className="w-5 h-5" />
                   إنشاء تذكرة جديدة
                 </Button>
@@ -525,7 +526,7 @@ export function RequesterSupportView() {
                                 <div
                                   className={`rounded-2xl p-3.5 text-sm leading-relaxed shadow-2xs ${
                                     isMe
-                                      ? "bg-teal-600 text-white rounded-tr-none"
+                                      ? "bg-primary text-primary-foreground rounded-tr-none"
                                       : "bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200/70 dark:border-slate-800 rounded-tl-none"
                                   }`}
                                 >
