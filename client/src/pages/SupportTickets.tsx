@@ -1,3 +1,12 @@
+import {
+  AttachmentPreviewModal,
+  RequesterSupportView,
+  getRequesterType,
+  getRoleDisplayLabel,
+  getTicketTypeLabel,
+  type SupportRequesterFilter,
+  type SupportTicketType,
+} from "@/features/support-tickets";
 import { uploadWithRuntimeLog } from "@/lib/runtimeLog";
 import React, { useState, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
@@ -50,7 +59,9 @@ import {
   Info,
   Lightbulb,
   Download,
-  Languages
+  Languages,
+  Sparkles,
+  Building2
 } from "lucide-react";
 
 const getSafeAttachments = (attachments: any): string[] => {
@@ -142,17 +153,23 @@ export default function SupportTickets() {
     return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
 
+  const isServiceRequester = user?.role === "service_requester";
+
   const userPermissions = (user as any)?.permissions ?? [];
   const hasCreate = userPermissions.includes("Create_Ticket") || userPermissions.includes("*");
   const hasView = userPermissions.includes("View_Tickets") || userPermissions.includes("*");
 
   // State
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [ticketType, setTicketType] = useState<"technical_issue" | "suggestion">("technical_issue");
+  const [ticketType, setTicketType] = useState<SupportTicketType>("technical_issue");
   const [description, setDescription] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const idParam = Number(params.get("ticketId"));
+    return Number.isInteger(idParam) && idParam > 0 ? idParam : null;
+  });
   const [replyMessage, setReplyMessage] = useState("");
   const [replyAttachments, setReplyAttachments] = useState<string[]>([]);
   const [replyUploading, setReplyUploading] = useState(false);
@@ -162,6 +179,7 @@ export default function SupportTickets() {
   const [faqSearch, setFaqSearch] = useState("");
   const [adminStatusFilter, setAdminStatusFilter] = useState<string>("all");
   const [adminTypeFilter, setAdminTypeFilter] = useState<string>("all");
+  const [adminRequesterFilter, setAdminRequesterFilter] = useState<SupportRequesterFilter>("all");
   const [adminSearchQuery, setAdminSearchQuery] = useState("");
 
   // Queries
@@ -265,7 +283,7 @@ export default function SupportTickets() {
       formData.append("file", file);
       formData.append("folder", "support-tickets");
 
-      const response = await uploadWithRuntimeLog("/api/upload", {
+      const response = await uploadWithRuntimeLog("/api/support-tickets/upload", {
         method: "POST",
         body: formData,
       });
@@ -312,7 +330,7 @@ export default function SupportTickets() {
       formData.append("file", file);
       formData.append("folder", "support-tickets");
 
-      const response = await uploadWithRuntimeLog("/api/upload", {
+      const response = await uploadWithRuntimeLog("/api/support-tickets/upload", {
         method: "POST",
         body: formData,
       });
@@ -542,6 +560,11 @@ export default function SupportTickets() {
 
   // Filtered tickets on admin dashboard
   const filteredTickets = allTickets?.filter((ticket) => {
+    // Requester source filter (staff/admin vs service_requester)
+    const ticketSource = getRequesterType((ticket as any).userRole, (ticket as any).requesterType);
+    if (adminRequesterFilter !== "all" && ticketSource !== adminRequesterFilter) {
+      return false;
+    }
     // Status filter
     if (adminStatusFilter !== "all" && ticket.status !== adminStatusFilter) {
       return false;
@@ -561,6 +584,39 @@ export default function SupportTickets() {
     return true;
   });
 
+  const adminStaffCount = allTickets?.filter(t => getRequesterType((t as any).userRole, (t as any).requesterType) === "staff").length || 0;
+  const adminRequesterCount = allTickets?.filter(t => getRequesterType((t as any).userRole, (t as any).requesterType) === "service_requester").length || 0;
+
+  const renderTypeBadgeIcon = (type: string, sizeClass = "w-3.5 h-3.5") => {
+    if (type === "technical_issue") return <AlertCircle className={`${sizeClass} text-rose-500 shrink-0`} />;
+    if (type === "improvement") return <Sparkles className={`${sizeClass} text-teal-600 shrink-0`} />;
+    return <Lightbulb className={`${sizeClass} text-emerald-500 shrink-0`} />;
+  };
+
+  const renderRequesterSourceBadge = (role?: string | null, explicitType?: string | null) => {
+    const source = getRequesterType(role, explicitType);
+    if (source === "service_requester") {
+      return (
+        <Badge
+          variant="outline"
+          className="bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/30 dark:text-teal-300 dark:border-teal-800 gap-1 font-bold rounded-full text-[10px] py-0 px-2 shrink-0"
+        >
+          <User className="w-3 h-3" />
+          {isEn ? "Service Requester" : "طالب خدمة"}
+        </Badge>
+      );
+    }
+    return (
+      <Badge
+        variant="outline"
+        className="bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/30 dark:text-indigo-300 dark:border-indigo-800 gap-1 font-bold rounded-full text-[10px] py-0 px-2 shrink-0"
+      >
+        <Building2 className="w-3 h-3" />
+        {getRoleDisplayLabel(role, isEn)}
+      </Badge>
+    );
+  };
+
   if (!user) {
     return (
       <DashboardLayout tabletNavigation>
@@ -570,6 +626,10 @@ export default function SupportTickets() {
         </div>
       </DashboardLayout>
     );
+  }
+
+  if (isServiceRequester && !hasView) {
+    return <RequesterSupportView />;
   }
 
   if (!hasCreate && !hasView) {
@@ -660,20 +720,20 @@ export default function SupportTickets() {
                           {/* Custom Ticket Type Chooser */}
                           <div className="space-y-3">
                             <label className="text-sm font-bold text-slate-700 dark:text-slate-300 block">{isEn ? "Ticket Type" : "نوع التذكرة"}</label>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                               <button
                                 type="button"
                                 onClick={() => setTicketType("technical_issue")}
-                                className={`p-4 rounded-xl border-2 ${isEn ? "text-left" : "text-right"} transition-all flex items-start gap-4 ${
+                                className={`p-4 rounded-xl border-2 ${isEn ? "text-left" : "text-right"} transition-all flex items-start gap-3 ${
                                   ticketType === "technical_issue"
                                     ? "border-primary bg-primary/5 ring-2 ring-primary/20"
                                     : "border-slate-250 dark:border-slate-800 hover:border-slate-350 dark:hover:border-slate-700 bg-white dark:bg-slate-900"
                                 }`}
                               >
-                                <div className={`p-2.5 rounded-lg shrink-0 ${
+                                <div className={`p-2 rounded-lg shrink-0 ${
                                   ticketType === "technical_issue" ? "bg-primary/20 text-primary" : "bg-slate-100 dark:bg-slate-850 text-slate-500"
                                 }`}>
-                                  <AlertCircle className="w-6 h-6" />
+                                  <AlertCircle className="w-5 h-5" />
                                 </div>
                                 <div>
                                   <div className="font-bold text-base text-slate-950 dark:text-white">{isEn ? "Technical Issue" : "مشكلة فنية"}</div>
@@ -683,21 +743,41 @@ export default function SupportTickets() {
 
                               <button
                                 type="button"
+                                onClick={() => setTicketType("improvement")}
+                                className={`p-4 rounded-xl border-2 ${isEn ? "text-left" : "text-right"} transition-all flex items-start gap-3 ${
+                                  ticketType === "improvement"
+                                    ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                    : "border-slate-250 dark:border-slate-800 hover:border-slate-350 dark:hover:border-slate-700 bg-white dark:bg-slate-900"
+                                }`}
+                              >
+                                <div className={`p-2 rounded-lg shrink-0 ${
+                                  ticketType === "improvement" ? "bg-primary/20 text-primary" : "bg-slate-100 dark:bg-slate-850 text-slate-500"
+                                }`}>
+                                  <Sparkles className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <div className="font-bold text-base text-slate-950 dark:text-white">{isEn ? "Improvements" : "تحسينات"}</div>
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium leading-relaxed">{isEn ? "Enhance an existing feature, workflow, speed, or usability" : "تطوير ميزة قائمة أو تحسين سرعة وسهولة استخدام الصفحات"}</div>
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => setTicketType("suggestion")}
-                                className={`p-4 rounded-xl border-2 ${isEn ? "text-left" : "text-right"} transition-all flex items-start gap-4 ${
+                                className={`p-4 rounded-xl border-2 ${isEn ? "text-left" : "text-right"} transition-all flex items-start gap-3 ${
                                   ticketType === "suggestion"
                                     ? "border-primary bg-primary/5 ring-2 ring-primary/20"
                                     : "border-slate-250 dark:border-slate-800 hover:border-slate-350 dark:hover:border-slate-700 bg-white dark:bg-slate-900"
                                 }`}
                               >
-                                <div className={`p-2.5 rounded-lg shrink-0 ${
+                                <div className={`p-2 rounded-lg shrink-0 ${
                                   ticketType === "suggestion" ? "bg-primary/20 text-primary" : "bg-slate-100 dark:bg-slate-850 text-slate-500"
                                 }`}>
-                                  <LifeBuoy className="w-6 h-6" />
+                                  <Lightbulb className="w-5 h-5" />
                                 </div>
                                 <div>
-                                  <div className="font-bold text-base text-slate-950 dark:text-white">{isEn ? "Suggestion & Improvement" : "مقترح وتحسين"}</div>
-                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium leading-relaxed">{isEn ? "Ideas to improve usability, new requested features, or general feedback" : "فكرة لتحسين تجربة الاستخدام، ميزة جديدة ترغب بإضافتها أو ملاحظات عامة"}</div>
+                                  <div className="font-bold text-base text-slate-950 dark:text-white">{isEn ? "Suggestion" : "مقترح"}</div>
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium leading-relaxed">{isEn ? "New requested features or general feedback for the portal" : "فكرة جديدة أو ميزة ترغب بإضافتها أو ملاحظات عامة"}</div>
                                 </div>
                               </button>
                             </div>
@@ -900,25 +980,9 @@ export default function SupportTickets() {
                               </span>
                             </div>
                             <h3 className={`font-bold text-slate-800 dark:text-slate-200 text-sm !leading-normal py-0.5 flex items-center gap-1.5 ${isEn ? "justify-start" : "justify-end"}`}>
-                              {isEn && (
-                                ticket.ticketType === "technical_issue" ? (
-                                  <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                ) : (
-                                  <Lightbulb className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                )
-                              )}
-                              <span>
-                                {ticket.ticketType === "technical_issue"
-                                  ? (isEn ? "Technical Issue" : "مشكلة فنية")
-                                  : (isEn ? "Suggestion & Improvement" : "مقترح وتحسين")}
-                              </span>
-                              {!isEn && (
-                                ticket.ticketType === "technical_issue" ? (
-                                  <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                ) : (
-                                  <Lightbulb className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                )
-                              )}
+                              {isEn && renderTypeBadgeIcon(ticket.ticketType)}
+                              <span>{getTicketTypeLabel(ticket.ticketType, isEn)}</span>
+                              {!isEn && renderTypeBadgeIcon(ticket.ticketType)}
                             </h3>
                           </div>
                         </div>
@@ -966,16 +1030,8 @@ export default function SupportTickets() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-mono bg-slate-200 dark:bg-slate-850 px-2 py-0.5 rounded text-slate-500">#{selectedTicket.id}</span>
                           <h3 className="text-base font-bold text-slate-900 dark:text-white !leading-normal py-0.5 flex items-center gap-1.5">
-                            {selectedTicket.ticketType === "technical_issue" ? (
-                              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-                            ) : (
-                              <Lightbulb className="w-4 h-4 text-emerald-500 shrink-0" />
-                            )}
-                            <span>
-                              {selectedTicket.ticketType === "technical_issue"
-                                ? (isEn ? "Technical Issue" : "مشكلة فنية")
-                                : (isEn ? "Suggestion & Improvement" : "مقترح وتحسين")}
-                            </span>
+                            {renderTypeBadgeIcon(selectedTicket.ticketType, "w-4 h-4")}
+                            <span>{getTicketTypeLabel(selectedTicket.ticketType, isEn)}</span>
                           </h3>
                           {renderStatusBadge(selectedTicket.status)}
                         </div>
@@ -1245,10 +1301,22 @@ export default function SupportTickets() {
                   </div>
                   
                   {/* Dropdowns */}
-                  <div className="flex flex-col sm:flex-row gap-4">
+                  <div className="flex flex-col sm:flex-row flex-wrap gap-3">
+                    {/* Source / Requester Type Dropdown */}
+                    <Select value={adminRequesterFilter} onValueChange={(val) => setAdminRequesterFilter(val as SupportRequesterFilter)}>
+                      <SelectTrigger className={`w-full sm:w-52 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
+                        <SelectValue placeholder={isEn ? "Sender Category" : "مصدر التذكرة"} />
+                      </SelectTrigger>
+                      <SelectContent className="text-sm font-semibold">
+                        <SelectItem value="all">{isEn ? `All Sources (${allTickets?.length || 0})` : `الكل (${allTickets?.length || 0})`}</SelectItem>
+                        <SelectItem value="staff">{isEn ? `Admin & Staff (${adminStaffCount})` : `إدارة وموظفين (${adminStaffCount})`}</SelectItem>
+                        <SelectItem value="service_requester">{isEn ? `Service Requesters (${adminRequesterCount})` : `طالبي الخدمة (${adminRequesterCount})`}</SelectItem>
+                      </SelectContent>
+                    </Select>
+
                     {/* Status Dropdown */}
                     <Select value={adminStatusFilter} onValueChange={(val) => setAdminStatusFilter(val)}>
-                      <SelectTrigger className={`w-full sm:w-56 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
+                      <SelectTrigger className={`w-full sm:w-48 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
                         <SelectValue placeholder={isEn ? "Ticket Status" : "حالة التذكرة"} />
                       </SelectTrigger>
                       <SelectContent className="text-sm font-semibold">
@@ -1261,12 +1329,13 @@ export default function SupportTickets() {
 
                     {/* Type Dropdown */}
                     <Select value={adminTypeFilter} onValueChange={(val) => setAdminTypeFilter(val)}>
-                      <SelectTrigger className={`w-full sm:w-56 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
+                      <SelectTrigger className={`w-full sm:w-48 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
                         <SelectValue placeholder={isEn ? "Ticket Type" : "نوع التذكرة"} />
                       </SelectTrigger>
                       <SelectContent className="text-sm font-semibold">
                         <SelectItem value="all">{isEn ? `All Types (${allTickets?.length || 0})` : `جميع الأنواع (${allTickets?.length || 0})`}</SelectItem>
                         <SelectItem value="technical_issue">{isEn ? `Technical Issues (${allTickets?.filter(t => t.ticketType === "technical_issue").length || 0})` : `مشاكل فنية (${allTickets?.filter(t => t.ticketType === "technical_issue").length || 0})`}</SelectItem>
+                        <SelectItem value="improvement">{isEn ? `Improvements (${allTickets?.filter(t => t.ticketType === "improvement").length || 0})` : `تحسينات (${allTickets?.filter(t => t.ticketType === "improvement").length || 0})`}</SelectItem>
                         <SelectItem value="suggestion">{isEn ? `Suggestions (${allTickets?.filter(t => t.ticketType === "suggestion").length || 0})` : `مقترحات (${allTickets?.filter(t => t.ticketType === "suggestion").length || 0})`}</SelectItem>
                       </SelectContent>
                     </Select>
@@ -1320,23 +1389,14 @@ export default function SupportTickets() {
                             </span>
                           </div>
                           <h3 className={`font-bold text-slate-800 dark:text-slate-200 text-sm !leading-normal py-0.5 flex items-center gap-1.5 ${isEn ? "justify-start" : "justify-end"}`}>
-                            {isEn && (
-                              ticket.ticketType === "technical_issue" ? (
-                                <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                              ) : (
-                                <Lightbulb className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                              )
-                            )}
-                            <span>{ticket.ticketType === "technical_issue" ? (isEn ? "Technical Issue" : "مشكلة فنية") : (isEn ? "Suggestion & Improvement" : "مقترح وتحسين")}</span>
-                            {!isEn && (
-                              ticket.ticketType === "technical_issue" ? (
-                                <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                              ) : (
-                                <Lightbulb className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                              )
-                            )}
+                            {isEn && renderTypeBadgeIcon(ticket.ticketType)}
+                            <span>{getTicketTypeLabel(ticket.ticketType, isEn)}</span>
+                            {!isEn && renderTypeBadgeIcon(ticket.ticketType)}
                           </h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">{ticket.userName || (isEn ? "Beneficiary" : "مستفيد")}</p>
+                          <div className={`flex items-center gap-1.5 flex-wrap ${isEn ? "justify-start" : "justify-end"}`}>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">{ticket.userName || (isEn ? "Beneficiary" : "مستفيد")}</p>
+                            {renderRequesterSourceBadge((ticket as any).userRole, (ticket as any).requesterType)}
+                          </div>
                         </div>
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-2 font-medium">{ticket.description}</p>
@@ -1372,13 +1432,10 @@ export default function SupportTickets() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-mono bg-slate-250 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-500 dark:text-slate-400">#{selectedTicket.id}</span>
                           <span className="font-bold text-slate-900 dark:text-white !leading-normal py-0.5 flex items-center gap-1.5">
-                            {selectedTicket.ticketType === "technical_issue" ? (
-                              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-                            ) : (
-                              <Lightbulb className="w-4 h-4 text-emerald-500 shrink-0" />
-                            )}
-                            <span>{selectedTicket.ticketType === "technical_issue" ? (isEn ? "Technical Issue" : "مشكلة فنية") : (isEn ? "Suggestion & Improvement" : "مقترح وتحسين")}</span>
+                            {renderTypeBadgeIcon(selectedTicket.ticketType, "w-4 h-4")}
+                            <span>{getTicketTypeLabel(selectedTicket.ticketType, isEn)}</span>
                           </span>
+                          {renderRequesterSourceBadge((selectedTicket as any).userRole, (selectedTicket as any).requesterType)}
                           {renderStatusBadge(selectedTicket.status)}
                         </div>
                         <div className={`text-xs text-slate-500 dark:text-slate-400 font-bold break-words ${isEn ? "text-left" : "text-right"}`}>
@@ -1585,88 +1642,12 @@ export default function SupportTickets() {
         </div>
       )}
 
-      {/* نافذة معاينة الصور والمرفقات الفاخرة (Lightbox Modal) */}
-      {previewDoc && (() => {
-        const fileType = getFileTypeFromUrl(previewDoc.url);
-        const isImage = fileType === "image";
-        const isPdf = fileType === "pdf";
-
-        return (
-          <div 
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 animate-in fade-in duration-200"
-            onClick={() => setPreviewDoc(null)}
-          >
-            <div 
-              className="relative max-w-5xl w-full h-[90vh] flex flex-col items-center bg-slate-900/95 border border-slate-800 rounded-2xl p-2 sm:p-4 shadow-2xl overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Close button */}
-              <button 
-                onClick={() => setPreviewDoc(null)}
-                className="absolute top-4 right-4 bg-slate-800/80 hover:bg-red-600/80 text-white rounded-full p-2.5 transition-all z-10 shadow-lg cursor-pointer"
-                title={isEn ? "Close" : "إغلاق"}
-              >
-                <X className="w-5 h-5" />
-              </button>
- 
-              {/* Download button */}
-              <button 
-                onClick={handleDownloadPreview}
-                className="absolute top-4 left-4 bg-slate-800/80 hover:bg-primary/80 text-white rounded-full p-2.5 transition-all flex items-center gap-1.5 px-4 z-10 shadow-lg cursor-pointer"
-                title={isEn ? "Download" : "تحميل"}
-              >
-                <Download className="w-4 h-4" />
-                <span className="text-xs font-bold hidden sm:inline">{isEn ? "Download" : "تحميل"}</span>
-              </button>
-
-              {/* Document/Image container */}
-              <div className="w-full flex-1 flex items-center justify-center p-2 overflow-hidden mt-12 mb-2 min-h-[50vh]">
-                {isImage ? (
-                  <div className="w-full h-full flex items-center justify-center overflow-auto">
-                    <img 
-                      src={previewDoc.url} 
-                      alt={previewDoc.title} 
-                      className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-slate-800 bg-white"
-                    />
-                  </div>
-                ) : isPdf ? (
-                  <iframe 
-                    src={previewDoc.url} 
-                    title={previewDoc.title} 
-                    className="w-full h-full border border-slate-800 rounded-lg bg-white shadow-lg"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center p-8 bg-slate-850 border border-slate-700/60 rounded-2xl max-w-md w-full text-center shadow-lg">
-                    <div className="p-4 bg-slate-800 rounded-full mb-4">
-                      <FileText className="w-12 h-12 text-primary" />
-                    </div>
-                    <h3 className="text-base font-bold text-slate-100 mb-2">{previewDoc.title}</h3>
-                    <p className="text-xs text-slate-400 mb-6 max-w-xs leading-relaxed">
-                      {isEn ? "This file cannot be previewed directly in browser. Please download it to view its content." : "هذا الملف لا يمكن معاينته مباشرة في المتصفح. يرجى تحميله لفتحه واستعراض محتواه."}
-                    </p>
-                    <Button 
-                      onClick={handleDownloadPreview}
-                      className="w-full flex items-center justify-center gap-2"
-                    >
-                      <Download className="w-4 h-4" />
-                      {isEn ? "Download Document" : "تحميل المستند"}
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {/* Caption/Name */}
-              <div className="mt-2 px-3 sm:px-4 py-2.5 w-full border-t border-slate-800/80 bg-slate-950/20 flex flex-col sm:flex-row justify-between items-center gap-1 text-slate-300 text-center sm:text-start">
-                <p className="text-xs font-medium flex items-center gap-1.5">
-                  <Info className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span className="truncate max-w-[260px] sm:max-w-md">{isEn ? `Attachment Preview - ${previewDoc.title}` : `معاينة المرفق - ${previewDoc.title}`}</span>
-                </p>
-                <p className="text-xs font-bold truncate max-w-[200px]" dir="ltr">{previewDoc.title}</p>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {/* نافذة معاينة الصور والفيديوهات والمرفقات */}
+      <AttachmentPreviewModal
+        previewDoc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+        isEn={isEn}
+      />
 
       </div>
     </DashboardLayout>
