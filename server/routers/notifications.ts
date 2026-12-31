@@ -858,6 +858,12 @@ export async function createNotification(data: {
         isInAppEnabled = Boolean(inAppOverride.enabled);
       } else if (triggerId === MAWASIM_RESCHEDULE_TRIGGER && user.role === "service_requester") {
         isInAppEnabled = true;
+      } else if (
+        (triggerId === "support_ticket_reply_added" ||
+          triggerId === "support_ticket_status_changed") &&
+        user.role === "service_requester"
+      ) {
+        isInAppEnabled = true;
       } else if (isCustodyTrigger) {
         const isExecTrigger = triggerId === "custody_request_created" || triggerId === "custody_exception_submitted";
         const isExecRole = ["executive_director", "general_manager", "custom_role_1781420621086"].includes(user.role);
