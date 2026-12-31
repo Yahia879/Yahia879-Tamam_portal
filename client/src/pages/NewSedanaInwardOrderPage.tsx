@@ -574,13 +574,13 @@ export default function NewSedanaInwardOrderPage() {
             </Button>
             <div className="text-right">
               <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
                   <Boxes className="w-5 h-5" />
                 </div>
                 <h1 className="text-xl sm:text-2xl font-bold text-foreground">
                   إصدار أمر إدخال مستودعي جديد
                 </h1>
-                <Badge variant="outline" className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-xs">
+                <Badge variant="outline" className="text-primary bg-primary/10 border-primary/30 text-xs">
                   سدانة
                 </Badge>
               </div>
@@ -598,7 +598,7 @@ export default function NewSedanaInwardOrderPage() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <CardTitle className="text-sm font-bold flex items-center gap-2 text-foreground">
-                  <Coins className="w-4 h-4 text-emerald-600" />
+                  <Coins className="w-4 h-4 text-primary" />
                   <span>مستند التوريد والاعتماد</span>
                 </CardTitle>
                 <CardDescription className="text-xs mt-0.5">
@@ -775,7 +775,7 @@ export default function NewSedanaInwardOrderPage() {
             <CardHeader className="bg-muted/30 border-b border-border/50 py-3.5 px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-right">
               <div>
                 <CardTitle className="text-sm font-bold flex items-center gap-2 text-foreground">
-                  <Package className="w-4 h-4 text-emerald-600" />
+                  <Package className="w-4 h-4 text-primary" />
                   <span>
                     {sourceCategory === "purchase_order"
                       ? `أصناف وكميات أمر الصرف المنفّذ (${activeDisb?.orderNumber})`
@@ -1121,7 +1121,7 @@ export default function NewSedanaInwardOrderPage() {
                   </span>
                   <span>•</span>
                   <span className="text-muted-foreground">
-                    إجمالي الكميات: <strong className="font-mono text-emerald-700 dark:text-emerald-400 font-bold">{totalUnitsToInward}</strong> وحدة
+                    إجمالي الكميات: <strong className="font-mono text-primary font-bold">{totalUnitsToInward}</strong> وحدة
                   </span>
                 </div>
               </div>
@@ -1149,7 +1149,7 @@ export default function NewSedanaInwardOrderPage() {
               className={`h-11 px-8 rounded-xl text-xs sm:text-sm font-bold gap-2 shadow-sm transition-all cursor-pointer ${
                 isInwardBlocked || hasExceededItems || totalItemsToInwardCount === 0
                   ? "bg-muted text-muted-foreground cursor-not-allowed border border-border"
-                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                  : "bg-primary hover:bg-primary/90 text-primary-foreground"
               }`}
             >
               {createInwardMutation.isPending ? (
