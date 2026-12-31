@@ -146,7 +146,7 @@ function TicketProgressStrip({
                   : step.warn
                     ? "bg-amber-500 text-white"
                     : step.active
-                      ? "bg-[#078091] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-slate-200 dark:bg-slate-700 text-slate-500"
               }`}
             >
@@ -282,7 +282,7 @@ export function SupportInboxWorkspace({
             <Button
               type="button"
               onClick={() => onOpenCreate("technical_issue")}
-              className="h-10 rounded-xl bg-[#078091] hover:bg-[#066d7c] text-white font-bold px-5 gap-2 shadow-sm cursor-pointer"
+              className="h-10 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-5 gap-2 shadow-sm cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{isEn ? "New Ticket" : "تذكرة جديدة"}</span>
@@ -316,7 +316,7 @@ export function SupportInboxWorkspace({
       {/* 3. Main Workspace (Empty welcome for first-time user, or 2/3-zone Helpdesk) */}
       {!isLoadingList && totalCount === 0 && !isAdmin ? (
         <div className="rounded-2xl border border-dashed border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-16 px-6 text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#078091]/10 text-[#078091] flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
             <LifeBuoy className="w-7 h-7" />
           </div>
           <div className="space-y-1">
@@ -331,7 +331,7 @@ export function SupportInboxWorkspace({
             <Button
               type="button"
               onClick={() => onOpenCreate("technical_issue")}
-              className="rounded-xl bg-[#078091] hover:bg-[#066d7c] text-white font-bold px-6 gap-2 cursor-pointer"
+              className="rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-6 gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               إنشاء تذكرتك الأولى
@@ -362,14 +362,14 @@ export function SupportInboxWorkspace({
                       label: isEn ? "All" : "الكل",
                       count: totalCount,
                       activeCls:
-                        "bg-white dark:bg-slate-900 text-[#078091] dark:text-teal-300 shadow-xs ring-1 ring-[#078091]/20",
+                        "bg-white dark:bg-slate-900 text-primary shadow-xs ring-1 ring-primary/20",
                     },
                     {
                       value: "staff" as const,
                       label: isEn ? "Staff" : "الموظفين",
                       count: staffCount,
                       activeCls:
-                        "bg-white dark:bg-slate-900 text-[#2C558D] dark:text-blue-300 shadow-xs ring-1 ring-[#2C558D]/20",
+                        "bg-white dark:bg-slate-900 text-brand-secondary-2 dark:text-blue-300 shadow-xs ring-1 ring-brand-secondary-2/20",
                     },
                     {
                       value: "service_requester" as const,
@@ -493,7 +493,7 @@ export function SupportInboxWorkspace({
           >
             {selectedTicketId && isLoadingDetail ? (
               <div className="flex-1 flex items-center justify-center min-h-[420px]">
-                <Loader2 className="w-7 h-7 animate-spin text-[#078091]" />
+                <Loader2 className="w-7 h-7 animate-spin text-primary" />
               </div>
             ) : selectedTicket ? (
               <>
@@ -622,7 +622,7 @@ export function SupportInboxWorkspace({
                             key={idx}
                             type="button"
                             onClick={() => onPreviewAttachment(url)}
-                            className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 hover:border-[#078091] transition-all aspect-square w-full p-0 cursor-pointer bg-slate-50 dark:bg-slate-950"
+                            className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 hover:border-primary transition-all aspect-square w-full p-0 cursor-pointer bg-slate-50 dark:bg-slate-950"
                           >
                             <FileThumbnail url={url} isEn={isEn} />
                           </button>
@@ -658,7 +658,7 @@ export function SupportInboxWorkspace({
                           <div
                             className={`w-fit max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-2xs ${bubbleCorner} ${
                               isMe
-                                ? "bg-[#078091] text-white"
+                                ? "bg-primary text-primary-foreground"
                                 : "bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-800"
                             }`}
                           >
@@ -742,7 +742,7 @@ export function SupportInboxWorkspace({
                         document.getElementById(replyInputId)?.click()
                       }
                       disabled={replyUploading}
-                      className="h-10.5 w-10.5 shrink-0 rounded-xl border-slate-200 dark:border-slate-700 hover:border-[#078091] hover:text-[#078091] cursor-pointer"
+                      className="h-10.5 w-10.5 shrink-0 rounded-xl border-slate-200 dark:border-slate-700 hover:border-primary hover:text-primary cursor-pointer"
                       title={
                         isEn
                           ? "Attach file, image, or video"
@@ -750,7 +750,7 @@ export function SupportInboxWorkspace({
                       }
                     >
                       {replyUploading ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-[#078091]" />
+                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
                       ) : (
                         <Paperclip className="w-4 h-4" />
                       )}
@@ -768,7 +768,7 @@ export function SupportInboxWorkspace({
                           ? "Write a reply... (Enter to send)"
                           : "اكتب ردك هنا... (Enter للإرسال)"
                       }
-                      className={`min-h-[42px] max-h-28 resize-none flex-1 rounded-xl border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 focus-visible:bg-white dark:focus-visible:bg-slate-900 focus-visible:ring-[#078091]/40 text-sm py-2.5 leading-relaxed ${
+                      className={`min-h-[42px] max-h-28 resize-none flex-1 rounded-xl border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 focus-visible:bg-white dark:focus-visible:bg-slate-900 focus-visible:ring-primary/40 text-sm py-2.5 leading-relaxed ${
                         isEn ? "text-left" : "text-right"
                       }`}
                     />
@@ -781,7 +781,7 @@ export function SupportInboxWorkspace({
                         replyUploading ||
                         (!replyMessage.trim() && replyAttachments.length === 0)
                       }
-                      className="h-10.5 w-10.5 shrink-0 rounded-xl bg-[#078091] hover:bg-[#066d7c] text-white cursor-pointer disabled:opacity-50"
+                      className="h-10.5 w-10.5 shrink-0 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer disabled:opacity-50"
                       title={isEn ? "Send" : "إرسال"}
                     >
                       {isSendingReply ? (
@@ -811,7 +811,7 @@ export function SupportInboxWorkspace({
       {showFaq && faqItems.length > 0 && (
         <section id="support-faq-section" className="scroll-mt-20 pt-2 space-y-3">
           <h2 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2 px-1">
-            <HelpCircle className="w-5 h-5 text-[#078091]" />
+            <HelpCircle className="w-5 h-5 text-primary" />
             <span>
               {isEn ? "Frequently Asked Questions" : "الأسئلة الشائعة"}
             </span>
@@ -829,7 +829,7 @@ export function SupportInboxWorkspace({
                     <AccordionTrigger
                       className={`${
                         isEn ? "text-left" : "text-right"
-                      } hover:no-underline font-bold text-slate-800 dark:text-slate-100 text-sm py-3.5 leading-relaxed hover:text-[#078091] cursor-pointer`}
+                      } hover:no-underline font-bold text-slate-800 dark:text-slate-100 text-sm py-3.5 leading-relaxed hover:text-primary cursor-pointer`}
                     >
                       {item.q}
                     </AccordionTrigger>
