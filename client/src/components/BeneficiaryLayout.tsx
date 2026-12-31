@@ -120,6 +120,12 @@ export default function BeneficiaryLayout({
       icon: Star,
       path: "/requester/evaluations",
     },
+    {
+      id: "support",
+      label: "الدعم الفني",
+      icon: LifeBuoy,
+      path: "/support",
+    },
     ...(isSedanaAllowed
       ? [
           {
@@ -311,6 +317,13 @@ export default function BeneficiaryLayout({
                   >
                     <User className="ml-2.5 h-4 w-4 text-muted-foreground shrink-0" />
                     <span>الملف الشخصي والحساب</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="rounded-xl cursor-pointer py-2 text-xs font-medium justify-start text-right"
+                    onClick={() => setLocation("/support")}
+                  >
+                    <LifeBuoy className="ml-2.5 h-4 w-4 text-muted-foreground shrink-0" />
+                    <span>الدعم الفني</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="my-1" />
                   <DropdownMenuItem
