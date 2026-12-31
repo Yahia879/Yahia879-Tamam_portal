@@ -41,7 +41,7 @@ export function SupportFaqSheet({ items, isEn = false }: SupportFaqSheetProps) {
         <Button
           type="button"
           variant="outline"
-          className="h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-[#078091]/40 hover:text-[#078091] gap-2 font-semibold text-xs sm:text-sm cursor-pointer shrink-0"
+          className="h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-primary/40 hover:text-primary gap-2 font-semibold text-xs sm:text-sm cursor-pointer shrink-0"
         >
           <HelpCircle className="w-4 h-4" />
           <span className="hidden sm:inline">
@@ -56,7 +56,7 @@ export function SupportFaqSheet({ items, isEn = false }: SupportFaqSheetProps) {
       >
         <SheetHeader className="p-5 pb-4 border-b border-slate-100 dark:border-slate-800 text-start space-y-1">
           <SheetTitle className="flex items-center gap-2 text-lg font-black">
-            <span className="w-8 h-8 rounded-lg bg-[#078091]/10 text-[#078091] flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <HelpCircle className="w-4 h-4" />
             </span>
             {isEn ? "Frequently Asked Questions" : "الأسئلة الشائعة"}
@@ -97,7 +97,7 @@ export function SupportFaqSheet({ items, isEn = false }: SupportFaqSheetProps) {
                   value={`faq-${idx}`}
                   className="border border-slate-100 dark:border-slate-800 rounded-xl px-3.5 data-[state=open]:bg-slate-50/70 dark:data-[state=open]:bg-slate-800/40"
                 >
-                  <AccordionTrigger className="text-start hover:no-underline font-bold text-slate-800 dark:text-slate-100 text-sm py-3 leading-relaxed hover:text-[#078091] cursor-pointer">
+                  <AccordionTrigger className="text-start hover:no-underline font-bold text-slate-800 dark:text-slate-100 text-sm py-3 leading-relaxed hover:text-primary cursor-pointer">
                     {item.q}
                   </AccordionTrigger>
                   <AccordionContent className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm leading-relaxed pb-3.5 font-medium text-start">
