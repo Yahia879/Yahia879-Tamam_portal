@@ -108,7 +108,7 @@ export function SupportConversationPanel({
   if (isLoading) {
     return (
       <Card className="border border-slate-200/80 dark:border-slate-800 rounded-2xl h-[62dvh] lg:h-[calc(100dvh-280px)] lg:min-h-[540px] lg:max-h-[760px] bg-white dark:bg-slate-900 flex flex-col items-center justify-center gap-3 shadow-xs">
-        <Loader2 className="w-7 h-7 animate-spin text-[#078091]" />
+        <Loader2 className="w-7 h-7 animate-spin text-primary" />
         <p className="text-xs sm:text-sm font-semibold text-muted-foreground">
           {isEn ? "Loading conversation..." : "جاري تحميل تفاصيل التذكرة..."}
         </p>
@@ -119,7 +119,7 @@ export function SupportConversationPanel({
   if (!ticket) {
     return (
       <Card className="border border-dashed border-2 border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 rounded-2xl h-full min-h-[380px] lg:h-[calc(100dvh-280px)] lg:min-h-[540px] lg:max-h-[760px] flex flex-col items-center justify-center text-center p-8">
-        <div className="w-16 h-16 rounded-2xl bg-[#078091]/10 text-[#078091] flex items-center justify-center mb-4">
+        <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-4">
           <MessageSquare className="w-8 h-8" />
         </div>
         <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-100 mb-1.5">
@@ -276,7 +276,7 @@ export function SupportConversationPanel({
         {/* Original Ticket Description */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-2xs space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <div className="w-6 h-6 rounded-lg bg-[#078091]/10 text-[#078091] flex items-center justify-center shrink-0">
+            <div className="w-6 h-6 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <User className="w-3.5 h-3.5" />
             </div>
             <span>
@@ -308,7 +308,7 @@ export function SupportConversationPanel({
                     key={idx}
                     type="button"
                     onClick={() => onPreviewAttachment(url)}
-                    className="group block border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden hover:border-[#078091] hover:shadow-sm transition-all bg-white dark:bg-slate-950 aspect-square w-full p-0 cursor-pointer"
+                    className="group block border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden hover:border-primary hover:shadow-sm transition-all bg-white dark:bg-slate-950 aspect-square w-full p-0 cursor-pointer"
                     title={isEn ? "Preview attachment" : "معاينة المرفق"}
                   >
                     <FileThumbnail url={url} isEn={isEn} />
@@ -339,9 +339,9 @@ export function SupportConversationPanel({
                 return (
                   <div
                     key={reply.id}
-                    className="mx-auto max-w-xl bg-[#078091]/[0.05] dark:bg-teal-950/30 border border-[#078091]/20 dark:border-teal-800/60 rounded-2xl px-4 py-3 text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 space-y-1.5"
+                    className="mx-auto max-w-xl bg-primary/[0.06] dark:bg-primary/15 border border-primary/20 dark:border-primary/35 rounded-2xl px-4 py-3 text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 space-y-1.5"
                   >
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#078091] dark:text-teal-300">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-primary">
                       <Info className="w-3.5 h-3.5 shrink-0" />
                       <span>{reply.senderName || "فريق الدعم الفني"}</span>
                       <span className="text-muted-foreground font-medium">
@@ -369,7 +369,7 @@ export function SupportConversationPanel({
                   <div
                     className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 text-xs font-extrabold ${
                       isMe
-                        ? "bg-[#078091]/12 text-[#078091] border-[#078091]/25"
+                        ? "bg-primary/12 text-primary border-primary/25"
                         : "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
                     }`}
                   >
@@ -379,7 +379,7 @@ export function SupportConversationPanel({
                     <div
                       className={`rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-2xs ${
                         isMe
-                          ? "bg-[#078091] text-white rounded-te-sm"
+                          ? "bg-primary text-primary-foreground rounded-te-sm"
                           : "bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-800 rounded-ts-sm"
                       }`}
                     >
@@ -470,7 +470,7 @@ export function SupportConversationPanel({
             size="icon"
             onClick={() => document.getElementById(replyInputId)?.click()}
             disabled={replyUploading}
-            className="h-11 w-11 shrink-0 rounded-xl border-slate-200 dark:border-slate-700 hover:border-[#078091] hover:text-[#078091] cursor-pointer"
+            className="h-11 w-11 shrink-0 rounded-xl border-slate-200 dark:border-slate-700 hover:border-primary hover:text-primary cursor-pointer"
             title={
               isEn
                 ? "Attach file, image, or video"
@@ -478,7 +478,7 @@ export function SupportConversationPanel({
             }
           >
             {replyUploading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#078091]" />
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
             ) : (
               <Paperclip className="w-4 h-4" />
             )}
@@ -500,7 +500,7 @@ export function SupportConversationPanel({
                   ? "Type a reply or clarification... (Enter to send)"
                   : "اكتب ردك أو توضيحك لفريق الدعم... (Enter للإرسال)"
             }
-            className={`min-h-[44px] max-h-32 resize-none flex-1 rounded-xl border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 focus-visible:bg-white dark:focus-visible:bg-slate-900 focus-visible:ring-[#078091]/40 text-sm py-2.5 leading-relaxed ${
+            className={`min-h-[44px] max-h-32 resize-none flex-1 rounded-xl border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 focus-visible:bg-white dark:focus-visible:bg-slate-900 focus-visible:ring-primary/40 text-sm py-2.5 leading-relaxed ${
               isEn ? "text-left" : "text-right"
             }`}
           />
@@ -508,7 +508,7 @@ export function SupportConversationPanel({
           <Button
             type="submit"
             size="icon"
-            className="h-11 w-11 shrink-0 rounded-xl bg-[#078091] hover:bg-[#066d7c] text-white shadow-sm cursor-pointer disabled:opacity-50"
+            className="h-11 w-11 shrink-0 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm cursor-pointer disabled:opacity-50"
             disabled={
               isSendingReply ||
               replyUploading ||
