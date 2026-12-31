@@ -80,13 +80,13 @@ export default function SedanaBulkPurchasingPage() {
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between border-b pb-4">
           <div>
             <div className="flex items-center gap-2">
-              <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+              <div className="p-2 rounded-lg bg-primary/10 text-primary">
                 <TrendingUp className="w-5 h-5" />
               </div>
               <h1 className="text-xl sm:text-2xl font-bold text-foreground">
                 القوة التفاوضية والشراء المجمع
               </h1>
-              <Badge variant="outline" className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-xs">
+              <Badge variant="outline" className="text-primary bg-primary/10 border-primary/30 text-xs">
                 برنامج سدانة
               </Badge>
             </div>
@@ -98,7 +98,7 @@ export default function SedanaBulkPurchasingPage() {
           <Button
             size="sm"
             onClick={handleExportExcel}
-            className="text-xs font-bold gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs"
+            className="text-xs font-bold gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
           >
             <Download className="w-3.5 h-3.5" />
             <span>تصدير قائمة الشراء المجمع (Excel)</span>
@@ -113,7 +113,7 @@ export default function SedanaBulkPurchasingPage() {
                 <p className="text-[11px] font-semibold text-muted-foreground">المساجد المشمولة</p>
                 <p className="text-xl font-extrabold text-foreground mt-0.5">{totalMosques} <span className="text-xs font-normal text-muted-foreground">مسجد</span></p>
               </div>
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-primary/10 text-primary">
                 <Building2 className="w-5 h-5" />
               </div>
             </CardContent>
@@ -157,10 +157,10 @@ export default function SedanaBulkPurchasingPage() {
         </div>
 
         {/* تنبيه القيمة المضافة من الوثيقة */}
-        <div className="p-4 rounded-xl bg-gradient-to-l from-emerald-50/80 to-sky-50/60 dark:from-emerald-950/30 dark:to-sky-950/20 border border-emerald-200 dark:border-emerald-800 text-xs flex items-start gap-3">
-          <Sparkles className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-xl bg-primary/[0.06] border border-primary/25 text-xs flex items-start gap-3">
+          <Sparkles className="w-5 h-5 text-primary shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <p className="font-bold text-emerald-900 dark:text-emerald-200">
+            <p className="font-bold text-primary">
               القيمة الاستراتيجية للتفاوض المباشر مع المصانع:
             </p>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
