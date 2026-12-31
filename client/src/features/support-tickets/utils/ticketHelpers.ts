@@ -151,6 +151,36 @@ export function getRequesterType(
   return userRole === "service_requester" ? "service_requester" : "staff";
 }
 
+export function formatRelativeDate(
+  dateInput: string | Date,
+  isEn = false
+): string {
+  const date = new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffMins < 1) return isEn ? "Just now" : "الآن";
+  if (diffMins < 60) {
+    return isEn ? `${diffMins}m ago` : `منذ ${diffMins} د`;
+  }
+  if (diffHours < 24 && date.getDate() === now.getDate()) {
+    return isEn ? `${diffHours}h ago` : `منذ ${diffHours} س`;
+  }
+  if (diffDays === 1) return isEn ? "Yesterday" : "أمس";
+  if (diffDays < 7) {
+    return isEn ? `${diffDays}d ago` : `منذ ${diffDays} أيام`;
+  }
+  return date.toLocaleDateString(isEn ? "en-US" : "ar-SA", {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
 export function getRoleDisplayLabel(role?: string | null, isEn = false): string {
   switch (role) {
     case "service_requester":
