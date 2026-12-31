@@ -2213,7 +2213,7 @@ export type InsertSedanaInquiry = typeof sedanaInquiries.$inferInsert;
 export const supportTickets = mysqlTable("support_tickets", {
   id: int("id").primaryKey().autoincrement(),
   userId: int("userId").references(() => users.id, { onDelete: "cascade" }).notNull(),
-  ticketType: mysqlEnum("ticketType", ["technical_issue", "suggestion"]).notNull(),
+  ticketType: mysqlEnum("ticketType", ["technical_issue", "improvement", "suggestion"]).notNull(),
   description: text("description").notNull(),
   attachments: json("attachments"), // array of strings (urls)
   status: mysqlEnum("status", ["pending", "resolved", "needs_clarification"]).default("pending").notNull(),
