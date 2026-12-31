@@ -519,7 +519,7 @@ export function DisbursementOrdersView({ requestId, isEmbedded = false }: Disbur
                   const returnUrl = encodeURIComponent(`/orders-and-letters?tab=disbursement_orders${requestId ? `&requestId=${requestId}` : ""}`);
                   navigate(`/disbursement-orders/new-direct${requestId ? `?requestId=${requestId}&returnUrl=${returnUrl}` : `?returnUrl=${returnUrl}`}`);
                 }} 
-                className="w-full sm:w-auto min-h-10 max-lg:min-h-11 text-xs font-bold gap-1.5 gradient-primary text-white shadow-xs cursor-pointer"
+                className="w-full sm:w-auto min-h-10 max-lg:min-h-11 text-xs font-bold gap-1.5 bg-cyan-600 hover:bg-cyan-700 text-white shadow-xs cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
                 <span>إنشاء أمر صرف مخصص</span>
