@@ -1056,7 +1056,7 @@ export function resolvePostLoginRedirect(
   const role = user?.role ?? "";
   const perms = Array.isArray(user?.permissions) ? user.permissions : [];
   if (role === "service_requester") {
-    return REQUESTER_ROUTES.has(cleanPath) ? rawRedirect : fallbackPath;
+    return REQUESTER_ROUTES.has(cleanPath) || cleanPath.replace(/\/$/, "") === "/support" ? rawRedirect : fallbackPath;
   }
   return hasRouteAccess(cleanPath, role, perms, Boolean(user?.customRole)) ? rawRedirect : fallbackPath;
 }
