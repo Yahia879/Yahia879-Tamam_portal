@@ -277,25 +277,8 @@ export function SupportInboxWorkspace({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {showFaq && faqItems.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                document
-                  .getElementById("support-faq-section")
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-              className="h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-[#078091]/40 hover:text-[#078091] gap-2 font-semibold text-xs sm:text-sm cursor-pointer shrink-0"
-            >
-              <HelpCircle className="w-4 h-4" />
-              <span className="hidden sm:inline">
-                {isEn ? "FAQ" : "الأسئلة الشائعة"}
-              </span>
-            </Button>
-          )}
-          {canCreate && onOpenCreate && (
+        {canCreate && onOpenCreate && (
+          <div className="flex items-center gap-2 shrink-0">
             <Button
               type="button"
               onClick={() => onOpenCreate("technical_issue")}
@@ -304,8 +287,8 @@ export function SupportInboxWorkspace({
               <Plus className="w-4 h-4" />
               <span>{isEn ? "New Ticket" : "تذكرة جديدة"}</span>
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* 2. Top Stat Cards (Admin only — single place to filter by Status) */}
