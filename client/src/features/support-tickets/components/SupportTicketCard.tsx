@@ -55,8 +55,8 @@ export function SupportTicketCard({
         ? "border-l-[3px] border-l-emerald-500"
         : "border-r-[3px] border-r-emerald-500"
       : isEn
-        ? "border-l-[3px] border-l-[#2C558D]"
-        : "border-r-[3px] border-r-[#2C558D]"
+        ? "border-l-[3px] border-l-brand-secondary-2"
+        : "border-r-[3px] border-r-brand-secondary-2"
     : ticket.status === "resolved"
       ? isEn
         ? "border-l-[3px] border-l-emerald-500"
@@ -66,22 +66,22 @@ export function SupportTicketCard({
           ? "border-l-[3px] border-l-amber-500"
           : "border-r-[3px] border-r-amber-500"
         : isEn
-          ? "border-l-[3px] border-l-[#078091]"
-          : "border-r-[3px] border-r-[#078091]";
+          ? "border-l-[3px] border-l-primary"
+          : "border-r-[3px] border-r-primary";
 
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      className={`w-full block cursor-pointer transition-all border rounded-2xl p-3.5 space-y-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#078091]/40 ${
+      className={`w-full block cursor-pointer transition-all border rounded-2xl p-3.5 space-y-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
         isEn ? "text-left" : "text-right"
       } ${accentBorder} ${
         selected
-          ? "border-[#078091] bg-[#078091]/[0.05] dark:bg-teal-950/30 ring-1 ring-[#078091]/20 shadow-sm"
+          ? "border-primary bg-primary/[0.06] dark:bg-primary/15 ring-1 ring-primary/20 shadow-sm"
           : isBeneficiary
             ? "border-emerald-200/70 dark:border-emerald-900/60 bg-emerald-50/20 dark:bg-emerald-950/10 hover:border-emerald-300 dark:hover:border-emerald-700 hover:bg-emerald-50/40"
-            : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#078091]/40 dark:hover:border-slate-700 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 shadow-2xs"
+            : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-primary/40 dark:hover:border-slate-700 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 shadow-2xs"
       }`}
     >
       {/* Top Row: #ID & Date | Status */}
@@ -140,7 +140,7 @@ export function SupportTicketCard({
       {(repliesCount > 0 || attachmentCount > 0) && (
         <div className="flex items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
           {repliesCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[#078091] dark:text-teal-400">
+            <span className="inline-flex items-center gap-1 text-primary">
               <MessageSquare className="w-3.5 h-3.5 shrink-0" />
               <span className="tabular-nums">
                 {isEn ? `${repliesCount} replies` : `${repliesCount} ردود`}
