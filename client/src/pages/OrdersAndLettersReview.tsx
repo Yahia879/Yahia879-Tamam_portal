@@ -518,7 +518,7 @@ export default function OrdersAndLettersReview() {
                   onClick={handleClearSelection}
                   className="gap-1.5 h-8 sm:h-9 text-xs font-bold bg-background hover:bg-muted text-foreground shadow-2xs shrink-0 cursor-pointer"
                 >
-                  <ArrowRight className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
                   <span className="hidden xs:inline">العودة إلى قائمة طلبات سدانة</span>
                   <span className="xs:hidden">العودة للقائمة</span>
                 </Button>
@@ -537,7 +537,7 @@ export default function OrdersAndLettersReview() {
               {/* الصف السفلي: معلومات الطلب والشارات */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Building2 className="w-4 h-4 text-primary shrink-0" />
+                  <Building2 className="w-4 h-4 text-cyan-600 shrink-0" />
                   <h2 className="text-sm sm:text-base md:text-lg font-bold text-foreground break-words">
                     {activeSelectedRequest
                       ? activeSelectedRequest.mosqueDisplayName
@@ -548,7 +548,7 @@ export default function OrdersAndLettersReview() {
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
                   <Badge
                     variant="secondary"
-                    className="font-mono text-[11px] sm:text-xs px-2 py-0.5 bg-primary/10 text-primary border border-primary/20 shrink-0"
+                    className="font-mono text-[11px] sm:text-xs px-2 py-0.5 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 shrink-0"
                   >
                     {activeSelectedRequest?.requestNumber || `REQ-${selectedRequestId}`}
                   </Badge>
@@ -763,7 +763,7 @@ export default function OrdersAndLettersReview() {
             {/* رأس الصفحة الرئيسي */}
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-border/70 pb-4">
               <div className="flex items-start gap-3">
-                <div className="p-2.5 sm:p-3 rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-xs shrink-0 mt-0.5">
+                <div className="p-2.5 sm:p-3 rounded-2xl bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 border border-cyan-200 dark:border-cyan-800 shadow-xs shrink-0 mt-0.5">
                   <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
@@ -773,7 +773,7 @@ export default function OrdersAndLettersReview() {
                     </h1>
                     <Badge
                       variant="outline"
-                      className="text-[11px] sm:text-xs font-bold px-2.5 py-0.5 border-primary/30 text-primary bg-primary/5 whitespace-normal text-right leading-normal"
+                      className="text-[11px] sm:text-xs font-bold px-2.5 py-0.5 border-cyan-300 text-cyan-700 bg-cyan-50 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800 whitespace-normal text-right leading-normal"
                     >
                       {[
                         canDisbursementOrders ? "أوامر الصرف" : null,
@@ -801,7 +801,7 @@ export default function OrdersAndLettersReview() {
                       {sedanaStats.total}
                     </p>
                   </div>
-                  <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-primary/10 text-primary border border-primary/20">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 border border-cyan-200 dark:border-cyan-800">
                     <Building2 className="w-5 h-5" />
                   </div>
                 </CardContent>
@@ -895,7 +895,7 @@ export default function OrdersAndLettersReview() {
             {/* محتوى قائمة طلبات سدانة كصفوف متباعدة */}
             {isRequestsLoading ? (
               <div className="py-16 text-center space-y-3 bg-card rounded-xl border border-border/80 shadow-2xs">
-                <RefreshCw className="w-8 h-8 mx-auto animate-spin text-primary" />
+                <RefreshCw className="w-8 h-8 mx-auto animate-spin text-cyan-600" />
                 <p className="text-sm font-medium text-foreground">جاري تحميل طلبات برنامج سدانة...</p>
                 <p className="text-xs text-muted-foreground">يرجى الانتظار قليلاً</p>
               </div>
@@ -927,14 +927,14 @@ export default function OrdersAndLettersReview() {
                     <div
                       key={req.id}
                       onClick={() => handleSelectRequest(String(req.id))}
-                      className="group cursor-pointer bg-card hover:bg-muted/20 border border-border/80 hover:border-primary/50 rounded-xl p-3.5 sm:p-4.5 shadow-2xs hover:shadow-xs transition-all duration-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4"
+                      className="group cursor-pointer bg-card hover:bg-muted/20 border border-border/80 hover:border-cyan-400/60 rounded-xl p-3.5 sm:p-4.5 shadow-2xs hover:shadow-xs transition-all duration-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4"
                     >
                       {/* اليمين: رقم الطلب + اسم المسجد / المشروع + المدينة وتاريخ الإنشاء ومقدم الطلب */}
                       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
                         <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
                           <Badge
                             variant="secondary"
-                            className="font-mono font-bold text-xs px-2.5 py-1 bg-primary/10 text-primary border border-primary/20 shrink-0 group-hover:bg-primary group-hover:text-primary-foreground transition-colors"
+                            className="font-mono font-bold text-xs px-2.5 py-1 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 shrink-0 group-hover:bg-cyan-600 group-hover:text-white transition-colors"
                           >
                             {req.requestNumber || `REQ-${req.id}`}
                           </Badge>
@@ -942,8 +942,8 @@ export default function OrdersAndLettersReview() {
 
                         <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <Building2 className="w-4 h-4 text-primary shrink-0" />
-                            <h3 className="text-sm sm:text-base font-bold text-foreground group-hover:text-primary transition-colors truncate">
+                            <Building2 className="w-4 h-4 text-cyan-600 shrink-0" />
+                            <h3 className="text-sm sm:text-base font-bold text-foreground group-hover:text-cyan-600 transition-colors truncate">
                               {req.mosqueDisplayName}
                             </h3>
                           </div>
@@ -1035,7 +1035,7 @@ export default function OrdersAndLettersReview() {
                         {/* زر الاختيار */}
                         <Button
                           size="sm"
-                          className="w-full sm:w-auto h-9 text-xs px-3.5 gap-1.5 font-bold group-hover:bg-primary group-hover:text-primary-foreground shrink-0"
+                          className="w-full sm:w-auto h-9 text-xs px-3.5 gap-1.5 font-bold bg-cyan-600 hover:bg-cyan-700 text-white group-hover:bg-cyan-700 shrink-0"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleSelectRequest(String(req.id));
