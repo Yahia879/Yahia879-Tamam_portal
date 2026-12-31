@@ -648,16 +648,16 @@ export default function SupportTickets() {
     <DashboardLayout tabletNavigation>
       <div className={`w-full min-w-0 max-w-7xl mx-auto overflow-x-hidden space-y-5 sm:space-y-6 px-3 sm:px-6 py-2 md:py-4 ${isEn ? "text-left" : "text-right"}`} dir={isEn ? "ltr" : "rtl"}>
         {/* Banner / Header */}
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-l from-teal-700 via-teal-800 to-[#09707e] text-white p-4 sm:p-6 md:p-8 shadow-md">
-          {/* Islamic pattern background overlay */}
-          <div className="absolute inset-0 opacity-10 bg-cover bg-center islamic-pattern" />
+        <div className="relative overflow-hidden rounded-2xl gradient-hero text-white p-4 sm:p-6 md:p-8 shadow-md">
+          {/* Brand geometric pattern overlay */}
+          <div className="absolute inset-0 islamic-pattern pointer-events-none" />
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
             <div className="space-y-2 min-w-0">
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight flex items-center gap-2.5 sm:gap-3 !leading-normal py-1">
-                <LifeBuoy className="w-7 h-7 sm:w-9 sm:h-9 text-teal-200 animate-pulse shrink-0" />
+                <LifeBuoy className="w-7 h-7 sm:w-9 sm:h-9 text-white/85 animate-pulse shrink-0" />
                 <span>{isEn ? "Technical Support Center" : "مركز الدعم الفني"}</span>
               </h1>
-              <p className="text-teal-50/90 max-w-xl text-sm md:text-base leading-relaxed font-medium">
+              <p className="text-white/90 max-w-xl text-sm md:text-base leading-relaxed font-medium">
                 {hasView
                   ? (isEn
                       ? "Support tickets administration portal: follow up user issues, replies, and status updates."
@@ -675,7 +675,7 @@ export default function SupportTickets() {
               {hasCreate && (
                 <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
                   <DialogTrigger asChild>
-                    <Button className="w-full md:w-auto min-h-11 bg-white hover:bg-teal-50 text-teal-900 gap-2 font-bold px-5 sm:px-6 py-3 sm:py-5 text-sm sm:text-base shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all shrink-0">
+                    <Button className="w-full md:w-auto min-h-11 bg-white hover:bg-white/95 text-primary gap-2 font-bold px-5 sm:px-6 py-3 sm:py-5 text-sm sm:text-base shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all shrink-0">
                       <Plus className="w-5 h-5" />
                       {isEn ? "Contact Support" : "تواصل مع الدعم الفني"}
                     </Button>
@@ -1119,7 +1119,7 @@ export default function SupportTickets() {
                                       <div
                                         className={`rounded-2xl p-3.5 text-sm leading-relaxed shadow-2xs ${
                                           isMe
-                                            ? (isEn ? "bg-teal-600 text-white rounded-tl-none" : "bg-teal-600 text-white rounded-tr-none")
+                                            ? (isEn ? "bg-primary text-primary-foreground rounded-tl-none" : "bg-primary text-primary-foreground rounded-tr-none")
                                             : (isEn ? "bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-slate-800/60 rounded-tr-none" : "bg-white dark:bg-slate-955 text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-slate-800/60 rounded-tl-none")
                                         }`}
                                       >
@@ -1285,42 +1285,94 @@ export default function SupportTickets() {
         {/* ======================================================== */}
         {hasView && (
           <div className="space-y-6">
-            {/* Advanced Admin Filters (Like /pending-reports) */}
+            {/* Advanced Admin Filters & Source Switcher */}
             <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm rounded-2xl">
-              <CardContent className={`p-4 ${isEn ? "text-left" : "text-right"}`}>
-                <div className="flex flex-col md:flex-row gap-4">
+              <CardContent className={`p-4 space-y-3.5 ${isEn ? "text-left" : "text-right"}`}>
+                {/* Clear Segmented Tabs: All / Staff & Admin / Service Requesters */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <button
+                    type="button"
+                    onClick={() => setAdminRequesterFilter("all")}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                      adminRequesterFilter === "all"
+                        ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white shadow-xs"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-700"
+                    }`}
+                  >
+                    <LifeBuoy className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? "All Tickets" : "الكل"}</span>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black ${
+                      adminRequesterFilter === "all"
+                        ? "bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900"
+                        : "bg-slate-200/80 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                    }`}>
+                      {allTickets?.length || 0}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAdminRequesterFilter("staff")}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                      adminRequesterFilter === "staff"
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                        : "bg-indigo-50/70 text-indigo-700 border-indigo-200/80 hover:bg-indigo-100/70 dark:bg-indigo-950/30 dark:text-indigo-300 dark:border-indigo-800/60"
+                    }`}
+                  >
+                    <Building2 className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? "Staff & Admin" : "الموظفين والإدارة"}</span>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black ${
+                      adminRequesterFilter === "staff"
+                        ? "bg-white/25 text-white"
+                        : "bg-indigo-200/70 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200"
+                    }`}>
+                      {adminStaffCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAdminRequesterFilter("service_requester")}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                      adminRequesterFilter === "service_requester"
+                        ? "bg-teal-600 text-white border-teal-600 shadow-xs"
+                        : "bg-teal-50/70 text-teal-700 border-teal-200/80 hover:bg-teal-100/70 dark:bg-teal-950/30 dark:text-teal-300 dark:border-teal-800/60"
+                    }`}
+                  >
+                    <User className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? "Service Requesters" : "طالبي الخدمة (المستفيدين)"}</span>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black ${
+                      adminRequesterFilter === "service_requester"
+                        ? "bg-white/25 text-white"
+                        : "bg-teal-200/70 text-teal-800 dark:bg-teal-900/60 dark:text-teal-200"
+                    }`}>
+                      {adminRequesterCount}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Search + Status + Type */}
+                <div className="flex flex-col md:flex-row gap-3">
                   {/* Search Input */}
                   <div className="flex-1 relative">
-                    <Search className={`absolute ${isEn ? "left-3.5" : "right-3.5"} top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400`} />
+                    <Search className={`absolute ${isEn ? "left-3.5" : "right-3.5"} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
                     <Input
                       value={adminSearchQuery}
                       onChange={(e) => setAdminSearchQuery(e.target.value)}
                       placeholder={isEn ? "Search by ticket #, sender name, or content..." : "ابحث برقم التذكرة، اسم المرسل، أو محتوى التذكرة..."}
-                      className={`${isEn ? "pl-11 pr-4 text-left" : "pr-11 pl-4 text-right"} h-11 rounded-xl bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-sm max-md:text-base font-medium`}
+                      className={`${isEn ? "pl-10 pr-4 text-left" : "pr-10 pl-4 text-right"} h-10 rounded-xl bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-sm max-md:text-base font-medium`}
                     />
                   </div>
-                  
-                  {/* Dropdowns */}
-                  <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-                    {/* Source / Requester Type Dropdown */}
-                    <Select value={adminRequesterFilter} onValueChange={(val) => setAdminRequesterFilter(val as SupportRequesterFilter)}>
-                      <SelectTrigger className={`w-full sm:w-52 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
-                        <SelectValue placeholder={isEn ? "Sender Category" : "مصدر التذكرة"} />
-                      </SelectTrigger>
-                      <SelectContent className="text-sm font-semibold">
-                        <SelectItem value="all">{isEn ? `All Sources (${allTickets?.length || 0})` : `الكل (${allTickets?.length || 0})`}</SelectItem>
-                        <SelectItem value="staff">{isEn ? `Admin & Staff (${adminStaffCount})` : `إدارة وموظفين (${adminStaffCount})`}</SelectItem>
-                        <SelectItem value="service_requester">{isEn ? `Service Requesters (${adminRequesterCount})` : `طالبي الخدمة (${adminRequesterCount})`}</SelectItem>
-                      </SelectContent>
-                    </Select>
 
+                  {/* Dropdowns */}
+                  <div className="flex flex-col sm:flex-row gap-3">
                     {/* Status Dropdown */}
                     <Select value={adminStatusFilter} onValueChange={(val) => setAdminStatusFilter(val)}>
-                      <SelectTrigger className={`w-full sm:w-48 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
+                      <SelectTrigger className="w-full sm:w-44 h-10 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-sm font-semibold">
                         <SelectValue placeholder={isEn ? "Ticket Status" : "حالة التذكرة"} />
                       </SelectTrigger>
                       <SelectContent className="text-sm font-semibold">
-                        <SelectItem value="all">{isEn ? `All Tickets (${allTickets?.length || 0})` : `جميع التذاكر (${allTickets?.length || 0})`}</SelectItem>
+                        <SelectItem value="all">{isEn ? `All Statuses (${allTickets?.length || 0})` : `جميع الحالات (${allTickets?.length || 0})`}</SelectItem>
                         <SelectItem value="pending">{isEn ? `Pending (${allTickets?.filter(t => t.status === "pending").length || 0})` : `قيد الانتظار (${allTickets?.filter(t => t.status === "pending").length || 0})`}</SelectItem>
                         <SelectItem value="resolved">{isEn ? `Resolved (${allTickets?.filter(t => t.status === "resolved").length || 0})` : `تم الحل (${allTickets?.filter(t => t.status === "resolved").length || 0})`}</SelectItem>
                         <SelectItem value="needs_clarification">{isEn ? `Needs Clarification (${allTickets?.filter(t => t.status === "needs_clarification").length || 0})` : `تحتاج توضيح (${allTickets?.filter(t => t.status === "needs_clarification").length || 0})`}</SelectItem>
@@ -1329,7 +1381,7 @@ export default function SupportTickets() {
 
                     {/* Type Dropdown */}
                     <Select value={adminTypeFilter} onValueChange={(val) => setAdminTypeFilter(val)}>
-                      <SelectTrigger className={`w-full sm:w-48 h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 ${isEn ? "text-left justify-between" : "text-right justify-between flex-row-reverse"} text-sm font-semibold`}>
+                      <SelectTrigger className="w-full sm:w-44 h-10 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-sm font-semibold">
                         <SelectValue placeholder={isEn ? "Ticket Type" : "نوع التذكرة"} />
                       </SelectTrigger>
                       <SelectContent className="text-sm font-semibold">
@@ -1347,61 +1399,88 @@ export default function SupportTickets() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Tickets List Column (1/3 width) */}
               <div className="lg:col-span-1 space-y-4">
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2 !leading-normal py-1">
-                <MessageSquare className="w-5 h-5 text-slate-550" />
-                {isEn ? "Incoming Tickets List" : "قائمة التذاكر الواردة"}
-              </h2>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2 !leading-normal py-1">
+                  <MessageSquare className="w-5 h-5 text-slate-550" />
+                  {isEn ? "Incoming Tickets List" : "قائمة التذاكر الواردة"}
+                </h2>
+                <div className="flex items-center gap-2 text-[10px] font-bold">
+                  <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300">
+                    <span className="w-2 h-2 rounded-full bg-teal-500" />
+                    {isEn ? "Requester" : "مستفيد"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
+                    <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                    {isEn ? "Staff" : "موظف"}
+                  </span>
+                </div>
+              </div>
 
               {/* Tickets List */}
               {loadingAllTickets ? (
                 <div className="space-y-3">
                   {[1, 2, 3].map((i) => (
                     <Card key={i} className="animate-pulse bg-white dark:bg-slate-900 border border-slate-200">
-                      <CardContent className="h-20 rounded-xl" />
+                      <CardContent className="h-24 rounded-xl" />
                     </Card>
                   ))}
                 </div>
               ) : filteredTickets && filteredTickets.length > 0 ? (
-                <div className={`space-y-2.5 max-h-[70vh] overflow-y-auto ${isEn ? "pl-1" : "pr-1"}`}>
-                  {filteredTickets.map((ticket) => (
-                    <div
-                      key={ticket.id}
-                      className={`cursor-pointer transition-all border p-4 rounded-xl relative shadow-2xs hover:shadow-xs ${isEn ? "text-left" : "text-right"} ${
-                        selectedTicketId === ticket.id
-                          ? "border-primary bg-primary/5 ring-1 ring-primary/10"
-                          : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
-                      } ${
-                        ticket.status === "pending"
-                          ? (isEn ? "border-l-4 border-l-blue-500" : "border-r-4 border-r-blue-500")
-                          : ticket.status === "resolved"
-                          ? (isEn ? "border-l-4 border-l-emerald-500" : "border-r-4 border-r-emerald-500")
-                          : (isEn ? "border-l-4 border-l-rose-500" : "border-r-4 border-r-rose-500")
-                      }`}
-                      onClick={() => setSelectedTicketId(ticket.id)}
-                    >
-                      <div className={`flex justify-between items-start gap-2 ${isEn ? "flex-row" : "flex-row-reverse"}`}>
-                        {renderStatusBadge(ticket.status)}
-                        <div className={`space-y-1 ${isEn ? "text-left" : "text-right"}`}>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] text-slate-400 font-mono">#{ticket.id}</span>
-                            <span className="text-[10px] text-slate-400 font-medium">
-                              • {new Date(ticket.createdAt).toLocaleDateString(isEn ? "en-US" : "ar-SA")}
+                <div className={`space-y-2.5 max-h-[70vh] overflow-y-auto ${isEn ? "pr-1.5" : "pl-1.5"}`}>
+                  {filteredTickets.map((ticket) => {
+                    const isBeneficiaryTicket =
+                      getRequesterType((ticket as any).userRole, (ticket as any).requesterType) === "service_requester";
+                    const isSelected = selectedTicketId === ticket.id;
+
+                    return (
+                      <div
+                        key={ticket.id}
+                        className={`cursor-pointer transition-all border p-3.5 rounded-xl relative shadow-2xs hover:shadow-xs space-y-2 ${isEn ? "text-left" : "text-right"} ${
+                          isSelected
+                            ? "border-primary bg-primary/5 ring-1 ring-primary/15"
+                            : isBeneficiaryTicket
+                              ? "border-teal-200/80 dark:border-teal-800/70 bg-teal-50/25 dark:bg-teal-950/15 hover:border-teal-300 dark:hover:border-teal-700"
+                              : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300/80 dark:hover:border-indigo-700/60"
+                        } ${
+                          isBeneficiaryTicket
+                            ? (isEn ? "border-l-4 border-l-teal-500" : "border-r-4 border-r-teal-500")
+                            : (isEn ? "border-l-4 border-l-indigo-400" : "border-r-4 border-r-indigo-400")
+                        }`}
+                        onClick={() => setSelectedTicketId(ticket.id)}
+                      >
+                        {/* Row 1: Ticket # & date | Status badge */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                            <span className="font-mono font-bold text-slate-600 dark:text-slate-300">#{ticket.id}</span>
+                            <span className="opacity-50">•</span>
+                            <span className="truncate font-medium">
+                              {new Date(ticket.createdAt).toLocaleDateString(isEn ? "en-US" : "ar-SA")}
                             </span>
                           </div>
-                          <h3 className={`font-bold text-slate-800 dark:text-slate-200 text-sm !leading-normal py-0.5 flex items-center gap-1.5 ${isEn ? "justify-start" : "justify-end"}`}>
-                            {isEn && renderTypeBadgeIcon(ticket.ticketType)}
-                            <span>{getTicketTypeLabel(ticket.ticketType, isEn)}</span>
-                            {!isEn && renderTypeBadgeIcon(ticket.ticketType)}
-                          </h3>
-                          <div className={`flex items-center gap-1.5 flex-wrap ${isEn ? "justify-start" : "justify-end"}`}>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">{ticket.userName || (isEn ? "Beneficiary" : "مستفيد")}</p>
-                            {renderRequesterSourceBadge((ticket as any).userRole, (ticket as any).requesterType)}
-                          </div>
+                          {renderStatusBadge(ticket.status)}
                         </div>
+
+                        {/* Row 2: Ticket type */}
+                        <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100 text-sm">
+                          {renderTypeBadgeIcon(ticket.ticketType, "w-4 h-4")}
+                          <span className="truncate">{getTicketTypeLabel(ticket.ticketType, isEn)}</span>
+                        </div>
+
+                        {/* Row 3: Sender name & source badge */}
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate min-w-0">
+                            {ticket.userName || (isEn ? "Beneficiary" : "مستفيد")}
+                          </span>
+                          {renderRequesterSourceBadge((ticket as any).userRole, (ticket as any).requesterType)}
+                        </div>
+
+                        {/* Row 4: Description snippet */}
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate font-medium pt-0.5 border-t border-slate-100 dark:border-slate-800/80">
+                          {ticket.description}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-2 font-medium">{ticket.description}</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <Card className="border-dashed border-2 border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
@@ -1530,7 +1609,7 @@ export default function SupportTickets() {
                                       <div
                                         className={`rounded-2xl p-3 sm:p-4 text-sm leading-relaxed shadow-2xs ${
                                           isMe
-                                            ? (isEn ? "bg-teal-600 text-white rounded-tl-none" : "bg-teal-600 text-white rounded-tr-none")
+                                            ? (isEn ? "bg-primary text-primary-foreground rounded-tl-none" : "bg-primary text-primary-foreground rounded-tr-none")
                                             : (isEn ? "bg-white dark:bg-slate-955 text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-slate-800/60 rounded-tr-none" : "bg-white dark:bg-slate-955 text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-slate-800/60 rounded-tl-none")
                                         }`}
                                       >
